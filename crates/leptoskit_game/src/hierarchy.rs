@@ -15,8 +15,7 @@ use crate::ecs::GameApp;
 use crate::ecs::GamePlugin;
 use crate::ecs::Stage;
 use crate::ecs::SystemConfig;
-use crate::ecs::hash::FastMap;
-use crate::ecs::hash::FastSet;
+pub use crate::propagate::propagate_transforms;
 use crate::world::Transform;
 use crate::world::World;
 
@@ -284,95 +283,6 @@ pub fn detach_parent(world: &mut World, child: Entity) {
 	{
 		children.0.retain(|&e| e != child);
 	}
-}
-
-/// Reusable scratch buffers for zero-allocation hierarchy propagation.
-#[derive(Default)]
-struct HierarchyScratch {
-	locals: FastMap<Entity, Mat4>,
-	parents: FastMap<Entity, Entity>,
-	resolved: FastMap<Entity, Mat4>,
-	visiting: FastSet<Entity>,
-	order: Vec<Entity>,
-}
-
-/// Propagates local [`Transform3d`] (and legacy [`Transform`]) down [`Parent`]
-/// chains into [`GlobalTransform`] components, inserting [`GlobalTransform`]
-/// automatically on any entity that has a local transform.
-pub fn propagate_transforms(world: &mut World) {
-	let mut scratch = world
-		.remove_resource::<HierarchyScratch>()
-		.unwrap_or_default();
-	scratch.locals.clear();
-	scratch.parents.clear();
-	scratch.resolved.clear();
-	scratch.visiting.clear();
-	scratch.order.clear();
-
-	world.for_each_read::<(Entity, &Transform3d)>(|(entity, tf)| {
-		scratch.locals.insert(entity, tf.to_matrix());
-		scratch.order.push(entity);
-	});
-	// Also pick up legacy Transform entities that don't have Transform3d.
-	world.for_each_read::<(Entity, &Transform)>(|(entity, tf)| {
-		if let std::collections::hash_map::Entry::Vacant(entry) = scratch.locals.entry(entity) {
-			entry.insert(Mat4::from_translation(Vec3::from_array(tf.position)));
-			scratch.order.push(entity);
-		}
-	});
-	world.for_each_read::<(Entity, &Parent)>(|(entity, parent)| {
-		if world.is_alive(parent.0) {
-			scratch.parents.insert(entity, parent.0);
-		}
-	});
-
-	for i in 0..scratch.order.len() {
-		let entity = scratch.order[i];
-		resolve_entity_global(entity, &mut scratch);
-	}
-
-	for &entity in &scratch.order {
-		if let Some(&mat) = scratch.resolved.get(&entity) {
-			if let Some(global) = world.get_component_mut::<GlobalTransform>(entity) {
-				global.0 = mat;
-			} else {
-				world.insert_component(entity, GlobalTransform(mat));
-			}
-		}
-	}
-
-	world.insert(scratch);
-}
-
-fn resolve_entity_global(entity: Entity, scratch: &mut HierarchyScratch) -> Mat4 {
-	if let Some(&cached) = scratch.resolved.get(&entity) {
-		return cached;
-	}
-
-	if !scratch.visiting.insert(entity) {
-		// Cycle guard: break cycles cleanly with local matrix.
-		return scratch
-			.locals
-			.get(&entity)
-			.copied()
-			.unwrap_or(Mat4::IDENTITY);
-	}
-
-	let local = scratch
-		.locals
-		.get(&entity)
-		.copied()
-		.unwrap_or(Mat4::IDENTITY);
-	let global = if let Some(&parent) = scratch.parents.get(&entity) {
-		let parent_global = resolve_entity_global(parent, scratch);
-		parent_global * local
-	} else {
-		local
-	};
-
-	scratch.visiting.remove(&entity);
-	scratch.resolved.insert(entity, global);
-	global
 }
 
 /// Plugin that runs [`propagate_transforms`] every frame in [`Stage::PostUpdate`].

@@ -311,6 +311,16 @@ impl Scene {
 		});
 	}
 
+	/// Wets a part (or, with `None`, the whole instance), from dry at 0 to
+	/// soaked at 1 (see [`Op::SetWetness`]).
+	pub fn set_wetness(&self, node: NodeId, part: Option<&str>, wetness: f32) {
+		self.push(Op::SetWetness {
+			node,
+			part: part.map(str::to_owned),
+			wetness,
+		});
+	}
+
 	/// Sets how the scene is drawn: [`Style::hand_drawn`] for banded light
 	/// and an ink line, or [`Style::print`] for relief-print shading.
 	pub fn set_style(&self, style: Style) {
@@ -394,6 +404,12 @@ impl Scene {
 	/// Updates the scene's live spherical-harmonic environment probe (or clears it with `None`).
 	pub fn set_environment_probe(&self, probe: Option<EnvironmentProbe>) {
 		self.push(Op::SetEnvironmentProbe(probe));
+	}
+
+	/// Lights the scene with an outdoor sky, or with `None` goes back to
+	/// [`Self::set_light`]'s. [`Backdrop::Sky`] draws it.
+	pub fn set_sky(&self, sky: Option<Sky>) {
+		self.push(Op::SetSky(sky));
 	}
 
 	/// Sends the queued ops to the host and waits until it has applied

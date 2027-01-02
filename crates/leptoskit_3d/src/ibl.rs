@@ -386,7 +386,7 @@ impl HdrImage {
 	}
 
 	/// Computes nine L2 spherical-harmonic irradiance coefficients over π,
-	/// pre-scaled for direct evaluation in `shader.wgsl`.
+	/// pre-scaled for direct evaluation in `shader/environment.wgsl`.
 	#[must_use]
 	pub fn irradiance_sh(&self) -> [[f32; 4]; 9] {
 		let mut coefficients = [Vec3::ZERO; 9];
@@ -449,7 +449,7 @@ impl HdrImage {
 		out
 	}
 
-	fn to_rgba16f_bytes(&self) -> Vec<u8> {
+	pub(crate) fn to_rgba16f_bytes(&self) -> Vec<u8> {
 		let mut bytes = Vec::with_capacity(self.pixels.len() * 8);
 
 		for &[r, g, b, a] in &self.pixels {

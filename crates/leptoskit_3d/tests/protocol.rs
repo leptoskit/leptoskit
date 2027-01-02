@@ -115,6 +115,25 @@ fn every_op() -> Vec<Op> {
 		Op::SetBackdrop(Backdrop::Transparent),
 		Op::SetBackdrop(Backdrop::Color([0.1, 0.2, 0.3, 1.0])),
 		Op::SetBackdrop(Backdrop::Camera),
+		Op::SetBackdrop(Backdrop::Sky),
+		Op::SetSky(None),
+		Op::SetSky(Some(Sky {
+			toward_sun: [0.0, 0.0, -1.0],
+			sun_radius: 0.004,
+			sun_illuminance: [43_000.0, 28_000.0, 11_000.0],
+			sky_illuminance: 6_000.0,
+			zenith: [0.15, 0.24, 0.42],
+			horizon: [1.0, 0.62, 0.25],
+			zenith_height: 0.2,
+			cloud: [2.0, 0.57, 0.33],
+			blend: 0.5,
+			glow: [1.0, 0.49, 0.06],
+			ground: [0.2, 0.16, 0.11],
+			visibility: 900.0,
+			haze_start: 40.0,
+			haze_light: 0.3,
+			ev100: 12.1,
+		})),
 		Op::SetExposure(1.25),
 		Op::Raycast {
 			request: RequestId(9),
@@ -236,9 +255,14 @@ fn motion_ops() -> Vec<Op> {
 	]
 }
 
-/// The scene's style and its parts' lines.
+/// The scene's style, its parts' lines, and how wet one is.
 fn style_ops() -> Vec<Op> {
 	vec![
+		Op::SetWetness {
+			node: NodeId(3),
+			part: Some("coat".into()),
+			wetness: 0.4,
+		},
 		Op::SetStyle(Style::default()),
 		Op::SetStyle(Style::hand_drawn()),
 		Op::SetStyle(Style {
@@ -315,6 +339,173 @@ fn every_op_round_trips() {
 }
 
 #[test]
+fn every_tone_curve_round_trips() {
+	let ops = [
+		ToneMapper::PbrNeutral,
+		ToneMapper::AgX,
+		ToneMapper::AcesFitted,
+		ToneMapper::Reinhard,
+		ToneMapper::AgXMediumHighContrast,
+	]
+	.map(|tonemap| {
+		Op::SetPostProcess(PostProcessConfig {
+			tonemap,
+			..PostProcessConfig::default()
+		})
+	});
+	assert_eq!(decode_ops(&encode_ops(&ops)).unwrap(), ops);
+}
+
+fn local_exposure(lift: LiftCurve) -> Op {
+	Op::SetPostProcess(PostProcessConfig {
+		local_exposure: Some(LocalExposure {
+			lift,
+			..LocalExposure::natural()
+		}),
+		..PostProcessConfig::default()
+	})
+}
+
+#[test]
+fn local_exposure_round_trips() {
+	let points: Vec<[f32; 2]> = (0..12).map(|point| [point as f32, 0.5]).collect();
+	let long = LiftCurve::new(&points);
+	assert_eq!(long.points(), &points[..MAX_LIFT_POINTS]);
+
+	for lift in [
+		LiftCurve::new(&[]),
+		LiftCurve::new(&points[..1]),
+		LocalExposure::default().lift,
+		long,
+	] {
+		let ops = [local_exposure(lift)];
+		let bytes = encode_ops(&ops);
+		assert_eq!(decode_ops(&bytes).unwrap(), ops);
+
+		for length in 0..bytes.len() {
+			assert!(decode_ops(&bytes[..length]).is_err());
+		}
+	}
+}
+
+#[test]
+fn local_exposure_is_kept_within_bounds() {
+	let sanitized = |settings| {
+		let config = PostProcessConfig {
+			local_exposure: Some(settings),
+			..PostProcessConfig::default()
+		};
+		config.sanitized().local_exposure.unwrap()
+	};
+	assert_eq!(
+		sanitized(LocalExposure::natural()),
+		LocalExposure::natural()
+	);
+
+	let wild = sanitized(LocalExposure {
+		lift: LiftCurve::new(&[[9.0, 1.0], [f32::NAN, 99.0], [f32::NEG_INFINITY, -1.0]]),
+		limits: [3.0, f32::NAN],
+		detail: -7.0,
+		radius: 0.0,
+		edge: 0.0,
+	});
+	assert_eq!(
+		wild,
+		LocalExposure {
+			lift: LiftCurve::new(&[[0.0, 8.0], [0.0, -1.0], [9.0, 1.0]]),
+			limits: [0.0, 0.0],
+			detail: -1.0,
+			radius: 0.005,
+			edge: 0.05,
+		}
+	);
+}
+
+fn adaptation(adaptation: Adaptation) -> PostProcessConfig {
+	PostProcessConfig {
+		adaptation: Some(adaptation),
+		..PostProcessConfig::default()
+	}
+}
+
+#[test]
+fn adaptation_round_trips() {
+	for point in [None, Some([1.0, -2.0, 3.0])] {
+		let settings = Adaptation {
+			band: [-1.5, 0.5],
+			follow: 0.7,
+			limits: [-1.0, 4.0],
+			opening: 2.0,
+			closing: 0.25,
+			point,
+			point_share: 0.4,
+		};
+		let ops = [Op::SetPostProcess(adaptation(settings))];
+		let bytes = encode_ops(&ops);
+		assert_eq!(decode_ops(&bytes).unwrap(), ops);
+
+		for length in 0..bytes.len() {
+			assert!(decode_ops(&bytes[..length]).is_err());
+		}
+	}
+}
+
+#[test]
+fn adaptation_is_kept_within_bounds() {
+	let sanitized = |settings| adaptation(settings).sanitized().adaptation.unwrap();
+	assert_eq!(sanitized(Adaptation::natural()), Adaptation::default());
+
+	let wild = Adaptation {
+		band: [2.0, -9.0],
+		follow: 3.0,
+		limits: [1.0, f32::INFINITY],
+		opening: -1.0,
+		closing: f32::NAN,
+		point: Some([f32::NAN, 1.0e30, -3.0]),
+		point_share: -1.0,
+	};
+	let kept = sanitized(wild);
+	assert_eq!(
+		kept.band,
+		[2.0, 2.0],
+		"the band has no width, and stays where it was"
+	);
+	assert_eq!(kept.follow, 1.0);
+	assert_eq!([kept.limits[0], kept.opening, kept.point_share], [0.0; 3]);
+	assert!(kept.limits[1].is_finite() && kept.closing == 0.0);
+	assert!(kept.point.unwrap().iter().all(|at| at.is_finite()));
+}
+
+fn contact_shadows(sky: f32, sun: f32) -> PostProcessConfig {
+	PostProcessConfig {
+		contact_shadows: Some(ContactShadows { sky, sun }),
+		..PostProcessConfig::default()
+	}
+}
+
+#[test]
+fn contact_shadows_round_trip() {
+	let ops = [Op::SetPostProcess(contact_shadows(0.25, 0.0))];
+	let bytes = encode_ops(&ops);
+	assert_eq!(decode_ops(&bytes).unwrap(), ops);
+
+	for length in 0..bytes.len() {
+		assert!(decode_ops(&bytes[..length]).is_err());
+	}
+}
+
+#[test]
+fn contact_shadows_are_kept_within_bounds() {
+	let sanitized = |sky, sun| contact_shadows(sky, sun).sanitized();
+	assert_eq!(sanitized(0.5, 0.2), contact_shadows(0.5, 0.2));
+	assert_eq!(sanitized(-1.0, 900.0), contact_shadows(0.0, 5.0));
+	assert_eq!(
+		sanitized(f32::NAN, f32::INFINITY),
+		contact_shadows(0.0, 0.0)
+	);
+}
+
+#[test]
 fn every_event_round_trips() {
 	let events = every_event();
 	let bytes = encode_events(&events);
@@ -375,6 +566,24 @@ fn malformed_batches_are_rejected() {
 	let mut bytes = encode_ops(&[Op::Remove { node: NodeId(1) }]);
 	bytes[9] = 200;
 	assert_eq!(decode_ops(&bytes), Err(DecodeError("an unknown op")));
+
+	// Anti-aliasing of an unknown kind, which is the last byte but three.
+	let mut bytes = encode_ops(&[Op::SetPostProcess(PostProcessConfig::default())]);
+	let place = bytes.len() - 4;
+	bytes[place] = 2;
+	assert_eq!(
+		decode_ops(&bytes),
+		Err(DecodeError("an unknown kind of anti-aliasing"))
+	);
+
+	// More points than a curve has room for.
+	let mut bytes = encode_ops(&[local_exposure(LiftCurve::new(&[]))]);
+	let place = bytes.len() - 5 * size_of::<f32>() - 3;
+	bytes[place] = MAX_LIFT_POINTS as u8 + 1;
+	assert_eq!(
+		decode_ops(&bytes),
+		Err(DecodeError("too many points in a curve"))
+	);
 
 	// An unknown shading.
 	let mut bytes = encode_ops(&[Op::SetStyle(Style::default())]);
@@ -790,6 +999,56 @@ fn sanitizing_bounds_every_number() {
 			unreachable!()
 		};
 		assert!((0.0..=MAX_EXPOSURE).contains(&exposure));
+	}
+}
+
+#[test]
+fn sanitizing_bounds_skies() {
+	for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0e30, -1.0e30] {
+		let sky = Sky {
+			toward_sun: [value; 3],
+			sun_radius: value,
+			sun_illuminance: [value; 3],
+			sky_illuminance: value,
+			zenith: [value; 3],
+			horizon: [value; 3],
+			zenith_height: value,
+			cloud: [value; 3],
+			blend: value,
+			glow: [value; 3],
+			ground: [value; 3],
+			visibility: value,
+			haze_start: value,
+			haze_light: value,
+			ev100: value,
+		}
+		.sanitized();
+		let length: f32 = sky.toward_sun.iter().map(|value| value * value).sum();
+		assert!((length - 1.0).abs() < 1.0e-5, "{sky:?}");
+		assert!(sky.sun_radius > 0.0 && sky.sun_radius < 1.0, "{sky:?}");
+		assert!(
+			sky.zenith_height > 0.0 && sky.zenith_height <= 1.0,
+			"{sky:?}"
+		);
+		assert!((0.0..=1.0).contains(&sky.blend), "{sky:?}");
+		assert!((0.0..=1.0).contains(&sky.haze_light), "{sky:?}");
+		assert!(sky.visibility >= 1.0, "{sky:?}");
+		assert!(
+			sky.haze_start >= 0.0 && sky.haze_start.is_finite(),
+			"{sky:?}"
+		);
+		assert!(
+			sky.pre_exposure() > 0.0 && sky.pre_exposure().is_finite(),
+			"{sky:?}"
+		);
+
+		for light in sky.sun_illuminance.into_iter().chain([sky.sky_illuminance]) {
+			assert!((0.0..=1.0e6).contains(&light), "{sky:?}");
+		}
+
+		for channel in [sky.zenith, sky.horizon, sky.cloud, sky.glow, sky.ground].as_flattened() {
+			assert!((0.0..=100.0).contains(channel), "{sky:?}");
+		}
 	}
 }
 

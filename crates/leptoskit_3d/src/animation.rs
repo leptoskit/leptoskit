@@ -6,6 +6,7 @@ use glam::Vec3;
 use crate::asset::Asset;
 use crate::asset::Channel;
 use crate::asset::ChannelPath;
+use crate::asset::Clip;
 use crate::asset::Interpolation;
 use crate::protocol::Easing;
 use crate::protocol::LoopMode;
@@ -47,13 +48,25 @@ impl Pose {
 	}
 
 	fn copy_from(&mut self, other: &Self) {
-		self.translation.copy_from_slice(&other.translation);
-		self.rotation.copy_from_slice(&other.rotation);
-		self.scale.copy_from_slice(&other.scale);
+		self.copy_places_from(other);
 
 		for (weights, source) in self.weights.iter_mut().zip(&other.weights) {
 			weights.copy_from_slice(source);
 		}
+	}
+
+	/// Puts every node where `other` has it, leaving the morph weights.
+	pub fn copy_places_from(&mut self, other: &Self) {
+		self.translation.copy_from_slice(&other.translation);
+		self.rotation.copy_from_slice(&other.rotation);
+		self.scale.copy_from_slice(&other.scale);
+	}
+}
+
+/// Writes what `clip` shows at `time` over `pose`.
+pub(crate) fn sample_clip(clip: &Clip, time: f32, pose: &mut Pose) {
+	for channel in &clip.channels {
+		apply_channel(channel, time, 1.0, pose);
 	}
 }
 
@@ -428,6 +441,7 @@ mod tests {
 				values,
 				width: 3,
 			}],
+			labels: Vec::new(),
 		};
 
 		Asset {

@@ -7,6 +7,9 @@
 use glam::Quat;
 use glam::Vec3;
 
+use crate::collider_index::Form;
+use crate::collider_index::Placed;
+use crate::collider_index::Sweep;
 use crate::ecs::Entity;
 use crate::ecs::GameApp;
 use crate::ecs::GamePlugin;
@@ -16,6 +19,7 @@ use crate::ecs::Time;
 use crate::ecs::hash::FastMap;
 use crate::ecs::hash::FastSet;
 use crate::hierarchy::Transform3d;
+use crate::triangle_mesh::MeshCollider;
 use crate::world::World;
 
 /// Rigid-body motion class.
@@ -299,6 +303,21 @@ pub struct PhysicsRaycastHit {
 	pub point: Vec3,
 	/// Outward surface normal at `point`.
 	pub normal: Vec3,
+	/// Which triangle of a [`MeshCollider`] it is, for
+	/// [`TriangleMesh::triangle`](crate::TriangleMesh::triangle) and
+	/// [`TriangleMesh::material`](crate::TriangleMesh::material). `None` for a
+	/// [`Collider`].
+	pub triangle: Option<u32>,
+}
+
+impl PhysicsRaycastHit {
+	/// The name that the material of the triangle it hit has in the model, so
+	/// that a step on wood can sound like one. `None` for a [`Collider`].
+	#[must_use]
+	pub fn material<'a>(&self, world: &'a World) -> Option<&'a str> {
+		let collider = world.get_component::<MeshCollider>(self.entity)?;
+		collider.mesh.material(self.triangle?)
+	}
 }
 
 /// Kinematic character controller with slope limits, step-up climbing, and
@@ -363,6 +382,24 @@ struct BodySnap {
 	collider: Collider,
 	aabb_min: Vec3,
 	aabb_max: Vec3,
+}
+
+impl BodySnap {
+	fn posed(&self) -> Posed {
+		Posed {
+			pos: self.pos,
+			rot: self.rot,
+			shape: self.collider.shape,
+		}
+	}
+}
+
+/// A shape, and where it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Posed {
+	pos: Vec3,
+	rot: Quat,
+	shape: ColliderShape,
 }
 
 #[derive(Clone, Copy)]
@@ -570,7 +607,9 @@ pub fn step_physics(world: &mut World, dt: f32) {
 				continue;
 			}
 
-			if let Some((point, normal, penetration)) = narrowphase(&body_a, &body_b) {
+			if let Some((point, normal, penetration)) =
+				narrowphase(&body_a.posed(), &body_b.posed())
+			{
 				let is_sensor = body_a.collider.is_sensor || body_b.collider.is_sensor;
 				scratch.contacts.push(Contact {
 					idx_a,
@@ -769,7 +808,7 @@ fn approx_inv_inertia(shape: ColliderShape, mass: f32) -> f32 {
 	1.0 / inertia.max(1.0e-4)
 }
 
-fn collider_aabb(pos: Vec3, rot: Quat, shape: ColliderShape) -> (Vec3, Vec3) {
+pub(crate) fn collider_aabb(pos: Vec3, rot: Quat, shape: ColliderShape) -> (Vec3, Vec3) {
 	match shape {
 		ColliderShape::Sphere { radius } => {
 			let r = Vec3::splat(radius);
@@ -805,10 +844,10 @@ fn aabb_overlaps(min_a: Vec3, max_a: Vec3, min_b: Vec3, max_b: Vec3) -> bool {
 }
 
 /// Returns `(contact_point, normal_a_to_b, penetration)` if `a` and `b` overlap.
-fn narrowphase(a: &BodySnap, b: &BodySnap) -> Option<(Vec3, Vec3, f32)> {
+fn narrowphase(a: &Posed, b: &Posed) -> Option<(Vec3, Vec3, f32)> {
 	use ColliderShape as S;
 
-	match (a.collider.shape, b.collider.shape) {
+	match (a.shape, b.shape) {
 		(S::Sphere { radius: ra }, S::Sphere { radius: rb }) => sphere_sphere(a.pos, ra, b.pos, rb),
 		(S::Sphere { radius }, S::Box { half_extents }) => {
 			sphere_box(a.pos, radius, b.pos, b.rot, half_extents)
@@ -1128,7 +1167,7 @@ fn capsule_segment(pos: Vec3, rot: Quat, half_height: f32) -> (Vec3, Vec3) {
 }
 
 #[inline]
-fn closest_point_on_segment(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
+pub(crate) fn closest_point_on_segment(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
 	let ab = b - a;
 	let denom = ab.length_squared();
 
@@ -1140,7 +1179,7 @@ fn closest_point_on_segment(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
 	a + ab * t
 }
 
-fn closest_points_segments(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, Vec3) {
+pub(crate) fn closest_points_segments(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, Vec3) {
 	let da = a1 - a0;
 	let db = b1 - b0;
 	let diff = a0 - b0;
@@ -1184,6 +1223,13 @@ fn closest_points_segments(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> (Vec3, Vec
 
 /// Casts a ray `(origin, direction)` up to `max_distance` against all colliders
 /// matching `layer_mask`, returning the closest hit.
+///
+/// It meets the simulation, not the picture: colliders are where their
+/// transforms put them, however far between two fixed steps the frame is drawn.
+///
+/// It looks only at what is near its way, so a large world costs no more than a
+/// small one. A ray that goes on forever looks at every collider: give it the
+/// distance that matters.
 #[must_use]
 pub fn physics_raycast(
 	world: &World,
@@ -1192,33 +1238,80 @@ pub fn physics_raycast(
 	max_distance: f32,
 	layer_mask: u32,
 ) -> Option<PhysicsRaycastHit> {
-	let dir = direction.try_normalize()?;
-	let mut best: Option<PhysicsRaycastHit> = None;
-	let mut max_t = max_distance.max(0.0);
+	let sweep = Sweep::new(origin, direction.try_normalize()?, 0.0);
+	first_touched(world, &sweep, max_distance, layer_mask)
+}
 
-	world.for_each_read::<(Entity, &Transform3d, &Collider)>(|(entity, tf, col)| {
-		if (col.layer & layer_mask) == 0 {
-			return;
+/// The first collider of `layer_mask` that `sweep` touches, and where its
+/// middle is then. Of two at once, it is the one that queries come to first.
+fn first_touched(
+	world: &World,
+	sweep: &Sweep,
+	max_distance: f32,
+	layer_mask: u32,
+) -> Option<PhysicsRaycastHit> {
+	let mut furthest = max_distance.max(0.0);
+	let mut best: Option<PhysicsRaycastHit> = None;
+	let mut first = None;
+
+	world.colliders().along(sweep, furthest, |placed| {
+		if placed.layer & layer_mask == 0 {
+			return furthest;
 		}
 
-		let pos = tf.translation + tf.rotation * col.offset;
-		if let Some((t, normal)) = ray_vs_shape(origin, dir, max_t, pos, tf.rotation, col.shape)
-			&& t < max_t
-		{
-			max_t = t;
+		let Some((distance, normal, triangle)) = touch(placed, sweep, furthest) else {
+			return furthest;
+		};
+		let place = in_line(world, placed);
+		let is_first = distance < furthest
+			|| (distance == furthest && first.is_some_and(|first| place < first));
+
+		if is_first {
+			furthest = distance;
+			first = Some(place);
 			best = Some(PhysicsRaycastHit {
-				entity,
-				distance: t,
-				point: origin + dir * t,
+				entity: placed.whose.entity,
+				distance,
+				point: sweep.from + sweep.way * distance,
 				normal,
+				triangle,
 			});
 		}
+
+		furthest
 	});
+
 	best
+}
+
+/// Queries come to colliders in this order.
+fn in_line(world: &World, placed: &Placed) -> impl Ord + Copy + use<> {
+	(world.order(placed.whose.entity), placed.whose.is_mesh)
+}
+
+/// How far on `sweep` touches it within `furthest`, the normal there, and the
+/// triangle if it has any.
+fn touch(placed: &Placed, sweep: &Sweep, furthest: f32) -> Option<(f32, Vec3, Option<u32>)> {
+	let Placed { at, turn, form, .. } = placed;
+
+	match form {
+		Form::Shape(shape) => {
+			let shape = grown(*shape, sweep.radius);
+			let hit = ray_vs_shape(sweep.from, sweep.way, furthest, *at, *turn, shape);
+			hit.map(|(distance, normal)| (distance, normal, None))
+		}
+		Form::Mesh(mesh) => {
+			let touch = mesh.first(&sweep.seen_from(*at, *turn), furthest)?;
+			Some((touch.distance, *turn * touch.normal, Some(touch.triangle)))
+		}
+	}
 }
 
 /// Sweeps a sphere of `radius` along `(origin, direction)` up to `max_distance`
 /// against all colliders matching `layer_mask`, returning the closest hit.
+///
+/// It meets the simulation, not the picture: colliders are where their
+/// transforms put them, however far between two fixed steps the frame is drawn.
 #[must_use]
 pub fn physics_sphere_cast(
 	world: &World,
@@ -1228,51 +1321,41 @@ pub fn physics_sphere_cast(
 	max_distance: f32,
 	layer_mask: u32,
 ) -> Option<PhysicsRaycastHit> {
-	let dir = direction.try_normalize()?;
-	let r = radius.max(1.0e-4);
-	let mut best: Option<PhysicsRaycastHit> = None;
-	let mut max_t = max_distance.max(0.0);
+	let radius = radius.max(1.0e-4);
+	let sweep = Sweep::new(origin, direction.try_normalize()?, radius);
+	let hit = first_touched(world, &sweep, max_distance, layer_mask)?;
 
-	world.for_each_read::<(Entity, &Transform3d, &Collider)>(|(entity, tf, col)| {
-		if (col.layer & layer_mask) == 0 {
-			return;
-		}
-
-		let pos = tf.translation + tf.rotation * col.offset;
-		// Minkowski sum with sphere of radius `r` inflates target shapes cleanly.
-		let inflated = match col.shape {
-			ColliderShape::Sphere { radius: sr } => ColliderShape::Sphere { radius: sr + r },
-			ColliderShape::Box { half_extents } => ColliderShape::Box {
-				half_extents: half_extents + Vec3::splat(r),
-			},
-			ColliderShape::Capsule {
-				radius: cr,
-				half_height,
-			} => ColliderShape::Capsule {
-				radius: cr + r,
-				half_height,
-			},
-			ColliderShape::Plane { normal, offset } => ColliderShape::Plane {
-				normal,
-				offset: offset + r,
-			},
-		};
-		if let Some((t, normal)) = ray_vs_shape(origin, dir, max_t, pos, tf.rotation, inflated)
-			&& t < max_t
-		{
-			max_t = t;
-			best = Some(PhysicsRaycastHit {
-				entity,
-				distance: t,
-				point: origin + dir * t - normal * r,
-				normal,
-			});
-		}
-	});
-	best
+	Some(PhysicsRaycastHit {
+		point: hit.point - hit.normal * radius,
+		..hit
+	})
 }
 
-fn ray_vs_shape(
+/// What the middle of a sphere of `radius` cannot enter when the sphere meets
+/// `shape`. The corners of a box stay sharp.
+fn grown(shape: ColliderShape, radius: f32) -> ColliderShape {
+	match shape {
+		ColliderShape::Sphere { radius: own } => ColliderShape::Sphere {
+			radius: own + radius,
+		},
+		ColliderShape::Box { half_extents } => ColliderShape::Box {
+			half_extents: half_extents + Vec3::splat(radius),
+		},
+		ColliderShape::Capsule {
+			radius: own,
+			half_height,
+		} => ColliderShape::Capsule {
+			radius: own + radius,
+			half_height,
+		},
+		ColliderShape::Plane { normal, offset } => ColliderShape::Plane {
+			normal,
+			offset: offset + radius,
+		},
+	}
+}
+
+pub(crate) fn ray_vs_shape(
 	origin: Vec3,
 	dir: Vec3,
 	max_t: f32,
@@ -1408,6 +1491,93 @@ fn ray_vs_shape(
 	}
 }
 
+/// How much further than a character reaches its surroundings are looked at, in
+/// metres, so that a step seldom takes a second look.
+const ROOM: f32 = 1.0;
+
+/// What a character can bump into where it is, in the order queries come to it.
+struct Around {
+	/// The character itself, which is not in its own way.
+	entity: Entity,
+	lowest: Vec3,
+	highest: Vec3,
+	solids: Vec<Placed>,
+}
+
+impl Around {
+	fn new(entity: Entity) -> Self {
+		Self {
+			entity,
+			lowest: Vec3::INFINITY,
+			highest: Vec3::NEG_INFINITY,
+			solids: Vec::new(),
+		}
+	}
+
+	/// All there is between `lowest` and `highest`, and maybe more.
+	fn reaching(
+		&mut self,
+		world: &World,
+		lowest: Vec3,
+		highest: Vec3,
+	) -> impl Iterator<Item = &Placed> {
+		if lowest.cmplt(self.lowest).any() || highest.cmpgt(self.highest).any() {
+			self.look(world, lowest - ROOM, highest + ROOM);
+		}
+
+		self.solids.iter()
+	}
+
+	fn look(&mut self, world: &World, lowest: Vec3, highest: Vec3) {
+		(self.lowest, self.highest) = (lowest, highest);
+		self.solids.clear();
+		world.colliders().near(lowest, highest, |placed| {
+			if placed.is_sensor || placed.whose.entity == self.entity {
+				return;
+			}
+
+			self.solids.push(Placed {
+				turn: placed.turn.normalize(),
+				..placed.clone()
+			});
+		});
+		self.solids
+			.sort_unstable_by_key(|solid| in_line(world, solid));
+	}
+}
+
+/// Which way and how far an upright capsule at `at` has to go to be out of
+/// `solid`, if it is in there.
+fn way_out(at: Vec3, radius: f32, half_height: f32, solid: &Placed) -> Option<(Vec3, f32)> {
+	match &solid.form {
+		Form::Shape(shape) => {
+			let character = Posed {
+				pos: at,
+				rot: Quat::IDENTITY,
+				shape: ColliderShape::Capsule {
+					radius,
+					half_height,
+				},
+			};
+			let solid = Posed {
+				pos: solid.at,
+				rot: solid.turn,
+				shape: *shape,
+			};
+			let (_, inwards, depth) = narrowphase(&character, &solid)?;
+
+			Some((-inwards, depth))
+		}
+		Form::Mesh(mesh) => {
+			let ends = [-half_height, half_height]
+				.map(|height| solid.turn.conjugate() * (at + Vec3::Y * height - solid.at));
+			let contact = mesh.deepest(ends, radius)?;
+
+			Some((solid.turn * contact.normal, contact.depth))
+		}
+	}
+}
+
 /// Moves a kinematic entity with [`CharacterController`] and [`Transform3d`] by
 /// `desired_delta`, applying collide-and-slide, slope clamping, and automatic
 /// step-up over low ledges.
@@ -1416,64 +1586,36 @@ pub fn move_character(
 	entity: Entity,
 	desired_delta: Vec3,
 ) -> Option<CharacterMoveResult> {
+	collide_and_slide(world, desired_delta, Around::new(entity))
+}
+
+fn collide_and_slide(
+	world: &mut World,
+	desired_delta: Vec3,
+	mut around: Around,
+) -> Option<CharacterMoveResult> {
+	let entity = around.entity;
 	let mut ctrl = *world.get_component::<CharacterController>(entity)?;
 	let start_pos = world.get_component::<Transform3d>(entity)?.translation;
 	let min_ground_dot = ctrl.max_slope_angle.clamp(0.05, 1.5).cos();
+	let body =
+		Vec3::new(ctrl.radius, ctrl.half_height + ctrl.radius, ctrl.radius) + ctrl.skin_width;
 
-	// Snapshot all non-self solid colliders.
-	let mut obstacles: Vec<BodySnap> = Vec::new();
-	world.for_each_read::<(Entity, &Transform3d, &Collider)>(|(other, tf, col)| {
-		if other == entity || col.is_sensor {
-			return;
-		}
-
-		let pos = tf.translation + tf.rotation * col.offset;
-		let (aabb_min, aabb_max) = collider_aabb(pos, tf.rotation, col.shape);
-		obstacles.push(BodySnap {
-			entity: other,
-			pos,
-			rot: tf.rotation.normalize(),
-			lin_vel: Vec3::ZERO,
-			ang_vel: Vec3::ZERO,
-			inv_mass: 0.0,
-			inv_inertia: 0.0,
-			restitution: 0.0,
-			friction: 0.0,
-			lock_rotation: true,
-			collider: *col,
-			aabb_min,
-			aabb_max,
-		});
-	});
-
-	let resolve_pos = |pos: Vec3| -> (Vec3, bool, Vec3, bool) {
+	let mut resolve_pos = |pos: Vec3| -> (Vec3, bool, Vec3, bool) {
 		let mut p = pos;
 		let mut hit_any = false;
 		let mut grounded = false;
 		let mut ground_normal = Vec3::Y;
 
 		for _ in 0..4 {
-			let char_snap = BodySnap {
-				entity,
-				pos: p,
-				rot: Quat::IDENTITY,
-				lin_vel: Vec3::ZERO,
-				ang_vel: Vec3::ZERO,
-				inv_mass: 1.0,
-				inv_inertia: 0.0,
-				restitution: 0.0,
-				friction: 0.0,
-				lock_rotation: true,
-				collider: Collider::capsule(ctrl.radius + ctrl.skin_width, ctrl.half_height),
-				aabb_min: p - Vec3::new(ctrl.radius, ctrl.half_height + ctrl.radius, ctrl.radius),
-				aabb_max: p + Vec3::new(ctrl.radius, ctrl.half_height + ctrl.radius, ctrl.radius),
-			};
+			let from = p;
 			let mut depenetrated = false;
 
-			for obs in &obstacles {
-				if let Some((_, normal_char_to_obs, pen)) = narrowphase(&char_snap, obs) {
-					let push = -normal_char_to_obs; // out of obstacle
-					p += push * pen;
+			for solid in around.reaching(world, p - body, p + body) {
+				if let Some((push, depth)) =
+					way_out(from, ctrl.radius + ctrl.skin_width, ctrl.half_height, solid)
+				{
+					p += push * depth;
 					hit_any = true;
 					depenetrated = true;
 
@@ -1563,6 +1705,9 @@ impl GamePlugin for PhysicsPlugin {
 			);
 	}
 }
+
+#[cfg(test)]
+mod search_tests;
 
 #[cfg(test)]
 mod tests {

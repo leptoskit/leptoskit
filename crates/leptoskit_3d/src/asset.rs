@@ -1,11 +1,18 @@
 //! A loaded model: meshes, materials, the node tree, skins, and animation
 //! clips, decoded once and shared by every instance in every scene.
 
+pub(crate) use crate::image::NamedImage;
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use glam::Mat4;
 use glam::Quat;
 use glam::Vec3;
+
+use crate::morphs::Targets;
+use crate::reload::Elsewhere;
+use crate::surface::Slopes;
 
 /// One vertex as the GPU reads it: 48 bytes (16-byte aligned).
 #[repr(C)]
@@ -54,6 +61,34 @@ pub(crate) struct InkVertex {
 	/// The line weight minus one, as a signed normalized byte: -127 draws no
 	/// line, 0 the part's line, 127 one twice as heavy.
 	pub weight: i8,
+}
+
+impl InkVertex {
+	/// What a vertex says by itself, which no other at its place has another normal
+	/// than, and no file another line.
+	pub fn of(vertex: &Vertex) -> Self {
+		Self {
+			normal: snorm(vertex.normal.into()),
+			weight: 0,
+		}
+	}
+}
+
+impl From<&SkinVertex> for SkinVertex8 {
+	fn from(skin: &SkinVertex) -> Self {
+		Self {
+			joints0: skin.joints,
+			weights0: skin.weights,
+			..Self::default()
+		}
+	}
+}
+
+/// A unit vector as signed normalized bytes.
+pub(crate) fn snorm(vector: Vec3) -> [i8; 3] {
+	vector
+		.to_array()
+		.map(|value| (value.clamp(-1.0, 1.0) * 127.0).round() as i8)
 }
 
 /// An axis-aligned box.
@@ -109,13 +144,22 @@ impl Aabb {
 	}
 }
 
-/// Where a primitive's morph targets live in [`Asset::morph_deltas`]. Target
-/// `t` of vertex `v` has its position delta at index
-/// `base + (t * vertex_count + v) * 2`, and its normal delta right after it.
+/// Where a primitive's morph targets are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MorphRange {
-	pub base: u32,
+	/// The first of them in [`Asset::morphs`].
+	pub first: u32,
 	pub targets: u32,
+	/// Where they start on the GPU, which has a texel for each vertex of each target:
+	/// that of target `t` and vertex `v` is `texel + t * vertex_count + v`.
+	pub texel: u32,
+}
+
+impl MorphRange {
+	/// Its targets' places in [`Asset::morphs`].
+	pub fn targets(self) -> std::ops::Range<usize> {
+		self.first as usize..(self.first + self.targets) as usize
+	}
 }
 
 /// A drawable piece of a mesh with one material. Its indices count from its
@@ -131,6 +175,9 @@ pub(crate) struct Primitive {
 	/// Where its joints and weights start in [`Asset::skin_vertices`] and [`Asset::skin_vertices_8`].
 	pub skin_base: Option<u32>,
 	pub morph: Option<MorphRange>,
+	/// How it changes along its surface, if its normals follow that. See
+	/// [`Asset::with_surface_normals`].
+	pub slopes: Option<Slopes>,
 	/// Whether any triangle in this primitive touches an open boundary edge of
 	/// its mesh, so paper knockout draws it double-sided with outward edge
 	/// normals.
@@ -200,6 +247,20 @@ pub(crate) struct Clip {
 	pub name: String,
 	pub duration: f32,
 	pub channels: Vec<Channel>,
+	/// In order of their start.
+	pub labels: Vec<ClipLabel>,
+}
+
+/// A named stretch of a clip, stored in the file with it: a foot on the
+/// ground, a hand on a rein, a sword that cuts.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct ClipLabel {
+	/// What happens.
+	pub name: String,
+	/// The second it starts at.
+	pub start: f32,
+	/// The second it ends at.
+	pub end: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -207,6 +268,15 @@ pub(crate) enum AlphaMode {
 	Opaque,
 	Mask(f32),
 	Blend,
+}
+
+/// How much light the shadow of a material with [`AlphaMode::Mask`] lets through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MaskShadow {
+	/// All or none, as the cutoff says.
+	AtCutoff,
+	/// What its alpha leaves. A file asks for it with `extras.shadow_by_alpha`.
+	ByAlpha,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -240,13 +310,19 @@ pub(crate) struct Material {
 	pub emissive_texture: Option<TextureRef>,
 	pub emissive_strength: f32,
 	pub alpha: AlphaMode,
+	pub mask_shadow: MaskShadow,
 	pub double_sided: bool,
 	pub unlit: bool,
+	pub tidal: bool,
 	// Extended glTF 2.0 PBR extensions:
 	/// `KHR_materials_ior` (default `1.5`).
 	pub ior: f32,
 	/// `KHR_materials_specular` scalar factor (default `1.0`).
 	pub specular_factor: f32,
+	/// What scales that by its alpha. Its image is only decoded if another
+	/// texture of the material shows it too: the shader has no slot for this
+	/// one alone.
+	pub specular_texture: Option<TextureRef>,
 	/// `KHR_materials_specular` linear RGB color factor (default `[1.0; 3]`).
 	pub specular_color: [f32; 3],
 	/// `KHR_materials_clearcoat` strength in `[0, 1]`.
@@ -275,10 +351,63 @@ pub(crate) struct Material {
 	pub attenuation_distance: f32,
 	/// `KHR_materials_volume` linear RGB attenuation tint.
 	pub attenuation_color: [f32; 3],
-	/// Subsurface scattering wrap/translucency strength in `[0, 1]`.
-	pub subsurface: f32,
-	/// Subsurface scattering linear RGB tint.
-	pub subsurface_color: [f32; 3],
+	/// What comes through it from behind.
+	pub thin: Option<Thin>,
+	/// How light spreads under it.
+	pub scatter: Option<Scatter>,
+	/// The [`Ground`] it is part of. Its own textures then only stand in for
+	/// what a GPU cannot read of that.
+	pub ground: Option<usize>,
+}
+
+/// `KHR_materials_diffuse_transmission`: a sheet so thin that some of the
+/// light it scatters leaves by the other side, such as a leaf.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Thin {
+	/// How much of the scattered light goes through, in `[0, 1]`.
+	pub share: f32,
+	/// Its alpha multiplies `share`.
+	pub share_texture: Option<TextureRef>,
+	/// The colour of the light that comes through, as linear RGB.
+	pub color: [f32; 3],
+	pub color_texture: Option<TextureRef>,
+}
+
+/// `KHR_materials_scatter` in a `KHR_materials_volume`: a body that light gets
+/// into, and leaves again close by, such as skin or wax.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Scatter {
+	/// How much of the light goes in, and the colour of what comes out. Where the
+	/// body is thin, some of it leaves by the other side.
+	pub sheet: Thin,
+	/// How far red, green, and blue light goes on average before it turns, in
+	/// metres.
+	pub path: [f32; 3],
+	/// How far it is to the other side, in metres.
+	pub thickness: f32,
+	/// Its green channel multiplies `thickness`.
+	pub thickness_texture: Option<TextureRef>,
+}
+
+impl Scatter {
+	/// So thick, in metres, that no light comes through.
+	pub const THICKEST: f32 = 1.0e3;
+
+	/// `path` in metres, within what the shader can work with. Light that goes on
+	/// for a metre is in glass.
+	pub fn sane_path(path: f32) -> f32 {
+		path.clamp(1.0e-7, 1.0)
+	}
+
+	/// The path of light through a volume that lets `color` through `distance`
+	/// metres of it. `forward` is how much its light tends to keep its way, from
+	/// -1 to 1: that takes it further.
+	pub fn path(distance: f32, color: [f32; 3], forward: f32) -> [f32; 3] {
+		color.map(|color| {
+			let straight = distance / -color.clamp(1.0e-6, 1.0 - 1.0e-6).ln();
+			Self::sane_path(straight / (1.0 - forward))
+		})
+	}
 }
 
 impl Material {
@@ -288,12 +417,19 @@ impl Material {
 		(self.ior - 1.5).abs() > 1.0e-4
 			|| (self.specular_factor - 1.0).abs() > 1.0e-4
 			|| self.specular_color != [1.0; 3]
-			|| self.clearcoat > 0.0
+			|| self.has_layers()
+	}
+
+	/// Whether there is more to its light than one surface that reflects: a
+	/// clear coat, sheen, brushed or iridescent metal, or glass. Drawing it takes
+	/// a larger shader, so it costs more.
+	#[must_use]
+	pub fn has_layers(&self) -> bool {
+		self.clearcoat > 0.0
 			|| self.sheen_color.iter().any(|&c| c > 0.0)
 			|| self.anisotropy.abs() > 1.0e-4
 			|| self.iridescence > 0.0
 			|| self.transmission > 0.0
-			|| self.subsurface > 0.0
 	}
 }
 
@@ -314,10 +450,13 @@ impl Default for Material {
 			emissive_texture: None,
 			emissive_strength: 1.0,
 			alpha: AlphaMode::Opaque,
+			mask_shadow: MaskShadow::AtCutoff,
 			double_sided: false,
 			unlit: false,
+			tidal: false,
 			ior: 1.5,
 			specular_factor: 1.0,
+			specular_texture: None,
 			specular_color: [1.0; 3],
 			clearcoat: 0.0,
 			clearcoat_roughness: 0.0,
@@ -332,19 +471,119 @@ impl Default for Material {
 			thickness: 0.0,
 			attenuation_distance: f32::INFINITY,
 			attenuation_color: [1.0; 3],
-			subsurface: 0.0,
-			subsurface_color: [1.0, 0.25, 0.15],
+			scatter: None,
+			thin: None,
+			ground: None,
+		}
+	}
+}
+
+/// Ground: layers of earth that a mask over a whole place blends, wets, and
+/// floods. `docs/agents/3d.md` says what each texture holds.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Ground {
+	/// Wetness, silt, wear, and the depth of standing water.
+	pub mask: NamedImage,
+	/// The layers' colours, with their heights as alpha. Each kind of texture
+	/// has as many as there are layers, all of one size and format.
+	pub colors: Vec<NamedImage>,
+	pub normals: Vec<NamedImage>,
+	/// Their occlusion and roughness.
+	pub surfaces: Vec<NamedImage>,
+	/// The X and Z of the mask's first corner in the model's space, in metres.
+	/// Its columns run toward +X from there, and its rows toward −Z.
+	pub corner: [f32; 2],
+	/// How long the mask's side is in metres.
+	pub side: f32,
+	/// What the layers' bumps are scaled by.
+	pub normal_scale: f32,
+	/// How strongly it reflects when dry and when soaked, next to an ordinary
+	/// surface.
+	pub strength: [f32; 2],
+	/// How rough it is at most when soaked.
+	pub wet_roughness: f32,
+	/// What it then multiplies its colour by.
+	pub wet_color: [f32; 3],
+}
+
+impl Ground {
+	/// From the world to where the mask lies, for a model at `root`. A model that
+	/// is pressed flat has no way back, and its mask stays where the file put it.
+	pub fn to_mask(root: Mat4) -> Mat4 {
+		let back = root.inverse();
+
+		if back.is_finite() {
+			back
+		} else {
+			Mat4::IDENTITY
 		}
 	}
 }
 
 /// A decoded image: either standard RGBA8 pixels or a pre-compressed/mipmapped KTX2 container.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Image {
 	pub width: u32,
 	pub height: u32,
 	pub pixels: Vec<u8>,
 	pub ktx2: Option<crate::ktx2::Ktx2Image>,
+}
+
+impl Image {
+	/// An image of RGBA pixels, 8 bits a channel.
+	pub fn from_pixels(width: u32, height: u32, pixels: Vec<u8>) -> Self {
+		Self {
+			width,
+			height,
+			pixels,
+			ktx2: None,
+		}
+	}
+}
+
+/// The triangles of one node of a model that have one material. See
+/// [`Asset::pieces`].
+#[derive(Clone, Copy, Debug)]
+pub struct Piece<'a> {
+	asset: &'a Asset,
+	node: &'a AssetNode,
+	primitive: &'a Primitive,
+	place: Mat4,
+}
+
+impl<'a> Piece<'a> {
+	/// The name of its node.
+	#[must_use]
+	pub fn node(&self) -> &'a str {
+		&self.node.name
+	}
+
+	/// The name of its material, which is empty when it has none.
+	#[must_use]
+	pub fn material(&self) -> &'a str {
+		&self.asset.materials[self.primitive.material].name
+	}
+
+	/// The corners of each triangle, in the model's space.
+	pub fn triangles(&self) -> impl ExactSizeIterator<Item = [Vec3; 3]> + use<'a> {
+		let Self {
+			asset,
+			primitive,
+			place,
+			..
+		} = *self;
+		let arrays = asset.whole();
+		let first = primitive.first_index as usize;
+		let base = primitive.base_vertex as usize;
+
+		(0..primitive.index_count as usize / 3).map(move |triangle| {
+			[0, 1, 2].map(|corner| {
+				let index = arrays.indices[first + triangle * 3 + corner] as usize;
+				let vertex: &Vertex = &arrays.vertices[base + index];
+				place.transform_point3(Vec3::from(vertex.position))
+			})
+		})
+	}
 }
 
 /// A model loaded from a glTF file or built procedurally, decoded and ready to draw.
@@ -359,20 +598,24 @@ pub struct Asset {
 	pub(crate) roots: Vec<usize>,
 	pub(crate) meshes: Vec<Mesh>,
 	pub(crate) materials: Vec<Material>,
-	pub(crate) images: Vec<Image>,
+	pub(crate) images: Vec<NamedImage>,
+	pub(crate) grounds: Vec<Ground>,
 	pub(crate) skins: Vec<Skin>,
 	pub(crate) clips: Vec<Clip>,
 	pub(crate) vertices: Vec<Vertex>,
 	pub(crate) skin_vertices: Vec<SkinVertex>,
 	/// Full 8-bone skinning influences (parallel to `skin_vertices`) for Modern GPU compute skinning.
+	/// Empty unless some vertex follows more than four bones: see [`Asset::eight_bones`].
 	pub(crate) skin_vertices_8: Vec<SkinVertex8>,
-	/// One per vertex, in [`Asset::vertices`]' order.
+	/// One per vertex, in [`Asset::vertices`]' order. Empty if each is what its vertex
+	/// alone says: see [`Asset::ink`].
 	pub(crate) ink_vertices: Vec<InkVertex>,
 	/// Optional per-vertex knockout normals for assets that contain open
 	/// single-sided sheets; empty when every mesh in the asset is closed.
 	pub(crate) knockout_vertices: Vec<InkVertex>,
 	pub(crate) indices: Vec<u32>,
-	pub(crate) morph_deltas: Vec<[f32; 4]>,
+	/// How far each morph target moves each vertex, and then how it turns its normal.
+	pub(crate) morphs: Targets<6>,
 	pub(crate) names: HashMap<String, usize>,
 	/// Per node, how long a unit of its mesh's space is in the rest pose, in
 	/// the model's metres.
@@ -380,9 +623,35 @@ pub struct Asset {
 	/// Per node, IEEE CRC-32 of its name, for deterministic per-part line
 	/// wobble seeds.
 	pub(crate) seeds: Vec<u32>,
+	/// Where the arrays of its meshes are, if it has none itself. Whoever reads
+	/// [`Self::vertices`] and the others, or the tree of a primitive, goes by
+	/// [`Self::whole`].
+	pub(crate) elsewhere: Option<Arc<Elsewhere>>,
 }
 
 impl Asset {
+	pub(crate) fn all_images(&self) -> impl Iterator<Item = &NamedImage> {
+		self.images
+			.iter()
+			.chain(self.grounds.iter().flat_map(|ground| {
+				std::iter::once(&ground.mask)
+					.chain(&ground.colors)
+					.chain(&ground.normals)
+					.chain(&ground.surfaces)
+			}))
+	}
+
+	pub(crate) fn all_images_mut(&mut self) -> impl Iterator<Item = &mut NamedImage> {
+		self.images
+			.iter_mut()
+			.chain(self.grounds.iter_mut().flat_map(|ground| {
+				std::iter::once(&mut ground.mask)
+					.chain(&mut ground.colors)
+					.chain(&mut ground.normals)
+					.chain(&mut ground.surfaces)
+			}))
+	}
+
 	/// The animation clips' names, in file order.
 	pub fn clip_names(&self) -> impl Iterator<Item = &str> {
 		self.clips.iter().map(|clip| clip.name.as_str())
@@ -392,6 +661,51 @@ impl Asset {
 	/// hide, restyle, and attach to.
 	pub fn node_names(&self) -> impl Iterator<Item = &str> {
 		self.nodes.iter().map(|node| node.name.as_str())
+	}
+
+	/// Its triangles, as the model stands in its rest pose: one piece for each
+	/// material of each node that has a mesh.
+	pub fn pieces(&self) -> impl Iterator<Item = Piece<'_>> {
+		let places = self.rest_places();
+		let nodes = self.nodes.iter().zip(places);
+
+		nodes.flat_map(move |(node, place)| {
+			let mesh = node.mesh.map(|mesh| &self.meshes[mesh]);
+			let primitives = mesh.into_iter().flat_map(|mesh| &mesh.primitives);
+
+			primitives.map(move |primitive| Piece {
+				asset: self,
+				node,
+				primitive,
+				place,
+			})
+		})
+	}
+
+	/// The space of each node's mesh in the model's, in the rest pose. For a
+	/// skinned one that is where its first bone puts it.
+	pub(crate) fn rest_places(&self) -> Vec<Mat4> {
+		let mut places = vec![Mat4::IDENTITY; self.nodes.len()];
+		let roots = self.roots.iter().map(|root| (*root, Mat4::IDENTITY));
+		let mut stack: Vec<(usize, Mat4)> = roots.collect();
+
+		while let Some((index, parent)) = stack.pop() {
+			let node = &self.nodes[index];
+			let place =
+				Mat4::from_scale_rotation_translation(node.scale, node.rotation, node.translation);
+			places[index] = parent * place;
+			stack.extend(node.children.iter().map(|child| (*child, places[index])));
+		}
+
+		let bind = |node: &AssetNode| {
+			let skin = &self.skins[node.skin?];
+			Some(places[*skin.joints.first()?] * *skin.inverse_bind.first()?)
+		};
+		let nodes = self.nodes.iter().zip(&places);
+
+		nodes
+			.map(|(node, place)| bind(node).unwrap_or(*place))
+			.collect()
 	}
 
 	/// The morph targets' names across every mesh, each once.
@@ -408,12 +722,12 @@ impl Asset {
 
 	/// How many vertices its meshes hold.
 	pub fn vertex_count(&self) -> usize {
-		self.vertices.len()
+		self.sizes().vertices
 	}
 
 	/// How many triangles its meshes hold.
 	pub fn triangle_count(&self) -> usize {
-		self.indices.len() / 3
+		self.sizes().indices / 3
 	}
 
 	/// How many meshes it has, and how many primitives they hold.
@@ -432,7 +746,8 @@ impl Asset {
 	/// Returns `true` if any skinned vertex uses secondary bone influences (`JOINTS_1`/`WEIGHTS_1`).
 	#[must_use]
 	pub fn has_eight_bone_skin(&self) -> bool {
-		self.skin_vertices_8.iter().any(|s| s.weights1 != [0; 4])
+		// They are only kept where there are any.
+		self.sizes().skin_vertices_8 > 0
 	}
 
 	/// A clip's length in seconds.
@@ -441,6 +756,51 @@ impl Asset {
 			.iter()
 			.find(|clip| clip.name == name)
 			.map(|clip| clip.duration)
+	}
+
+	/// What the ink line needs of each vertex. This model has to be a whole one.
+	pub(crate) fn ink(&self) -> Cow<'_, [InkVertex]> {
+		if self.ink_vertices.is_empty() {
+			self.vertices.iter().map(InkVertex::of).collect()
+		} else {
+			Cow::Borrowed(&self.ink_vertices)
+		}
+	}
+
+	/// All the bones that each skinned vertex follows. This model has to be a whole
+	/// one.
+	pub(crate) fn eight_bones(&self) -> Cow<'_, [SkinVertex8]> {
+		if self.skin_vertices_8.is_empty() {
+			self.skin_vertices.iter().map(SkinVertex8::from).collect()
+		} else {
+			Cow::Borrowed(&self.skin_vertices_8)
+		}
+	}
+
+	/// Lets go of what it can do without, once it is all there.
+	pub(crate) fn trim(&mut self) {
+		let ink = self.ink_vertices.iter().zip(&self.vertices);
+
+		if ink
+			.into_iter()
+			.all(|(ink, vertex)| *ink == InkVertex::of(vertex))
+		{
+			self.ink_vertices = Vec::new();
+		}
+
+		self.vertices.shrink_to_fit();
+		self.skin_vertices.shrink_to_fit();
+		self.skin_vertices_8.shrink_to_fit();
+		self.ink_vertices.shrink_to_fit();
+		self.knockout_vertices.shrink_to_fit();
+		self.indices.shrink_to_fit();
+		self.morphs.shrink();
+	}
+
+	/// Those of its primitives whose normals follow their surface.
+	pub(crate) fn slopes(&self) -> impl Iterator<Item = &Slopes> {
+		let primitives = self.meshes.iter().flat_map(|mesh| &mesh.primitives);
+		primitives.filter_map(|primitive| primitive.slopes.as_ref())
 	}
 
 	/// The node with `name`, the first one when several share it.

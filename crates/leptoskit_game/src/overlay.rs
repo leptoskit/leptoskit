@@ -5,21 +5,71 @@
 //! diffs it into a mutation plan and lays it out. This module does not compile
 //! a second language. It records the committed frames.
 
+use leptoskit_canvas::Rect;
+use leptoskit_native::Color;
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
 use leptoskit_native::NativeSurface;
+use leptoskit_native::TextStyle;
 use leptoskit_yoga::NodeId;
 
 use crate::Error;
+use crate::raster::DrawList;
 use crate::raster::GlyphRun;
 use crate::raster::ScreenRect;
 
 /// Boxes and labels from one committed tree.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct Overlay {
 	pub rects: Vec<ScreenRect>,
-	pub glyphs: Vec<GlyphRun>,
+	pub labels: Vec<Label>,
+}
+
+/// A text, and where the layout puts it.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Label {
+	pub text: String,
+	pub style: TextStyle,
+	pub color: [u8; 4],
+	pub frame: Rect,
+	/// The padding and borders between its frame and the text.
+	pub insets: leptoskit_yoga::Rect<f32>,
+	/// Whether it is the title of a button, which goes in the middle.
+	pub is_button: bool,
+}
+
+impl Label {
+	/// The text in the letters of [`Overlay::into_draw_list`].
+	fn into_glyphs(self) -> GlyphRun {
+		let scale = 2.0;
+		let height = 7.0 * scale;
+		GlyphRun {
+			x: self.frame.x + 8.0,
+			y: self.frame.y + (self.frame.height - height).max(0.0) / 2.0,
+			text: self.text,
+			color: self.color,
+			scale,
+		}
+	}
+}
+
+impl Overlay {
+	/// Whether the tree draws nothing.
+	#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+	pub const fn is_empty(&self) -> bool {
+		self.rects.is_empty() && self.labels.is_empty()
+	}
+
+	/// What draws the tree where no window brings a typeface: in letters of one
+	/// size, made of strokes.
+	pub fn into_draw_list(self) -> DrawList {
+		DrawList {
+			rects: self.rects,
+			glyphs: self.labels.into_iter().map(Label::into_glyphs).collect(),
+			..DrawList::default()
+		}
+	}
 }
 
 pub(crate) fn read(surface: &NativeSurface<HeadlessBackend>) -> Overlay {
@@ -52,22 +102,18 @@ fn walk(
 			y,
 			width: frame.width,
 			height: frame.height,
-			color: [color.red(), color.green(), color.blue(), color.alpha()],
+			color: bytes(color),
 		});
 	}
 
 	if let Some(text) = props.text.as_ref().filter(|text| !text.is_empty()) {
-		let color = props
-			.color
-			.unwrap_or(leptoskit_native::Color::rgba(255, 255, 255, 255));
-		let scale = 2.0;
-		let height = 7.0 * scale;
-		overlay.glyphs.push(GlyphRun {
-			x: x + 8.0,
-			y: y + (frame.height - height).max(0.0) / 2.0,
+		overlay.labels.push(Label {
 			text: text.clone(),
-			color: [color.red(), color.green(), color.blue(), color.alpha()],
-			scale,
+			style: props.text_style(),
+			color: props.color.map_or([255; 4], bytes),
+			frame: Rect::new(x, y, frame.width, frame.height),
+			insets: props.content_insets.unwrap_or_default(),
+			is_button: surface.kind(id) == NativeKind::Button,
 		});
 	}
 
@@ -76,7 +122,12 @@ fn walk(
 	}
 }
 
+fn bytes(color: Color) -> [u8; 4] {
+	[color.red(), color.green(), color.blue(), color.alpha()]
+}
+
 /// Presses the control whose text or accessibility label is `label`.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn tap(surface: &NativeSurface<HeadlessBackend>, label: &str) -> Result<(), Error> {
 	let Some(id) = find(surface, surface.root(), label) else {
 		return Err(Error::Label(label.to_owned()));
@@ -96,6 +147,7 @@ pub(crate) fn tap(surface: &NativeSurface<HeadlessBackend>, label: &str) -> Resu
 	Ok(())
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn find(
 	surface: &NativeSurface<HeadlessBackend>,
 	id: Option<NodeId>,
@@ -119,6 +171,7 @@ fn find(
 	named.then_some(id)
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn absolute(surface: &NativeSurface<HeadlessBackend>, id: NodeId) -> Option<(f32, f32, f32, f32)> {
 	let frame = surface.frame(id)?;
 	let mut x = frame.x;
@@ -168,7 +221,7 @@ mod tests {
 		surface.set_viewport(320.0, 180.0);
 		surface.set_owned_root(menu());
 		let overlay = read(&surface);
-		assert!(overlay.glyphs.iter().any(|run| run.text == "Restart"));
+		assert!(overlay.labels.iter().any(|label| label.text == "Restart"));
 		assert!(
 			overlay
 				.rects

@@ -6,6 +6,9 @@ mod support;
 
 use std::sync::Arc;
 
+use glam::Mat4;
+use glam::Quat;
+use glam::Vec3;
 use leptoskit_3d::*;
 use support::fixture;
 
@@ -266,6 +269,295 @@ fn skinning_follows_the_joints_and_once_clips_finish() {
 	assert_eq!(parts(&hits(&mut world, -0.65, 0.8)), ["body"]);
 }
 
+/// The rig's arm turned `degrees` about z, as a host that poses it would.
+fn raised(world: &mut World, degrees: f32) -> bool {
+	let asset = Asset::from_slice(&fixture::rig()).unwrap();
+	let arm = asset.parts().position(|part| part.name == "arm").unwrap();
+	let rest = asset.parts().nth(arm).unwrap().rest;
+	let turn = PartPose {
+		rotation: Quat::from_rotation_z(degrees.to_radians()),
+		..rest
+	};
+	// The part after the last there is is left out.
+	world.pose_model(FIGURE, [(arm, turn), (asset.parts().len(), turn)])
+}
+
+#[test]
+fn a_host_reads_a_models_parts_and_where_a_clip_puts_them() {
+	let asset = Asset::from_slice(&fixture::rig()).unwrap();
+	let parts: Vec<Part<'_>> = asset.parts().collect();
+	assert_eq!(parts[2].name, "arm");
+	assert_eq!(parts[2].parent, Some(1));
+	assert_eq!(parts[0].parent, None);
+	assert_eq!(parts[2].rest.translation, Vec3::new(0.0, 0.8, 0.0));
+
+	let end = asset.clip_pose("raise", 1.0).unwrap();
+	assert_eq!(end.len(), parts.len());
+	let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+	assert!(end[2].rotation.dot(quarter).abs() > 0.999_999);
+	assert_eq!(end[1], parts[1].rest);
+	let tip = end[2].to_matrix().transform_point3(Vec3::X);
+	assert!(tip.distance(Vec3::new(0.0, 1.8, 0.0)) < 1.0e-5, "{tip}");
+	assert_eq!(asset.clip_pose("rise", 1.0), None);
+}
+
+#[test]
+fn a_host_holds_a_model_in_its_own_pose_until_it_lets_go() {
+	let mut world = scene();
+	assert!(!world.pose_model(NodeId(99), []), "there is no such node");
+	assert!(raised(&mut world, 90.0));
+	assert!(world.needs_frame());
+	world.advance(0.0);
+	assert_eq!(parts(&hits(&mut world, -0.65, 0.8)), ["body"]);
+	assert!(!world.needs_frame(), "a pose that is held asks for nothing");
+
+	// A clip that moves the same arm does not take it over.
+	world.apply([Op::Play {
+		node: FIGURE,
+		play: Play::new("bob").once(),
+	}]);
+	run(&mut world, 1.1);
+	assert_eq!(parts(&hits(&mut world, -0.65, 0.8)), ["body"]);
+
+	world.release_model(FIGURE);
+	assert!(world.needs_frame());
+	world.advance(0.0);
+	assert!(hits(&mut world, -0.65, 0.8).is_empty());
+}
+
+#[test]
+fn a_host_reads_a_models_morph_targets_and_what_a_clip_makes_of_them() {
+	let asset = Asset::from_slice(&fixture::rig()).unwrap();
+	let targets = asset.morph_targets();
+	assert_eq!(targets.len(), 2);
+	assert_eq!((targets[0].name, targets[1].name), ("grow", "shrink"));
+	assert!(targets.iter().all(|target| target.rest == 0.0));
+	assert_eq!(asset.clip_weights("swell", 0.25), Some(vec![0.25, 0.0]));
+	assert_eq!(asset.clip_weights("raise", 0.25), None, "it moves an arm");
+	assert_eq!(asset.clip_weights("swelling", 0.25), None);
+}
+
+#[test]
+fn a_morph_target_moves_what_hangs_from_a_part_or_something_else() {
+	let part = |model: &Asset, name: &str| model.parts().position(|part| part.name == name);
+	let reach = |model: &Asset, name: &str| model.morph_reach(part(model, name).unwrap());
+
+	// Both shapes of the rig's head take each of its 24 corners out by half of
+	// how far it is from the middle.
+	let rig = Asset::from_slice(&fixture::rig()).unwrap();
+	let all = 24.0 * 0.1 * std::f32::consts::SQRT_2;
+	for (name, expected) in [
+		("head", [all, 0.0]),
+		("rig", [all, 0.0]),
+		("hip", [0.0, all]),
+	] {
+		for reach in reach(&rig, name) {
+			for (reach, expected) in reach.into_iter().zip(expected) {
+				assert!((reach - expected).abs() < 1.0e-4, "{name}: {reach}");
+			}
+		}
+	}
+
+	// A skin goes with its joints, wherever its own node hangs. `tall` moves a
+	// vertex by a tenth of how high it is, so the upper half does three quarters
+	// and what is just below it a little more.
+	let tube = Asset::from_slice(&fixture::character(8)).unwrap();
+	let [above, below] = reach(&tube, "joint4")[1];
+	let all = above + below;
+	assert!((0.75..0.82).contains(&(above / all)), "{above} {below}");
+	let [all_of_it, nothing] = reach(&tube, "joint0")[1];
+	assert!((all_of_it - all).abs() < 0.01 && nothing == 0.0);
+	assert_eq!(reach(&tube, "skin")[1], [0.0, all_of_it]);
+}
+
+#[test]
+fn a_host_holds_morph_targets_until_it_lets_go() {
+	let mut world = scene();
+	// The head is 0.4 m wide at rest, and grows past x = 0.25.
+	let grown = |world: &mut World| {
+		world.advance(0.0);
+		!hits(world, 0.25, 1.8).is_empty()
+	};
+	assert!(!world.shape_model(NodeId(99), [(0, 1.0)]));
+	assert!(world.shape_model(FIGURE, [(0, 1.0), (7, 1.0)]));
+	assert!(world.needs_frame());
+	assert!(grown(&mut world));
+	assert!(
+		!world.needs_frame(),
+		"a shape that is held asks for nothing"
+	);
+
+	// A clip that starts at 0 does not take the target over, and a weight that
+	// is not a number changes nothing.
+	world.apply([Op::Play {
+		node: FIGURE,
+		play: Play::new("swell"),
+	}]);
+	world.shape_model(FIGURE, [(0, f32::NAN)]);
+	assert!(grown(&mut world));
+	world.release_shapes(FIGURE);
+	assert!(world.needs_frame());
+	assert!(!grown(&mut world), "the clip has it again");
+
+	// A target left out is the clip's, and a guest's own setting goes first.
+	world.shape_model(FIGURE, [(1, 0.0)]);
+	run(&mut world, 0.9);
+	assert!(!hits(&mut world, 0.25, 1.8).is_empty());
+	world.apply([Op::Stop {
+		node: FIGURE,
+		fade: 0.0,
+	}]);
+	world.shape_model(FIGURE, [(0, 1.0)]);
+	world.apply([Op::SetMorphWeight {
+		node: FIGURE,
+		part: None,
+		target: "grow".into(),
+		weight: 0.0,
+	}]);
+	assert!(!grown(&mut world));
+}
+
+#[test]
+fn letting_go_of_a_model_lets_go_of_its_shapes() {
+	let mut world = scene();
+	world.shape_model(FIGURE, [(0, 1.0)]);
+	world.advance(0.0);
+	world.release_model(FIGURE);
+	world.advance(0.0);
+	assert_eq!(hits(&mut world, 0.25, 1.8), [] as [Hit; 0]);
+}
+
+#[test]
+fn another_model_stands_in_until_the_node_has_its_own_again() {
+	let model = || Arc::new(Asset::from_slice(&fixture::rig()).unwrap());
+	let (one, other) = (model(), model());
+	let mut world = scene();
+	let own = Arc::clone(world.model(FIGURE).unwrap());
+	let is_raised = |world: &mut World| {
+		world.advance(0.0);
+		!hits(world, -0.65, 0.8).is_empty()
+	};
+	assert!(!world.swap_model(NodeId(99), &one), "there is no such node");
+	world.apply([Op::SetPartVisible {
+		node: FIGURE,
+		part: "head".into(),
+		visible: false,
+	}]);
+	raised(&mut world, 90.0);
+	assert!(is_raised(&mut world));
+
+	assert!(world.swap_model(FIGURE, &one));
+	assert!(world.needs_frame());
+	assert!(Arc::ptr_eq(world.model(FIGURE).unwrap(), &one));
+	assert!(!is_raised(&mut world), "nobody holds the new one yet");
+	let top = hits(&mut world, 0.0, 1.8);
+	assert_eq!(top, [] as [Hit; 0], "its head is hidden like the other");
+
+	raised(&mut world, 90.0);
+	assert!(world.swap_model(FIGURE, &one), "it is that one already");
+	assert!(is_raised(&mut world));
+	assert!(!world.needs_frame());
+
+	world.apply([Op::Play {
+		node: FIGURE,
+		play: Play::new("bob"),
+	}]);
+	assert!(world.swap_model(FIGURE, &other));
+	world.advance(0.0);
+	assert!(!world.needs_frame(), "its clip has stopped");
+
+	raised(&mut world, 90.0);
+	world.release_model(FIGURE);
+	assert!(Arc::ptr_eq(world.model(FIGURE).unwrap(), &own));
+	assert!(!is_raised(&mut world));
+}
+
+#[test]
+fn something_takes_less_of_the_view_the_further_away_it_is() {
+	let mut world = scene();
+	let camera = |z: f32, fov_y: f32| Op::SetCamera {
+		transform: Transform::from_translation(0.0, 0.0, z),
+		fov_y,
+		near: 0.1,
+		far: 100.0,
+	};
+	let quarter = std::f32::consts::FRAC_PI_2;
+	world.apply([camera(10.0, quarter)]);
+	// At 10 m a right angle takes in 20 m.
+	assert!((world.share_of_view(FIGURE, 2.0) - 0.1).abs() < 1.0e-5);
+	world.apply([camera(-20.0, quarter)]);
+	assert!((world.share_of_view(FIGURE, 2.0) - 0.05).abs() < 1.0e-5);
+	world.apply([camera(-20.0, quarter / 2.0)]);
+	assert!(world.share_of_view(FIGURE, 2.0) > 0.12);
+	assert_eq!(world.share_of_view(NodeId(99), 2.0), 0.0);
+
+	// A model twice as large is twice as high.
+	let large = Transform {
+		scale: [2.0; 3],
+		..Transform::default()
+	};
+	world.apply([
+		camera(10.0, quarter),
+		Op::SetTransform {
+			node: FIGURE,
+			transform: large,
+		},
+	]);
+	world.advance(0.0);
+	assert!((world.share_of_view(FIGURE, 2.0) - 0.2).abs() < 1.0e-5);
+
+	// Without perspective, distance does not count.
+	let flat = |z: f32| Op::SetCameraMatrices {
+		view: Mat4::from_translation(Vec3::Z * z).to_cols_array(),
+		projection: Mat4::from_scale(Vec3::new(0.1, 0.1, 0.01)).to_cols_array(),
+	};
+	world.apply([flat(-10.0)]);
+	let near = world.share_of_view(FIGURE, 2.0);
+	world.apply([flat(-50.0)]);
+	assert_eq!(world.share_of_view(FIGURE, 2.0), near);
+	assert!((near - 0.2).abs() < 1.0e-5, "{near}");
+}
+
+#[test]
+fn a_model_is_as_large_as_where_it_is_closest() {
+	let mut world = scene();
+	let mut share = |from: [f32; 3], to: Transform| {
+		world.apply([
+			Op::SetCamera {
+				transform: Transform::from_translation(from[0], from[1], from[2]),
+				fov_y: std::f32::consts::FRAC_PI_2,
+				near: 0.1,
+				far: 100.0,
+			},
+			Op::SetTransform {
+				node: FIGURE,
+				transform: to,
+			},
+		]);
+		world.share_of_model(FIGURE, 2.0)
+	};
+	let here = Transform::IDENTITY;
+
+	// 10 m before its feet, its middle, and its head, over it, and under it.
+	for from in [
+		[0.0, 0.0, 10.0],
+		[0.0, 1.0, 10.0],
+		[10.0, 2.0, 0.0],
+		[0.0, 12.0, 0.0],
+		[0.0, -10.0, 0.0],
+	] {
+		let share = share(from, here);
+		assert!((share - 0.1).abs() < 1.0e-5, "{share} from {from:?}");
+	}
+
+	// It counts where it is now, before the scene goes on.
+	let away = Transform::from_translation(0.0, 0.0, -10.0);
+	assert!((share([0.0, 1.0, 10.0], away) - 0.05).abs() < 1.0e-5);
+	let large = here.with_scale(2.0);
+	assert!((share([0.0, 14.0, 0.0], large) - 0.2).abs() < 1.0e-5);
+	assert_eq!(world.share_of_model(NodeId(99), 2.0), 0.0);
+}
+
 #[test]
 fn step_keys_hold_and_loops_keep_asking_for_frames() {
 	let mut world = scene();
@@ -449,6 +741,43 @@ fn part_offsets_bend_skins_and_ride_on_clips() {
 	assert_eq!(parts(&hits(&mut world, 1.0, 1.27)), ["head"]);
 	assert_eq!(hits(&mut world, 0.0, 1.27), [] as [Hit; 0]);
 	assert_eq!(hits(&mut world, 1.0, 1.8), [] as [Hit; 0]);
+}
+
+#[test]
+fn a_part_the_model_has_can_be_changed_however_many_it_lacks_were() {
+	let mut world = scene();
+	let lacking = (0..2_000).map(|index| format!("lacking {index}"));
+	world.apply(lacking.flat_map(|part| {
+		[
+			Op::SetPartVisible {
+				node: FIGURE,
+				part: part.clone(),
+				visible: false,
+			},
+			Op::SetPartOffset {
+				node: FIGURE,
+				part,
+				offset: Transform::from_translation(5.0, 0.0, 0.0),
+				seconds: 0.0,
+			},
+		]
+	}));
+	world.apply([
+		Op::SetPartVisible {
+			node: FIGURE,
+			part: "body".into(),
+			visible: false,
+		},
+		Op::SetPartOffset {
+			node: FIGURE,
+			part: "head".into(),
+			offset: Transform::from_translation(1.0, 0.0, 0.0),
+			seconds: 0.0,
+		},
+	]);
+	world.advance(0.0);
+	assert_eq!(hits(&mut world, 0.0, 0.8), [] as [Hit; 0]);
+	assert_eq!(parts(&hits(&mut world, 1.0, 1.8)), ["head"]);
 }
 
 #[test]

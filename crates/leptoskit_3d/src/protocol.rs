@@ -23,6 +23,12 @@
 
 use std::fmt;
 
+use crate::adaptation::Adaptation;
+use crate::contact_shadows::ContactShadows;
+use crate::local_exposure::LiftCurve;
+use crate::local_exposure::LocalExposure;
+use crate::local_exposure::MAX_LIFT_POINTS;
+
 /// The first bytes of an encoded batch of ops.
 pub const OPS_MAGIC: &[u8; 4] = b"LK3D";
 /// The first bytes of an encoded batch of events.
@@ -659,6 +665,109 @@ pub enum Backdrop {
 	/// The device camera, when the host provides one (augmented reality).
 	/// Elsewhere it draws as [`Backdrop::Transparent`].
 	Camera,
+	/// The scene's [`Sky`], once [`Op::SetSky`] has given it one. Until then it
+	/// draws as [`Backdrop::Transparent`].
+	Sky,
+}
+
+/// An outdoor sky and its sun, which light the whole scene.
+///
+/// The sun here takes the place of [`Light`]'s, and the sky that of the
+/// built-in studio: in the light, in the reflections, and in the shadows.
+/// Everything is in physical units, so a lamp of so many candelas is as bright
+/// beside this sun as a real one. [`Sky::ev100`] then turns them into a picture,
+/// and [`Op::SetExposure`] has no effect.
+///
+/// It lights the scene whether or not it is drawn: [`Backdrop::Sky`] draws it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sky {
+	/// Towards the sun, or the moon. Need not be unit length.
+	pub toward_sun: [f32; 3],
+	/// Half the sun's width in the sky, in radians: 0.00465 for the real one.
+	pub sun_radius: f32,
+	/// The sun's light on a surface that faces it, in lux, for linear red,
+	/// green, and blue.
+	pub sun_illuminance: [f32; 3],
+	/// The light of the sky without its sun on level, open ground, in lux.
+	pub sky_illuminance: f32,
+	/// The sky's colour straight up. All its colours are linear, and only how
+	/// they compare matters: [`Sky::sky_illuminance`] sets how bright they are.
+	/// A channel may be above 1.
+	pub zenith: [f32; 3],
+	/// The sky's colour along the horizon.
+	pub horizon: [f32; 3],
+	/// How high the horizon's colour reaches: the sine of the height at which
+	/// the sky has turned to [`Sky::zenith`].
+	pub zenith_height: f32,
+	/// The clouds' colour.
+	pub cloud: [f32; 3],
+	/// How much the brighter of two colours is held back where they blend, from
+	/// 0, for light that simply adds up, to 1, where each counts for its share
+	/// of the brightness. Colours above 1 spread over darker ones, and at about
+	/// 0.5 the blend looks even again.
+	pub blend: f32,
+	/// The light the air adds around the sun, on top of the colours above.
+	/// Zeroes for none.
+	pub glow: [f32; 3],
+	/// The colour of the ground below the horizon, from 0 to 1. The sun and the
+	/// sky light it, and it lights whatever faces down. It is not drawn.
+	pub ground: [f32; 3],
+	/// How far one can see through the haze, in metres: there, things have lost
+	/// 98% of their contrast with the sky. Infinity for no haze.
+	///
+	/// It counts from [`Sky::haze_start`]. With a start of 40 and a visibility of
+	/// 800, 98% is gone 840 metres away.
+	pub visibility: f32,
+	/// How far from the viewer the haze begins, in metres. Up to there the air
+	/// is clear, and from there on the haze thickens as it otherwise would from
+	/// the viewer. 0 is what real air does.
+	///
+	/// It keeps the colours of what is close by, in a place whose haze is thick
+	/// enough to show between the trees behind it.
+	pub haze_start: f32,
+	/// How much of the sky's light reaches the haze close by, from 0 to 1. In
+	/// the open it is 1. Trees, houses, and hills shade the air between them, so
+	/// there it is less: about 0.3 in a creek at sunset. It stops counting with
+	/// distance, and what is far away always fades into the sky.
+	///
+	/// Light probes shade the haze as well, by the models they know. This is for
+	/// the rest.
+	pub haze_light: f32,
+	/// The exposure, as a camera's exposure value at ISO 100: about 15 in full
+	/// sun, 12 at sunset, and 7 in a lit room. One more is half as bright.
+	pub ev100: f32,
+}
+
+impl Sky {
+	/// What a light in this scene is multiplied by to become a picture's: 1 for
+	/// the brightest light its exposure can hold.
+	#[must_use]
+	pub fn pre_exposure(&self) -> f32 {
+		1.0 / (1.2 * self.ev100.exp2())
+	}
+}
+
+impl Default for Sky {
+	/// Noon near the equator, with a third of the sky under cloud.
+	fn default() -> Self {
+		Self {
+			toward_sun: [-0.076, 0.899, 0.432],
+			sun_radius: 0.004_65,
+			sun_illuminance: [110_400.0, 99_900.0, 84_000.0],
+			sky_illuminance: 20_000.0,
+			zenith: [0.112, 0.292, 0.552],
+			horizon: [0.716, 0.768, 0.731],
+			zenith_height: 0.55,
+			cloud: [0.888, 0.896, 0.855],
+			blend: 0.0,
+			glow: [0.0; 3],
+			ground: [0.35, 0.3, 0.25],
+			visibility: 20_000.0,
+			haze_start: 0.0,
+			haze_light: 1.0,
+			ev100: 15.0,
+		}
+	}
 }
 
 /// Filmic tonemapping operator used by the HDR post-processing pipeline.
@@ -674,6 +783,14 @@ pub enum ToneMapper {
 	AcesFitted = 2,
 	/// Extended Reinhard luma-preserving curve.
 	Reinhard = 3,
+	/// Blender's `AgX` view with its *Medium High Contrast* look, so that a
+	/// scene can be compared with its Blender render. Greys match to within
+	/// 1 in 255, and most colours to within 4; the purest blues and reds are
+	/// up to 40 away. [`Self::AgX`] is a different curve.
+	///
+	/// Set the same exposure in both. Blender's is in stops, and
+	/// [`Op::SetExposure`] is a multiplier: 2 to the power of the stops.
+	AgXMediumHighContrast = 4,
 }
 
 /// Dual-Kawase HDR bloom settings.
@@ -704,6 +821,10 @@ impl Default for BloomConfig {
 }
 
 /// Log-luminance histogram automatic exposure settings.
+///
+/// New scenes are better off with [`Adaptation`]: it leaves an exposure that a scene
+/// has chosen as it is, works on every GPU, and is right in the first picture after a
+/// cut. While [`PostProcessConfig::adaptation`] is set, this does nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AutoExposureConfig {
 	/// Whether GPU histogram auto-exposure is active.
@@ -733,6 +854,23 @@ impl Default for AutoExposureConfig {
 	}
 }
 
+/// How edges are smoothed, and hair and leaves that a texture cuts out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum AntiAliasing {
+	/// From four samples for each pixel, within one frame.
+	#[default]
+	Samples = 0,
+	/// From one sample for each pixel, in another place in every frame. Each
+	/// frame is mixed with the ones before it, which follow whatever moves.
+	///
+	/// It smooths shading, shadows, and cut-out textures too, and works with
+	/// water. It needs [`PostProcessConfig::is_active`], one view that fills the
+	/// target, and a background that hides all behind it. Other pictures are
+	/// drawn with [`Self::Samples`].
+	OverTime = 1,
+}
+
 /// HDR post-processing pipeline settings (Render Graph on `RenderTier::Modern`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PostProcessConfig {
@@ -745,6 +883,16 @@ pub struct PostProcessConfig {
 	pub bloom: BloomConfig,
 	/// GPU log-luminance histogram auto-exposure.
 	pub auto_exposure: AutoExposureConfig,
+	/// How edges are smoothed.
+	pub anti_aliasing: AntiAliasing,
+	/// Lifts shade and holds back bright parts, if set.
+	pub local_exposure: Option<LocalExposure>,
+	/// Shades what is close together, if set.
+	pub contact_shadows: Option<ContactShadows>,
+	/// Has the exposure follow the light, if set. It works without any of the
+	/// others and on every GPU, and takes the place of
+	/// [`auto_exposure`](Self::auto_exposure).
+	pub adaptation: Option<Adaptation>,
 }
 
 impl PostProcessConfig {
@@ -754,6 +902,7 @@ impl PostProcessConfig {
 		self.hdr
 			|| self.bloom.enabled
 			|| self.auto_exposure.enabled
+			|| self.local_exposure.is_some()
 			|| !matches!(self.tonemap, ToneMapper::PbrNeutral)
 	}
 }
@@ -873,23 +1022,37 @@ impl PunctualLight {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShadowConfig {
 	/// Enables real directional Cascaded Shadow Maps and local spot shadows.
+	/// In a scene that is already on screen they appear once their shaders are
+	/// compiled, which can take a second the first time an app runs.
 	pub enabled: bool,
 	/// Number of directional cascades (`1..=4`, default `4`).
 	pub cascades: u8,
-	/// Shadow map resolution per cascade in texels (`256..=4096`, default `1024`).
+	/// Shadow map resolution per cascade in texels (`256..=4096`, default
+	/// `1024`), rounded up to a multiple of 256.
 	pub resolution: u32,
 	/// Maximum view distance covered by directional cascades in metres (default `60.0`).
 	pub max_distance: f32,
-	/// Practical split scheme blend between uniform (0) and logarithmic (1) splits (default `0.75`).
+	/// How the distance is shared out between the cascades: evenly at `0.0`, by
+	/// equal ratios at `1.0`, and between the two otherwise (default `0.75`). The
+	/// higher it is, the nearer the first cascades end and the finer their maps
+	/// are. [`Self::with_first_map_to`] sets it by a distance.
 	pub split_lambda: f32,
-	/// Constant depth bias in shadow-map depth units (default `0.0005`).
+	/// More offset toward the sun, in metres (default `0.0`). The renderer
+	/// already keeps surfaces from shading themselves, by the size of each
+	/// map's own texels, so few scenes need this.
 	pub depth_bias: f32,
-	/// Normal-offset bias in world metres (default `0.02`).
+	/// More offset along the surface's normal, in metres (default `0.0`), on
+	/// the same terms.
 	pub normal_bias: f32,
-	/// PCF filter radius in shadow texels (default `1.5`).
+	/// How soft the edges of spot lights' shadows are, as a radius in texels of
+	/// their maps, and of the sun's where `sun_width` is zero (default `1.5`).
 	pub pcf_radius: f32,
-	/// Angular light size for PCSS contact-hardening penumbra (`0.0` = pure PCF).
-	pub pcss_light_size: f32,
+	/// How wide the sun looks, in degrees (default `0.53`, as seen from Earth).
+	/// It makes shadows sharp where they touch what casts them and softer with
+	/// distance, by the true width in metres. `0.0` makes every edge as soft as
+	/// `pcf_radius` says instead. A scene with a [`Sky`] uses the sky's
+	/// [`Sky::sun_radius`] and not this.
+	pub sun_width: f32,
 }
 
 impl Default for ShadowConfig {
@@ -900,11 +1063,44 @@ impl Default for ShadowConfig {
 			resolution: 1024,
 			max_distance: 60.0,
 			split_lambda: 0.75,
-			depth_bias: 0.0005,
-			normal_bias: 0.02,
+			depth_bias: 0.0,
+			normal_bias: 0.0,
 			pcf_radius: 1.5,
-			pcss_light_size: 0.0,
+			sun_width: 0.53,
 		}
+	}
+}
+
+impl ShadowConfig {
+	/// Sets [`Self::split_lambda`] so that the first and finest map reaches
+	/// `distance` metres ahead of a camera whose near plane is at `near`.
+	///
+	/// A narrow lens does not make that map any finer: how far it reaches does.
+	/// For a close-up, let it end a little behind the face. What is further off is
+	/// in coarser maps then, so give it back when the shot is over. Set it once for
+	/// a shot, not in every frame, since edges change a little with it.
+	///
+	/// Set `cascades` and `max_distance` first. A distance that no `split_lambda`
+	/// gives becomes the nearest one that does, and a single map always reaches
+	/// `max_distance`.
+	#[must_use]
+	pub fn with_first_map_to(mut self, distance: f32, near: f32) -> Self {
+		if self.cascades > 1 {
+			let share = 1.0 / f32::from(self.cascades);
+			let [even, by_ratio] = Self::splits(near, self.max_distance, share);
+			self.split_lambda = ((even - distance) / (even - by_ratio)).clamp(0.0, 1.0);
+		}
+
+		self
+	}
+
+	/// How far ahead a `share` of the cascades reaches, shared out evenly and by
+	/// equal ratios.
+	pub(crate) fn splits(near: f32, max_distance: f32, share: f32) -> [f32; 2] {
+		[
+			near + (max_distance - near) * share,
+			near * (max_distance / near).powf(share),
+		]
 	}
 }
 
@@ -913,6 +1109,7 @@ impl Default for ShadowConfig {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EnvironmentProbe {
 	/// Nine pre-scaled RGB spherical-harmonic irradiance coefficients (bands 0..=2).
+	/// In a scene with a [`Sky`], they are in candelas a square metre.
 	pub sh: [[f32; 3]; 9],
 	/// Overall intensity multiplier (default `1.0`).
 	pub intensity: f32,
@@ -1071,6 +1268,19 @@ pub enum Op {
 		/// How it blends.
 		blend: Blend,
 	},
+	/// Wets a model instance's parts, from dry at 0 to soaked at 1. Water
+	/// darkens what soaks it up and gives it a smooth, shining skin, so it
+	/// shows most on what was rough: earth, wood, cloth. Metal only shines
+	/// more. Ground keeps what its own mask says of water where that is more.
+	SetWetness {
+		/// The model instance.
+		node: NodeId,
+		/// The part to change, with everything under it, or `None` for the
+		/// whole instance. A later setting wins where parts overlap.
+		part: Option<String>,
+		/// How wet it is, from 0 to 1.
+		wetness: f32,
+	},
 	/// Sets how the scene is drawn: its shading and its ink line.
 	SetStyle(Style),
 	/// Sets the line on a model instance's parts: its weight and colour.
@@ -1100,8 +1310,9 @@ pub enum Op {
 		/// The print overrides.
 		print: PrintOverride,
 	},
-	/// Turns the soft shadow under a model instance on or off. Instances cast
-	/// one by default.
+	/// Turns a model instance's shadow on or off: the soft one under it, and the
+	/// one it casts into shadow maps. Instances cast one by default. A model the
+	/// ground is made of can leave its own out and still be shaded by others.
 	SetShadow {
 		/// The model instance.
 		node: NodeId,
@@ -1182,6 +1393,10 @@ pub enum Op {
 	/// Updates the scene's live spherical-harmonic environment probe (e.g. from
 	/// ARKit/ARCore light estimation); `None` returns to the active sky/IBL map.
 	SetEnvironmentProbe(Option<EnvironmentProbe>),
+	/// Lights the scene with an outdoor sky; `None` returns to [`Light`] and the
+	/// active environment map. A probe set with [`Op::SetEnvironmentProbe`]
+	/// still decides the shade's light.
+	SetSky(Option<Sky>),
 }
 
 /// One place a ray met a model.
@@ -1287,6 +1502,8 @@ const SET_POST_PROCESS: u8 = 30;
 const SET_PUNCTUAL_LIGHTS: u8 = 31;
 const SET_SHADOWS: u8 = 32;
 const SET_ENVIRONMENT_PROBE: u8 = 33;
+const SET_SKY: u8 = 34;
+const SET_WETNESS: u8 = 35;
 
 // Event tags.
 const ASSET_LOADED: u8 = 1;
@@ -1659,6 +1876,70 @@ fn read_print_override(reader: &mut Reader<'_>) -> Result<PrintOverride, DecodeE
 	})
 }
 
+fn write_adaptation(writer: &mut Writer, adaptation: Adaptation) {
+	writer.floats(&adaptation.band);
+	writer.floats(&adaptation.limits);
+	writer.floats(&[
+		adaptation.follow,
+		adaptation.opening,
+		adaptation.closing,
+		adaptation.point_share,
+	]);
+	writer.option(adaptation.point, |writer, point| writer.floats(&point));
+}
+
+fn read_adaptation(reader: &mut Reader<'_>) -> Result<Adaptation, DecodeError> {
+	let band = reader.floats()?;
+	let limits = reader.floats()?;
+	let [follow, opening, closing, point_share] = reader.floats()?;
+
+	Ok(Adaptation {
+		band,
+		follow,
+		limits,
+		opening,
+		closing,
+		point: reader.option(Reader::floats)?,
+		point_share,
+	})
+}
+
+fn write_local_exposure(writer: &mut Writer, exposure: LocalExposure) {
+	let points = exposure.lift.points();
+	writer.u8(points.len() as u8);
+
+	for point in points {
+		writer.floats(point);
+	}
+
+	writer.floats(&exposure.limits);
+	writer.floats(&[exposure.detail, exposure.radius, exposure.edge]);
+}
+
+fn read_local_exposure(reader: &mut Reader<'_>) -> Result<LocalExposure, DecodeError> {
+	let count = usize::from(reader.u8()?);
+	let mut points = [[0.0; 2]; MAX_LIFT_POINTS];
+	let points = points
+		.get_mut(..count)
+		.ok_or(DecodeError("too many points in a curve"))?;
+
+	for point in &mut *points {
+		*point = reader.floats()?;
+	}
+
+	let lift = LiftCurve::new(points);
+	let limits = reader.floats()?;
+	let [detail, radius, edge] = reader.floats()?;
+
+	Ok(LocalExposure {
+		lift,
+		limits,
+		detail,
+		radius,
+		edge,
+	})
+}
+
 fn read_easing(reader: &mut Reader<'_>) -> Result<Easing, DecodeError> {
 	Ok(match reader.u8()? {
 		0 => Easing::Linear,
@@ -1817,6 +2098,16 @@ impl Op {
 					Blend::Additive => 1,
 				});
 			}
+			Self::SetWetness {
+				node,
+				part,
+				wetness,
+			} => {
+				writer.u8(SET_WETNESS);
+				writer.u32(node.0);
+				writer.option(part.as_deref(), Writer::str);
+				writer.f32(*wetness);
+			}
 			Self::SetStyle(style) => {
 				if let Shading::Print(print) = &style.shading {
 					writer.u8(SET_STYLE_PRINT);
@@ -1900,6 +2191,7 @@ impl Op {
 						writer.floats(color);
 					}
 					Backdrop::Camera => writer.u8(2),
+					Backdrop::Sky => writer.u8(3),
 				}
 			}
 			Self::SetExposure(exposure) => {
@@ -1942,6 +2234,12 @@ impl Op {
 					cfg.auto_exposure.adaptation_speed_down,
 					cfg.auto_exposure.key_value,
 				]);
+				writer.u8(cfg.anti_aliasing as u8);
+				writer.option(cfg.local_exposure, write_local_exposure);
+				writer.option(cfg.contact_shadows, |writer, shadows| {
+					writer.floats(&[shadows.sky, shadows.sun]);
+				});
+				writer.option(cfg.adaptation, write_adaptation);
 			}
 			Self::SetPunctualLights(lights) => {
 				writer.u8(SET_PUNCTUAL_LIGHTS);
@@ -1980,7 +2278,7 @@ impl Op {
 					cfg.depth_bias,
 					cfg.normal_bias,
 					cfg.pcf_radius,
-					cfg.pcss_light_size,
+					cfg.sun_width,
 				]);
 			}
 			Self::SetEnvironmentProbe(probe) => {
@@ -1991,6 +2289,24 @@ impl Op {
 					}
 
 					writer.f32(probe.intensity);
+				});
+			}
+			Self::SetSky(sky) => {
+				writer.u8(SET_SKY);
+				writer.option(*sky, |writer, sky| {
+					writer.floats(&sky.toward_sun);
+					writer.f32(sky.sun_radius);
+					writer.floats(&sky.sun_illuminance);
+					writer.f32(sky.sky_illuminance);
+					writer.floats(&sky.zenith);
+					writer.floats(&sky.horizon);
+					writer.f32(sky.zenith_height);
+					writer.floats(&sky.cloud);
+					writer.f32(sky.blend);
+					writer.floats(&sky.glow);
+					writer.floats(&sky.ground);
+					writer.floats(&[sky.visibility, sky.haze_start]);
+					writer.floats(&[sky.haze_light, sky.ev100]);
 				});
 			}
 		}
@@ -2069,6 +2385,11 @@ impl Op {
 					_ => return Err(DecodeError("an unknown blend")),
 				},
 			},
+			SET_WETNESS => Self::SetWetness {
+				node: NodeId(reader.u32()?),
+				part: reader.option(|reader| reader.str(NAME))?,
+				wetness: reader.f32()?,
+			},
 			SET_STYLE => Self::SetStyle(read_style(reader)?),
 			SET_STYLE_PRINT => Self::SetStyle(read_style_print(reader)?),
 			SET_INK => Self::SetInk {
@@ -2134,6 +2455,7 @@ impl Op {
 				0 => Backdrop::Transparent,
 				1 => Backdrop::Color(reader.floats()?),
 				2 => Backdrop::Camera,
+				3 => Backdrop::Sky,
 				_ => return Err(DecodeError("an unknown background")),
 			}),
 
@@ -2156,6 +2478,7 @@ impl Op {
 					1 => ToneMapper::AgX,
 					2 => ToneMapper::AcesFitted,
 					3 => ToneMapper::Reinhard,
+					4 => ToneMapper::AgXMediumHighContrast,
 					_ => return Err(DecodeError("an unknown tonemapper")),
 				};
 
@@ -2170,9 +2493,23 @@ impl Op {
 					adaptation_speed_down,
 					key_value,
 				] = reader.floats()?;
+
+				let anti_aliasing = match reader.u8()? {
+					0 => AntiAliasing::Samples,
+					1 => AntiAliasing::OverTime,
+					_ => return Err(DecodeError("an unknown kind of anti-aliasing")),
+				};
+
 				Self::SetPostProcess(PostProcessConfig {
 					hdr,
 					tonemap,
+					anti_aliasing,
+					local_exposure: reader.option(read_local_exposure)?,
+					contact_shadows: reader.option(|reader| {
+						let [sky, sun] = reader.floats()?;
+						Ok(ContactShadows { sky, sun })
+					})?,
+					adaptation: reader.option(read_adaptation)?,
 					bloom: BloomConfig {
 						enabled: bloom_enabled,
 						threshold,
@@ -2247,7 +2584,7 @@ impl Op {
 					depth_bias,
 					normal_bias,
 					pcf_radius,
-					pcss_light_size,
+					sun_width,
 				] = reader.floats()?;
 				Self::SetShadows(ShadowConfig {
 					enabled,
@@ -2258,7 +2595,7 @@ impl Op {
 					depth_bias,
 					normal_bias,
 					pcf_radius,
-					pcss_light_size,
+					sun_width,
 				})
 			}
 			SET_ENVIRONMENT_PROBE => {
@@ -2273,6 +2610,25 @@ impl Op {
 				})?;
 				Self::SetEnvironmentProbe(probe)
 			}
+			SET_SKY => Self::SetSky(reader.option(|reader| {
+				Ok(Sky {
+					toward_sun: reader.floats()?,
+					sun_radius: reader.f32()?,
+					sun_illuminance: reader.floats()?,
+					sky_illuminance: reader.f32()?,
+					zenith: reader.floats()?,
+					horizon: reader.floats()?,
+					zenith_height: reader.f32()?,
+					cloud: reader.floats()?,
+					blend: reader.f32()?,
+					glow: reader.floats()?,
+					ground: reader.floats()?,
+					visibility: reader.f32()?,
+					haze_start: reader.f32()?,
+					haze_light: reader.f32()?,
+					ev100: reader.f32()?,
+				})
+			})?),
 			_ => return Err(DecodeError("an unknown op")),
 		})
 	}

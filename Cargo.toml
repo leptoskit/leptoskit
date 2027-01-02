@@ -51,12 +51,14 @@ members = [
 	"examples/sketchnote",
 	"examples/soundboard",
 	"examples/timer_guest",
+	"game/carousel",
 	"game/lantern",
 	"setup/android_apk",
 	"setup/android_push",
 	"setup/coverage_gate",
 	"setup/harmonyos_plugins",
 	"setup/markup_ui_tests",
+	"setup/model_tool",
 	"setup/mutation_testing",
 	"setup/services_echo",
 ]
@@ -183,6 +185,7 @@ roxmltree = "0.21"
 rquickjs = "0.15"
 rstest = "0.25"
 rusqlite = { version = "0.42", default-features = false }
+rustc-hash = "2"
 rustix = "1"
 rustls = { version = "0.23", default-features = false }
 rusty-s3 = { version = "0.10", default-features = false }
@@ -210,6 +213,7 @@ subtle = "2"
 syn = "3"
 tar = "0.4"
 tempfile = "3"
+texture2ddecoder = "0.1"
 thiserror = "2"
 tiny-skia = "0.11"
 tokio = "1"
@@ -250,6 +254,10 @@ wasmtime = { version = "51", default-features = false }
 web-sys = "0.3"
 webpki-roots = "1"
 wgpu = { version = "30", default-features = false }
+# Opens the window a `leptoskit_game` runs in, behind its `window` feature.
+# The default features draw a Wayland window's title with `ttf-parser`, which is
+# unmaintained (RUSTSEC-2026-0192). `notitle` draws the same frame without it.
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-csd-adwaita-notitle", "wayland-dlopen", "x11"] }
 wkb = "0.9"
 # Fingerprints a guest so packaged machine code runs only with the wasm it
 # was compiled from.

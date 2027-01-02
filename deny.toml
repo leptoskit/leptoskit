@@ -16,8 +16,9 @@ db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 ignore = [
 	# `paste` is unmaintained but harmless (a compile-time macro) and arrives
-	# transitively through the leptos 0.8 beta toolchain.
-	{ id = "RUSTSEC-2024-0436", reason = "transitive via leptos 0.8-beta; compile-time macro only" },
+	# transitively through the leptos 0.8 beta toolchain, and through
+	# `texture2ddecoder`, which reads the textures of a place whose light is baked.
+	{ id = "RUSTSEC-2024-0436", reason = "transitive via leptos 0.8-beta and texture2ddecoder; compile-time macro only" },
 	# `chrono` is unmaintained, not vulnerable, and no release fixes that.
 	# `leptoskit_db::Timestamp` and every service's time handling are built
 	# on it, so leaving it is a workspace-wide migration to `jiff` or `time`,

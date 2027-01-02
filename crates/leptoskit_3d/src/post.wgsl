@@ -1,7 +1,8 @@
 // HDR Post-Processing Pipeline:
 // - 64-bin log-luminance histogram + exponential auto-exposure (compute)
 // - Dual-Kawase 13-tap downsample (with Karis firefly suppression) & 9-tap tent upsample bloom
-// - Filmic tonemapping (Khronos PBR Neutral, AgX, ACES Fitted, Extended Reinhard)
+// - Filmic tonemapping (Khronos PBR Neutral, AgX, ACES Fitted, Extended Reinhard, and
+//   Blender's AgX with its Medium High Contrast look)
 
 struct HistogramParams {
 	// x: min_log_lum; y: inv_log_lum_range; z: width; w: height.
@@ -113,7 +114,7 @@ fn cs_histogram_average(@builtin(local_invocation_index) idx: u32) {
 struct PostParams {
 	// x: 1/width; y: 1/height; z: threshold; w: soft_knee.
 	texel_bloom: vec4<f32>,
-	// x: bloom_intensity; y: manual_exposure; z: tonemap_mode (0..3); w: encode_srgb (0/1).
+	// x: bloom_intensity; y: manual_exposure; z: tonemap_mode (0..4); w: encode_srgb (0/1).
 	composite: vec4<f32>,
 	// x: auto_exposure_enabled (0/1); y: bloom_enabled (0/1); z: filter_radius; w: unused.
 	flags: vec4<f32>,
@@ -295,6 +296,91 @@ fn tonemap_reinhard(color_in: vec3<f32>) -> vec3<f32> {
 	return c / (c + vec3<f32>(1.0));
 }
 
+// Blender's AgX view with its Medium High Contrast look, by formula, so that a
+// scene can be compared with its Blender render. `tests/tone_curve.rs` holds
+// what Blender itself makes of thirty colours, and works these constants out.
+//
+// The matrices are combined from Filament's AgX ones (filament/src/ToneMapper.cpp,
+// Copyright (C) 2021 The Android Open Source Project, Apache License 2.0, see
+// LICENSE-filament), which work on Rec. 2020, and changed to take and give Rec. 709.
+// Filament's own comment says it took them from Blender's implementation of AgX,
+// AgXBaseRec2020.py in https://github.com/EaryChow/AgX_LUT_Gen, which states no
+// licence. They are taken from Filament here, and nothing from Blender's tables.
+
+// Rec. 709 to Rec. 2020, then AgX's inset, which mixes the channels a little so
+// that bright saturated light turns pale instead of sticking at one hue.
+const AGX_BLENDER_INSET = mat3x3<f32>(
+	vec3<f32>(0.544814746, 0.140416948, 0.088810420),
+	vec3<f32>(0.373787398, 0.754137555, 0.178871756),
+	vec3<f32>(0.081397855, 0.105445497, 0.732317824),
+);
+// AgX's outset, which gives most of that saturation back, then Rec. 2020 to 709.
+const AGX_BLENDER_OUTSET = mat3x3<f32>(
+	vec3<f32>(1.964887412, -0.299313365, -0.164352743),
+	vec3<f32>(-0.855988496, 1.326397965, -0.238183969),
+	vec3<f32>(-0.108898916, -0.027084600, 1.402536712),
+);
+// log2(0.18): mid-grey, which the curve leaves where it is.
+const AGX_BLENDER_MID_GREY_LOG2 = -2.473931188;
+// The Medium High Contrast look: it spreads the stops from mid-grey.
+const AGX_BLENDER_CONTRAST = 1.2;
+// The curve is black at the first of these stops and white at the second.
+const AGX_BLENDER_STOPS = vec2<f32>(-10.0, 6.5);
+// Slope at mid-grey: 2.4 across the whole range, so 2.4 / 16.5 for each stop.
+const AGX_BLENDER_SLOPE = 0.145454545;
+// Mid-grey on the display: 0.18 ^ (1 / 2.4).
+const AGX_BLENDER_MID_GREY = 0.489437090;
+// How far below and above mid-grey the two halves of the curve level off. With
+// these, they pass through black and white at AGX_BLENDER_STOPS.
+const AGX_BLENDER_TOE = 0.565675607;
+const AGX_BLENDER_SHOULDER = 0.715198286;
+// How much of the hue the curve shifted is put back. Measured, not derived: a sweep
+// from 0 to 0.8 against Blender 5.1.1 on 5,865 colours (greys, 24 hues at 6
+// saturations and 25 levels, and sunset, clay, skin, and leaf ranges). 0.6 to 0.7 are
+// nearly as close. Checked on 6,465 other colours, which took no part in the choice:
+// 0.7 in 255 off on average there, as on the first set.
+const AGX_BLENDER_HUE_KEPT = 0.65;
+
+// Where each channel lies between the lowest (0) and the highest (1).
+fn channel_order(color: vec3<f32>) -> vec3<f32> {
+	let low = min(color.r, min(color.g, color.b));
+	let high = max(color.r, max(color.g, color.b));
+	return (color - low) / max(high - low, 1.0e-10);
+}
+
+fn tonemap_agx_medium_high_contrast(color_in: vec3<f32>) -> vec3<f32> {
+	// The brightest half float, so that an overflowed highlight is white.
+	let scene = AGX_BLENDER_INSET * clamp(color_in, vec3<f32>(0.0), vec3<f32>(65504.0));
+	let stops = clamp(
+		(log2(max(scene, vec3<f32>(1.0e-10))) - AGX_BLENDER_MID_GREY_LOG2) * AGX_BLENDER_CONTRAST,
+		vec3<f32>(AGX_BLENDER_STOPS.x),
+		vec3<f32>(AGX_BLENDER_STOPS.y),
+	);
+	// An S-curve in stops, x / (1 + x^1.5)^(2/3) on each side of mid-grey.
+	let limit = select(
+		vec3<f32>(AGX_BLENDER_SHOULDER),
+		vec3<f32>(AGX_BLENDER_TOE),
+		stops < vec3<f32>(0.0),
+	);
+	let x = abs(stops) * AGX_BLENDER_SLOPE / limit;
+	let s = x / pow(1.0 + x * sqrt(x), vec3<f32>(2.0 / 3.0));
+	let encoded = AGX_BLENDER_MID_GREY + sign(stops) * limit * s;
+	let formed = pow(max(encoded, vec3<f32>(0.0)), vec3<f32>(2.4));
+
+	// A curve on each channel turns hues: orange goes yellow as it brightens.
+	// Keep the highest and lowest channels, which are the brightness and the
+	// saturation, and move the one between them back towards where it was.
+	let order = channel_order(mix(
+		channel_order(formed),
+		channel_order(scene),
+		AGX_BLENDER_HUE_KEPT,
+	));
+	let low = min(formed.r, min(formed.g, formed.b));
+	let high = max(formed.r, max(formed.g, formed.b));
+	let display = AGX_BLENDER_OUTSET * mix(vec3<f32>(low), vec3<f32>(high), order);
+	return clamp(display, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 fn linear_to_srgb(color: vec3<f32>) -> vec3<f32> {
 	let c = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
 	let low = c * 12.92;
@@ -302,16 +388,18 @@ fn linear_to_srgb(color: vec3<f32>) -> vec3<f32> {
 	return select(high, low, c <= vec3<f32>(0.0031308));
 }
 
-@fragment
-fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
-	let hdr = textureSampleLevel(src_tex, linear_sampler, in.uv, 0.0);
-	let auto_exp = select(1.0, read_exposure.value.x, post.flags.x > 0.5);
-	let exposure = post.composite.y * auto_exp;
-	var color = max(hdr.rgb, vec3<f32>(0.0)) * exposure;
+// What the camera's exposure and the automatic one multiply light by.
+fn exposure() -> f32 {
+	return post.composite.y * select(1.0, read_exposure.value.x, post.flags.x > 0.5);
+}
+
+// `lit` with bloom added to it, as the target shows it. `hdr_alpha` is the scene's.
+fn finished(lit: vec3<f32>, hdr_alpha: f32, uv: vec2<f32>) -> vec4<f32> {
+	var color = lit;
 	var bloom_added = vec3<f32>(0.0);
 	if (post.flags.y > 0.5) {
-		let bloom = max(textureSampleLevel(aux_tex, linear_sampler, in.uv, 0.0).rgb, vec3<f32>(0.0));
-		bloom_added = bloom * (post.composite.x * exposure);
+		let bloom = max(textureSampleLevel(aux_tex, linear_sampler, uv, 0.0).rgb, vec3<f32>(0.0));
+		bloom_added = bloom * (post.composite.x * exposure());
 		color += bloom_added;
 	}
 	let mode = u32(post.composite.z + 0.5);
@@ -319,12 +407,21 @@ fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
 		case 1u: { color = tonemap_agx(color); }
 		case 2u: { color = tonemap_aces(color); }
 		case 3u: { color = tonemap_reinhard(color); }
+		case 4u: { color = tonemap_agx_medium_high_contrast(color); }
 		default: { color = tonemap_pbr_neutral(color); }
 	}
 	if (post.composite.w > 0.5) {
 		color = linear_to_srgb(color);
 	}
 	let bloom_peak = max(bloom_added.r, max(bloom_added.g, bloom_added.b));
-	let out_alpha = clamp(max(hdr.a, min(bloom_peak, 1.0)), 0.0, 1.0);
+	// A picture mixed over time has no holes, and counts its frames here, from 1 or
+	// from -1 down.
+	let out_alpha = clamp(max(abs(hdr_alpha), min(bloom_peak, 1.0)), 0.0, 1.0);
 	return vec4<f32>(color, out_alpha);
+}
+
+@fragment
+fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
+	let hdr = textureSampleLevel(src_tex, linear_sampler, in.uv, 0.0);
+	return finished(max(hdr.rgb, vec3<f32>(0.0)) * exposure(), hdr.a, in.uv);
 }

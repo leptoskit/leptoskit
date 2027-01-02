@@ -32,6 +32,11 @@ impl Builder {
 		self.views.len() - 1
 	}
 
+	/// Adds a raw untyped buffer view (for embedded image bytes).
+	pub fn raw_view(&mut self, bytes: &[u8]) -> usize {
+		self.view(bytes, None)
+	}
+
 	/// A float accessor, `width` floats per element.
 	pub fn floats(&mut self, values: &[f32], width: usize, bounds: bool) -> usize {
 		let bytes: Vec<u8> = values
@@ -296,12 +301,10 @@ pub fn lit_cube() -> Vec<u8> {
 	builder.glb(&json)
 }
 
-/// A lit grey sphere of radius 0.5 at the origin, with smooth normals:
-/// `segments` around and half as many from pole to pole, its seam split as
-/// exporters split it. With `ink`, every vertex's `COLOR_1` red is `ink`,
-/// the per-vertex weight of its line.
-pub fn lit_sphere(segments: usize, ink: Option<f32>) -> Vec<u8> {
-	let mut builder = Builder::default();
+/// The positions, normals, and indices of a sphere of radius 0.5 at the
+/// origin: `segments` around and half as many from pole to pole, its seam
+/// split as exporters split it.
+fn sphere(segments: usize) -> (Vec<f32>, Vec<f32>, Vec<u16>) {
 	let rings = segments / 2;
 	let mut positions = Vec::new();
 	let mut normals = Vec::new();
@@ -330,6 +333,16 @@ pub fn lit_sphere(segments: usize, ink: Option<f32>) -> Vec<u8> {
 		}
 	}
 
+	(positions, normals, indices)
+}
+
+/// A lit grey sphere of radius 0.5 at the origin, with smooth normals:
+/// `segments` around and half as many from pole to pole, its seam split as
+/// exporters split it. With `ink`, every vertex's `COLOR_1` red is `ink`,
+/// the per-vertex weight of its line.
+pub fn lit_sphere(segments: usize, ink: Option<f32>) -> Vec<u8> {
+	let mut builder = Builder::default();
+	let (positions, normals, indices) = sphere(segments);
 	let position = builder.floats(&positions, 3, true);
 	let normal = builder.floats(&normals, 3, false);
 	let index = builder.u16s(&indices, 1);
@@ -345,6 +358,161 @@ pub fn lit_sphere(segments: usize, ink: Option<f32>) -> Vec<u8> {
 "nodes":[{{"name":"sphere","mesh":0}}],
 "meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal}{color}}},"indices":{index},"material":0}}]}}],
 "materials":[{{"name":"grey","pbrMetallicRoughness":{{"baseColorFactor":[0.5,0.5,0.5,1],"metallicFactor":0,"roughnessFactor":0.7}}}}]"#
+	);
+	builder.glb(&json)
+}
+
+/// What one of the bumps of [`bumpy_sphere`] does to a vertex with this normal:
+/// a position and a normal. Each bump moves about a third of the sphere.
+fn bump(index: usize, normal: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+	let height = 0.9 - 0.3 * index as f32 % 1.8;
+	let (sin, cos) = (index as f32 * 2.4).sin_cos();
+	let width = (1.0 - height * height).sqrt();
+	let toward = [width * cos, height, width * sin];
+	let facing: f32 = toward.iter().zip(normal).map(|(a, b)| a * b).sum();
+	let push = ((facing - 0.3) / 0.7).max(0.0).powi(2);
+	(
+		toward.map(|value| value * push * 0.4),
+		toward.map(|value| value * push * 0.5),
+	)
+}
+
+/// The sphere of [`lit_sphere`] with a morph target for each bump of `bumps`,
+/// `bump0` and so on. With `held`, it has one morph target in their place, all
+/// of them together at these weights.
+pub fn bumpy_sphere(bumps: usize, held: Option<&[f32]>) -> Vec<u8> {
+	let mut builder = Builder::default();
+	let (positions, normals, indices) = sphere(32);
+	let all: Vec<Vec<_>> = (0..bumps)
+		.map(|index| {
+			let normals = normals.as_chunks::<3>().0.iter();
+			normals.map(|normal| bump(index, *normal)).collect()
+		})
+		.collect();
+	let targets: Vec<Vec<_>> = held.map_or_else(
+		|| all.clone(),
+		|weights| {
+			let together = |vertex: usize| {
+				let mut sum = ([0.0; 3], [0.0; 3]);
+
+				for (bump, weight) in all.iter().zip(weights) {
+					for axis in 0..3 {
+						sum.0[axis] += bump[vertex].0[axis] * weight;
+						sum.1[axis] += bump[vertex].1[axis] * weight;
+					}
+				}
+
+				sum
+			};
+			vec![(0..normals.len() / 3).map(together).collect()]
+		},
+	);
+	let position = builder.floats(&positions, 3, true);
+	let normal = builder.floats(&normals, 3, false);
+	let index = builder.u16s(&indices, 1);
+	let names: Vec<String> = (0..targets.len())
+		.map(|index| format!(r#""bump{index}""#))
+		.collect();
+	let targets: Vec<String> = targets
+		.iter()
+		.map(|target| {
+			let positions: Vec<f32> = target.iter().flat_map(|(position, _)| *position).collect();
+			let normals: Vec<f32> = target.iter().flat_map(|(_, normal)| *normal).collect();
+			format!(
+				r#"{{"POSITION":{},"NORMAL":{}}}"#,
+				builder.floats(&positions, 3, true),
+				builder.floats(&normals, 3, false)
+			)
+		})
+		.collect();
+	let (names, targets) = (names.join(","), targets.join(","));
+	let json = format!(
+		r#""asset":{{"version":"2.0"}},
+"scenes":[{{"nodes":[0]}}],
+"nodes":[{{"name":"sphere","mesh":0}}],
+"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal}}},"indices":{index},"material":0,"targets":[{targets}]}}],"extras":{{"targetNames":[{names}]}}}}],
+"materials":[{{"name":"grey","pbrMetallicRoughness":{{"baseColorFactor":[0.5,0.5,0.5,1],"metallicFactor":0,"roughnessFactor":0.7}}}}]"#
+	);
+	builder.glb(&json)
+}
+
+/// The size of [`face`]: 20 301 vertices and 39 600 triangles.
+const FACE_SEGMENTS: usize = 200;
+
+/// A head standing in for a scanned one, with `shapes` morph targets, `shape0` and so on,
+/// each of which moves the skin around one place: a brow, a lip, a cheek. It is between
+/// 2% and 25% of the head, and nothing else moves, which is how such heads are made. With
+/// `shuffled`, the vertices are in no order, so that what moves is all over the buffer.
+pub fn face(shapes: usize, shuffled: bool) -> Vec<u8> {
+	let (positions, normals, indices) = sphere(FACE_SEGMENTS);
+	let count = positions.len() / 3;
+	// Where each vertex goes. 7919 is prime and no factor of the count, so each has a
+	// place of its own.
+	let place = |vertex: usize| {
+		if shuffled {
+			vertex * 7919 % count
+		} else {
+			vertex
+		}
+	};
+	let ordered = |values: &[f32]| {
+		let mut out = vec![0.0; values.len()];
+
+		for (vertex, value) in values.as_chunks::<3>().0.iter().enumerate() {
+			out[place(vertex) * 3..][..3].copy_from_slice(value);
+		}
+
+		out
+	};
+	let mut builder = Builder::default();
+	let position = builder.floats(&ordered(&positions), 3, true);
+	let normal = builder.floats(&ordered(&normals), 3, false);
+	let indices: Vec<u16> = indices
+		.iter()
+		.map(|index| place(usize::from(*index)) as u16)
+		.collect();
+	let index = builder.u16s(&indices, 1);
+	let mut targets = Vec::new();
+	let mut names = Vec::new();
+
+	for shape in 0..shapes {
+		// Places all over the front of the head, by the golden angle.
+		let height = 0.9 - 1.8 * (shape as f32 + 0.5) / shapes as f32;
+		let (sin, cos) = (shape as f32 * 2.4).sin_cos();
+		let width = (1.0 - height * height).sqrt();
+		let toward = [width * cos, height, width * sin];
+		// A cap of this share of the sphere ends where its normal faces this much.
+		let share = 0.02 + 0.23 * (shape as f32 * 0.37).fract();
+		let edge = 1.0 - 2.0 * share;
+		let pushes: Vec<f32> = normals
+			.as_chunks::<3>()
+			.0
+			.iter()
+			.map(|normal| {
+				let facing: f32 = toward.iter().zip(normal).map(|(a, b)| a * b).sum();
+				((facing - edge) / (1.0 - edge)).max(0.0).powi(2)
+			})
+			.collect();
+		let moved = |by: f32| {
+			let values: Vec<f32> = pushes
+				.iter()
+				.flat_map(|push| toward.map(|axis| axis * push * by))
+				.collect();
+			ordered(&values)
+		};
+		let position = builder.floats(&moved(0.03), 3, true);
+		let normal = builder.floats(&moved(0.2), 3, false);
+		targets.push(format!(r#"{{"POSITION":{position},"NORMAL":{normal}}}"#));
+		names.push(format!(r#""shape{shape}""#));
+	}
+
+	let (names, targets) = (names.join(","), targets.join(","));
+	let json = format!(
+		r#""asset":{{"version":"2.0"}},
+"scenes":[{{"nodes":[0]}}],
+"nodes":[{{"name":"face","mesh":0}}],
+"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal}}},"indices":{index},"material":0,"targets":[{targets}]}}],"extras":{{"targetNames":[{names}]}}}}],
+"materials":[{{"name":"skin","pbrMetallicRoughness":{{"baseColorFactor":[0.7,0.5,0.4,1],"metallicFactor":0,"roughnessFactor":0.6}}}}]"#
 	);
 	builder.glb(&json)
 }
@@ -643,6 +811,26 @@ pub fn flat_quad(min: [f32; 2], max: [f32; 2], z: f32, name: &str) -> Vec<u8> {
 	))
 }
 
+/// A single-sided rectangle a metre square at the origin, facing +z, with
+/// `targets` morph targets that each take all of it a metre to the right.
+pub fn sliding_quad(targets: usize) -> Vec<u8> {
+	let mut builder = Builder::default();
+	let positions = vec![
+		-0.5, -0.5, 0.0, 0.5, -0.5, 0.0, 0.5, 0.5, 0.0, -0.5, 0.5, 0.0,
+	];
+	let position = builder.floats(&positions, 3, true);
+	let normal = builder.floats(&[0.0, 0.0, 1.0].repeat(4), 3, false);
+	let index = builder.u16s(&[0, 1, 2, 0, 2, 3], 1);
+	let slide = builder.floats(&[1.0, 0.0, 0.0].repeat(4), 3, true);
+	let targets = vec![format!(r#"{{"POSITION":{slide}}}"#); targets].join(",");
+	builder.glb(&format!(
+		r#""asset":{{"version":"2.0"}},
+"scenes":[{{"nodes":[0]}}],
+"nodes":[{{"name":"quad","mesh":0}}],
+"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal}}},"indices":{index},"targets":[{targets}]}}]}}]"#
+	))
+}
+
 /// The IEEE CRC-32 of `bytes`, as PNG chunks carry it.
 fn crc32(bytes: &[u8]) -> u32 {
 	let mut crc = 0xFFFF_FFFF_u32;
@@ -658,8 +846,8 @@ fn crc32(bytes: &[u8]) -> u32 {
 	!crc
 }
 
-/// An 8-bit RGBA PNG of `width × height` pixels, its image data in one
-/// stored (uncompressed) deflate block.
+/// An 8-bit RGBA PNG of `width × height` pixels, its image data in stored
+/// (uncompressed) deflate blocks.
 pub fn png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
 	let mut raw = Vec::new();
 
@@ -675,11 +863,18 @@ pub fn png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
 		b = (b + a) % 65_521;
 	}
 
-	let length = u16::try_from(raw.len()).expect("one stored block holds the image");
-	let mut zlib = vec![0x78, 0x01, 0x01];
-	zlib.extend_from_slice(&length.to_le_bytes());
-	zlib.extend_from_slice(&(!length).to_le_bytes());
-	zlib.extend_from_slice(&raw);
+	let mut zlib = vec![0x78, 0x01];
+	let blocks = raw.chunks(usize::from(u16::MAX));
+	let last = blocks.len() - 1;
+
+	for (index, block) in blocks.enumerate() {
+		let length = block.len() as u16;
+		zlib.push(u8::from(index == last));
+		zlib.extend_from_slice(&length.to_le_bytes());
+		zlib.extend_from_slice(&(!length).to_le_bytes());
+		zlib.extend_from_slice(block);
+	}
+
 	zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
 	let mut header = Vec::new();
 	header.extend_from_slice(&width.to_be_bytes());
@@ -700,7 +895,7 @@ pub fn png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
 }
 
 /// `bytes` in standard, padded base64.
-fn base64(bytes: &[u8]) -> String {
+pub fn base64(bytes: &[u8]) -> String {
 	const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 	let mut out = String::new();
 
@@ -748,6 +943,69 @@ pub fn blended_textured_quad() -> Vec<u8> {
 "images":[{{"uri":"{uri}"}}],
 "textures":[{{"source":0,"sampler":0}}],
 "materials":[{{"name":"glass","pbrMetallicRoughness":{{"baseColorFactor":[1,1,1,1],"baseColorTexture":{{"index":0}}}},"alphaMode":"BLEND","doubleSided":true}}]"#
+	))
+}
+
+/// A double-sided card `size` metres square, lying level at the origin, whose
+/// white texture is `texels` square, with mipmaps. Its material cuts it out
+/// wherever `solid(column, row)` is false.
+pub fn cutout_card(size: f32, texels: u32, solid: impl Fn(u32, u32) -> bool) -> Vec<u8> {
+	let mut builder = Builder::default();
+	let half = size * 0.5;
+	let positions = vec![
+		-half, 0.0, half, half, 0.0, half, half, 0.0, -half, -half, 0.0, -half,
+	];
+	let normals = [0.0, 1.0, 0.0].repeat(4);
+	let uvs = vec![0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+	let indices: Vec<u16> = vec![0, 1, 2, 0, 2, 3];
+	let position = builder.floats(&positions, 3, true);
+	let normal = builder.floats(&normals, 3, false);
+	let uv = builder.floats(&uvs, 2, false);
+
+	let index = builder.u16s(&indices, 1);
+	let rgba: Vec<u8> = (0..texels * texels)
+		.flat_map(|texel| {
+			let alpha = if solid(texel % texels, texel / texels) {
+				255
+			} else {
+				0
+			};
+			[255, 255, 255, alpha]
+		})
+		.collect();
+	let uri = format!(
+		"data:image/png;base64,{}",
+		base64(&png_rgba(texels, texels, &rgba))
+	);
+	builder.glb(&format!(
+		r#""asset":{{"version":"2.0"}},
+"scenes":[{{"nodes":[0]}}],
+"nodes":[{{"name":"card","mesh":0}}],
+"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal},"TEXCOORD_0":{uv}}},"indices":{index},"material":0}}]}}],
+"images":[{{"uri":"{uri}"}}],
+"textures":[{{"source":0}}],
+"materials":[{{"name":"leaves","pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}}}},"alphaMode":"MASK","alphaCutoff":0.5,"doubleSided":true}}]"#
+	))
+}
+
+/// A double-sided card `size` metres square, lying level at the origin, whose material has
+/// one `alpha` all over and is cut out below 0.1. `more` goes on from its last property,
+/// such as `,"extras":{}`.
+pub fn veil(size: f32, alpha: f32, more: &str) -> Vec<u8> {
+	let mut builder = Builder::default();
+	let half = size * 0.5;
+	let positions = [
+		-half, 0.0, half, half, 0.0, half, half, 0.0, -half, -half, 0.0, -half,
+	];
+	let position = builder.floats(&positions, 3, true);
+	let normal = builder.floats(&[0.0, 1.0, 0.0].repeat(4), 3, false);
+	let index = builder.u16s(&[0, 1, 2, 0, 2, 3], 1);
+	builder.glb(&format!(
+		r#""asset":{{"version":"2.0"}},
+"scenes":[{{"nodes":[0]}}],
+"nodes":[{{"name":"veil","mesh":0}}],
+"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal}}},"indices":{index},"material":0}}]}}],
+"materials":[{{"name":"veil","pbrMetallicRoughness":{{"baseColorFactor":[1,1,1,{alpha}]}},"alphaMode":"MASK","alphaCutoff":0.1,"doubleSided":true{more}}}]"#
 	))
 }
 

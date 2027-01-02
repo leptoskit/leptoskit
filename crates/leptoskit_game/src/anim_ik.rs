@@ -2,12 +2,19 @@
 //! layers) and pure-Rust inverse kinematics ([`solve_two_bone_ik`],
 //! [`FabrikSolver`]).
 
+// The parts of the module still use each other.
+#![allow(deprecated)]
+
 use glam::Quat;
 use glam::Vec2;
 use glam::Vec3;
 
 /// Single joint local TRS pose sample.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[deprecated(
+	since = "0.6.0",
+	note = "nothing in the engine plays these poses; `Character` blends captured motion on a model"
+)]
 pub struct PoseTransform {
 	/// Joint local translation.
 	pub translation: Vec3,
@@ -52,6 +59,10 @@ impl PoseTransform {
 
 /// Complete pose for a skeleton's ordered joint array.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[deprecated(
+	since = "0.6.0",
+	note = "nothing in the engine plays these poses; `Character` blends captured motion on a model"
+)]
 pub struct SkeletonPose {
 	/// Local transforms per joint index.
 	pub joints: Vec<PoseTransform>,
@@ -114,6 +125,10 @@ impl SkeletonPose {
 
 /// 1D parametric animation blend space (e.g., idle -> walk -> run by speed).
 #[derive(Debug, Clone, Default)]
+#[deprecated(
+	since = "0.6.0",
+	note = "nothing in the engine plays these poses; `Character` blends captured motion on a model"
+)]
 pub struct BlendSpace1D {
 	/// Sorted `(parameter_value, pose_index)` samples.
 	samples: Vec<(f32, usize)>,
@@ -181,6 +196,10 @@ impl BlendSpace1D {
 /// Computes normalized smooth polar/inverse-distance weights across arbitrary 2D
 /// sample layouts with exact reproduction at every sample point.
 #[derive(Debug, Clone, Default)]
+#[deprecated(
+	since = "0.6.0",
+	note = "nothing in the engine plays these poses; `Character` blends captured motion on a model"
+)]
 pub struct BlendSpace2D {
 	samples: Vec<(Vec2, usize)>,
 }
@@ -314,6 +333,10 @@ impl BlendSpace2D {
 
 /// Output of the analytical 2-bone limb IK solver.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[deprecated(
+	since = "0.6.0",
+	note = "nothing in the engine plays these poses; `Character` blends captured motion on a model"
+)]
 pub struct TwoBoneIkResult {
 	/// Solved world-space mid-joint (elbow / knee) position.
 	pub mid_position: Vec3,
@@ -328,6 +351,10 @@ pub struct TwoBoneIkResult {
 /// Analytical Law-of-Cosines 2-bone IK solver with pole-vector bend control
 /// (for arms, legs, and terrain foot-placement).
 #[must_use]
+#[deprecated(
+	since = "0.6.0",
+	note = "nothing in the engine plays these poses; `Character` blends captured motion on a model"
+)]
 pub fn solve_two_bone_ik(
 	root: Vec3,
 	mid: Vec3,
@@ -387,6 +414,10 @@ pub fn solve_two_bone_ik(
 /// Iterative FABRIK (Forward And Backward Reaching Inverse Kinematics) solver
 /// for arbitrary N-joint chains with optional per-joint angular cone limits.
 #[derive(Debug, Clone)]
+#[deprecated(
+	since = "0.6.0",
+	note = "nothing in the engine plays these poses; `Character` blends captured motion on a model"
+)]
 pub struct FabrikSolver {
 	/// Distance tolerance at which iteration terminates early.
 	pub tolerance: f32,

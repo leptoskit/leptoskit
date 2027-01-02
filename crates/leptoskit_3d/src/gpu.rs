@@ -7,12 +7,23 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::MutexGuard;
 use std::sync::OnceLock;
+use std::sync::PoisonError;
 use std::sync::Weak;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use crate::asset::Asset;
+use crate::asset::Material;
 use crate::environment;
+use crate::probes::gpu::NoProbes;
+use crate::shader::MeshShader;
+use crate::shader::SurfaceKind;
+use crate::sky::SkyShared;
+use crate::textures::TextureStore;
 use crate::upload::GpuAsset;
+use crate::upload::GpuMaterial;
 
 pub use leptoskit_gpu::Backend;
 pub use leptoskit_gpu::Capabilities;
@@ -173,6 +184,16 @@ impl Gpu {
 		self.0.shared.get().map_or(0, |shared| shared.asset_count())
 	}
 
+	/// How many textures the device holds for those assets. Assets whose
+	/// files show the same picture share one, and the first frame after the
+	/// last of them has gone frees it.
+	pub fn uploaded_textures(&self) -> usize {
+		self.0
+			.shared
+			.get()
+			.map_or(0, |shared| shared.texture_count())
+	}
+
 	/// The largest multisample count up to 4 that `format` renders with on
 	/// this adapter, paired with either the plain depth attachment or the
 	/// depth-stencil attachment used for relief-print paper knockout.
@@ -187,38 +208,248 @@ impl Gpu {
 	}
 }
 
-/// A render pipeline's variant: how the mesh is skinned and blended,
-/// whether back faces are culled, and whether its transform mirrors
-/// triangle winding (negative determinant).
+/// What a mesh's shader has in it.
+///
+/// Code that is compiled in slows a frame down even where it never runs. So a
+/// draw gets the smallest class that has all it needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum MeshClass {
+	/// As [`Plain`](Self::Plain), and light spreads under the surface, as in
+	/// [`Scatter`](crate::asset::Scatter). Classes are drawn in this order, and skin
+	/// hides teeth, gums, and most of the eyes.
+	Skin,
+	/// As [`Full`](Self::Full), and light spreads under the surface.
+	FullSkin,
+	/// Physically based shading of an ordinary surface, with any index of
+	/// refraction and strength of reflection.
+	Plain,
+	/// Also the layers of [`Material::has_layers`].
+	Layered,
+	/// All there is: also the toon and print styles, and lines inside a shape.
+	Full,
+	/// As [`Plain`](Self::Plain), and wet where the tide reached.
+	Tidal,
+	/// As [`Full`](Self::Full), and wet where the tide reached.
+	FullTidal,
+	/// As [`Plain`](Self::Plain), and light from behind comes
+	/// [through](crate::asset::Thin).
+	Thin,
+	/// As [`Full`](Self::Full), and light from behind comes through.
+	FullThin,
+	/// As [`Plain`](Self::Plain), for [`Ground`](crate::asset::Ground).
+	Ground,
+	/// As [`Full`](Self::Full), for [`Ground`](crate::asset::Ground).
+	FullGround,
+}
+
+impl MeshClass {
+	pub const ALL: [Self; 11] = [
+		Self::Skin,
+		Self::FullSkin,
+		Self::Plain,
+		Self::Layered,
+		Self::Full,
+		Self::Tidal,
+		Self::FullTidal,
+		Self::Thin,
+		Self::FullThin,
+		Self::Ground,
+		Self::FullGround,
+	];
+
+	/// The class for `material`, once it is `uploaded`, in a scene without a
+	/// style.
+	pub fn of(material: &Material, uploaded: &GpuMaterial) -> Self {
+		let layers = material.has_layers();
+
+		if uploaded.ground.is_some() {
+			if layers {
+				Self::FullGround
+			} else {
+				Self::Ground
+			}
+		} else if material.tidal {
+			if layers { Self::FullTidal } else { Self::Tidal }
+		} else if material.scatter.is_some() {
+			if layers { Self::FullSkin } else { Self::Skin }
+		} else if material.thin.is_some() {
+			if layers { Self::FullThin } else { Self::Thin }
+		} else if layers {
+			Self::Layered
+		} else {
+			Self::Plain
+		}
+	}
+
+	/// The class for the same material in a scene with a style.
+	fn full(self) -> Self {
+		match self {
+			Self::Plain | Self::Layered | Self::Full => Self::Full,
+			Self::Tidal | Self::FullTidal => Self::FullTidal,
+			Self::Thin | Self::FullThin => Self::FullThin,
+			Self::Skin | Self::FullSkin => Self::FullSkin,
+			Self::Ground | Self::FullGround => Self::FullGround,
+		}
+	}
+
+	/// The classes that can draw the same mesh while this one is compiled, the
+	/// most alike first. Only ground can stand in for ground, which would be bare
+	/// without its layers.
+	fn stand_ins(self) -> &'static [Self] {
+		match self {
+			Self::Plain | Self::Layered | Self::Full => &[Self::Full, Self::Layered, Self::Plain],
+			Self::Tidal | Self::FullTidal => &[
+				Self::FullTidal,
+				Self::Tidal,
+				Self::Full,
+				Self::Layered,
+				Self::Plain,
+			],
+			Self::Thin | Self::FullThin => &[
+				Self::FullThin,
+				Self::Thin,
+				Self::Full,
+				Self::Layered,
+				Self::Plain,
+			],
+			Self::Skin | Self::FullSkin => &[
+				Self::FullSkin,
+				Self::Skin,
+				Self::Full,
+				Self::Layered,
+				Self::Plain,
+			],
+			Self::Ground | Self::FullGround => &[Self::FullGround, Self::Ground],
+		}
+	}
+
+	/// Whether it reads the textures of [`Ground`](crate::asset::Ground), and
+	/// not the material's own.
+	pub fn is_ground(self) -> bool {
+		matches!(self, Self::Ground | Self::FullGround)
+	}
+
+	/// The parts of the shader it has, as bits of `PARTS` in `material.wgsl`.
+	fn parts(self) -> u32 {
+		const LAYERS: u32 = 1;
+		const STYLES: u32 = 2;
+		const TIDAL: u32 = 4;
+		const THIN: u32 = 16;
+		const SKIN: u32 = 32;
+
+		match self {
+			Self::Plain | Self::Ground => 0,
+			Self::Layered => LAYERS,
+			Self::Full | Self::FullGround => LAYERS | STYLES,
+			Self::Tidal => TIDAL,
+			Self::FullTidal => LAYERS | STYLES | TIDAL,
+			Self::Thin => THIN,
+			Self::FullThin => LAYERS | STYLES | THIN,
+			Self::Skin => SKIN,
+			Self::FullSkin => LAYERS | STYLES | SKIN,
+		}
+	}
+}
+
+/// A render pipeline's variant: what the shader has in it, how the mesh is
+/// skinned and blended, whether back faces are culled, whether its transform
+/// mirrors triangle winding (negative determinant), and what it covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[allow(
 	clippy::struct_excessive_bools,
-	reason = "four orthogonal pipeline flags"
+	reason = "six orthogonal pipeline flags"
 )]
 pub(crate) struct Variant {
+	pub class: MeshClass,
 	pub skinned: bool,
 	pub blend: bool,
 	pub double_sided: bool,
 	pub mirrored: bool,
+	/// Whether it covers a share of a pixel's samples, where a texture cuts it
+	/// out. Otherwise it covers all of a pixel or nothing.
+	pub covers_samples: bool,
+	/// Whether the scene has probes that say how much of the sky a place sees.
+	pub probes: bool,
 }
 
 impl Variant {
-	/// Every variant.
-	fn all() -> impl Iterator<Item = Self> {
-		let flags = [false, true];
-		flags.into_iter().flat_map(move |skinned| {
-			flags.into_iter().flat_map(move |blend| {
-				flags.into_iter().flat_map(move |double_sided| {
-					flags.map(move |mirrored| Self {
-						skinned,
-						blend,
-						double_sided,
-						mirrored,
-					})
-				})
-			})
+	/// How many variants a set has. Each class has one set for what covers whole
+	/// pixels and one for what covers samples, and both again for scenes with
+	/// probes.
+	const IN_SET: usize = 16;
+	const SETS: usize = MeshClass::ALL.len() * 4;
+
+	/// The one of `class` for a mesh with nothing special about it.
+	pub fn simplest(class: MeshClass) -> Self {
+		Self {
+			class,
+			skinned: false,
+			blend: false,
+			double_sided: false,
+			mirrored: false,
+			covers_samples: false,
+			probes: false,
+		}
+	}
+
+	/// The variants of `class` that cover whole pixels, the simplest first.
+	pub fn all(class: MeshClass) -> impl Iterator<Item = Self> {
+		(0..Self::IN_SET).map(move |flags| Self {
+			class,
+			skinned: flags & 8 != 0,
+			blend: flags & 4 != 0,
+			double_sided: flags & 2 != 0,
+			mirrored: flags & 1 != 0,
+			covers_samples: false,
+			probes: false,
 		})
 	}
+
+	/// The one that draws the same in another scene: one that has a style, or
+	/// none, and probes, or none. A style's light is flat, and has no use for
+	/// probes.
+	pub fn in_scene(self, styled: bool, probes: bool) -> Self {
+		let class = if styled {
+			self.class.full()
+		} else {
+			self.class
+		};
+		Self {
+			class,
+			probes: probes && !styled,
+			..self
+		}
+	}
+
+	/// The constant that tells the shader what it has in it.
+	///
+	/// There is one for everything. wgpu keeps constants in a map that has another
+	/// order each time, and with several of them WebGL2 often takes a program that
+	/// it has for a new one, and compiles it again.
+	pub fn parts(self) -> (&'static str, f64) {
+		const COVERS_SAMPLES: u32 = 8;
+		const PROBES: u32 = 64;
+		let covers = u32::from(self.covers_samples) * COVERS_SAMPLES;
+		let probes = u32::from(self.probes) * PROBES;
+		("PARTS", f64::from(self.class.parts() | covers | probes))
+	}
+
+	/// The place of its set among all sets.
+	fn set(self) -> usize {
+		let flags = [self.probes, self.covers_samples];
+		flags.into_iter().fold(self.class as usize, with_flag)
+	}
+
+	/// Its place among all variants.
+	fn index(self) -> usize {
+		let flags = [self.skinned, self.blend, self.double_sided, self.mirrored];
+		flags.into_iter().fold(self.set(), with_flag)
+	}
+}
+
+/// `index` with one more digit, in twos.
+fn with_flag(index: usize, flag: bool) -> usize {
+	index * 2 + usize::from(flag)
 }
 
 fn buffer_layout<T>(
@@ -302,13 +533,17 @@ fn color_target(format: wgpu::TextureFormat, blend: bool) -> [Option<wgpu::Color
 /// Every pipeline for one target format, sample count, depth/stencil mode,
 /// and optional hardware stereo multiview mask.
 pub(crate) struct Pipelines {
-	pub meshes: HashMap<Variant, wgpu::RenderPipeline>,
+	/// By [`Variant::index`], compiled by [`Shared::compile_mesh`].
+	meshes: Box<[OnceLock<wgpu::RenderPipeline>]>,
+	/// The sets that a thread is on, or was, by [`Variant::set`].
+	started: [AtomicBool; Variant::SETS],
 	pub shadow: wgpu::RenderPipeline,
 	pub background: wgpu::RenderPipeline,
 	format: wgpu::TextureFormat,
 	multisample: wgpu::MultisampleState,
 	stencil: bool,
 	multiview_mask: Option<std::num::NonZeroU32>,
+	forward_plus: Option<ForwardPlus>,
 	/// The ink outline's pipelines (`[static, skinned]` for unmirrored then
 	/// mirrored transforms), compiled when a scene first draws a line, so
 	/// scenes without ink never build them. `outlines_solid` omits the AR
@@ -319,6 +554,79 @@ pub(crate) struct Pipelines {
 	/// compiled only when relief-print knockout draws.
 	knockouts: OnceLock<[wgpu::RenderPipeline; 6]>,
 	knockouts_solid: OnceLock<[wgpu::RenderPipeline; 6]>,
+	/// The sky, compiled when a scene first draws one.
+	sky: OnceLock<wgpu::RenderPipeline>,
+}
+
+impl Pipelines {
+	/// Whether no mesh was ever drawn with them.
+	pub fn is_new(&self) -> bool {
+		self.meshes.iter().all(|pipeline| pipeline.get().is_none())
+	}
+
+	/// Whether the pipeline that draws `variant` is compiled.
+	pub fn has(&self, variant: Variant) -> bool {
+		self.meshes[variant.index()].get().is_some()
+	}
+
+	/// The pipeline that draws `variant`, or one that stands in while that is
+	/// compiled, if there is any. One that covers whole pixels has rougher edges,
+	/// but draws the same surface. One without probes has too much of the sky's
+	/// light, and comes last.
+	pub fn mesh(&self, variant: Variant) -> Option<&wgpu::RenderPipeline> {
+		let classes = std::iter::once(&variant.class).chain(variant.class.stand_ins());
+		[variant.probes, false]
+			.into_iter()
+			.flat_map(|probes| {
+				classes.clone().flat_map(move |class| {
+					[variant.covers_samples, false].map(|covers_samples| Variant {
+						class: *class,
+						covers_samples,
+						probes,
+						..variant
+					})
+				})
+			})
+			.find_map(|variant| self.meshes[variant.index()].get())
+	}
+
+	/// Compiles the set of `first` in a thread, and that one first, unless a
+	/// thread is on it. The web has no threads, so there it waits for them.
+	pub fn start(self: &Arc<Self>, gpu: &Gpu, first: Variant) {
+		if self.started[first.set()].swap(true, Ordering::Relaxed) {
+			return;
+		}
+
+		let (gpu, pipelines) = (gpu.clone(), Arc::clone(self));
+		let compile = move || {
+			let shared = gpu.shared();
+			shared.compile_mesh(gpu.device(), &pipelines, first);
+
+			for variant in Variant::all(first.class) {
+				let variant = Variant {
+					covers_samples: first.covers_samples,
+					probes: first.probes,
+					..variant
+				};
+
+				// What is seen through is never cut out.
+				if !(variant.covers_samples && variant.blend) {
+					shared.compile_mesh(gpu.device(), &pipelines, variant);
+				}
+			}
+		};
+
+		#[cfg(target_arch = "wasm32")]
+		compile();
+		#[cfg(not(target_arch = "wasm32"))]
+		std::thread::spawn(compile);
+	}
+
+	/// As if a thread were on the set of `variant`.
+	#[cfg(all(test, not(target_arch = "wasm32")))]
+	pub fn pretend_started(&self, variant: Variant) {
+		self.started[variant.set()].store(true, Ordering::Relaxed);
+	}
 }
 
 /// The attributes of [`InstanceRecord`](crate::upload::InstanceRecord) that
@@ -356,8 +664,8 @@ const OUTLINE_INSTANCE: [wgpu::VertexAttribute; 6] = [
 	},
 ];
 
-/// Instance attributes for paper knockout: adds `tint` (for cutout alpha) to
-/// `OUTLINE_INSTANCE`.
+/// Instance attributes for paper knockout, and for the depth before the scene:
+/// adds `tint` (for cutout alpha) to `OUTLINE_INSTANCE`.
 const KNOCKOUT_INSTANCE: [wgpu::VertexAttribute; 7] = [
 	wgpu::VertexAttribute {
 		format: wgpu::VertexFormat::Float32x4,
@@ -415,52 +723,79 @@ const _: () = {
 	assert!(size_of::<Vertex>() == 48);
 };
 
-const SHADOW_VERTEX_ATTRS: [wgpu::VertexAttribute; 2] =
-	wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-const SHADOW_SKIN_ATTRS: [wgpu::VertexAttribute; 2] =
-	wgpu::vertex_attr_array![12 => Uint16x4, 13 => Unorm16x4];
-const SHADOW_INSTANCE_ATTRS: [wgpu::VertexAttribute; 5] = [
+/// What a solid caster needs of a vertex.
+const CASTER_VERTEX: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
+/// What a cut-out caster needs too: its texture coordinates, and the alpha of
+/// its colour.
+const CUTOUT_VERTEX: [wgpu::VertexAttribute; 3] = [
+	CASTER_VERTEX[0],
 	wgpu::VertexAttribute {
 		format: wgpu::VertexFormat::Float32x4,
-		offset: 0,
-		shader_location: 4,
+		offset: 24,
+		shader_location: 2,
 	},
 	wgpu::VertexAttribute {
-		format: wgpu::VertexFormat::Float32x4,
-		offset: 16,
-		shader_location: 5,
-	},
-	wgpu::VertexAttribute {
-		format: wgpu::VertexFormat::Float32x4,
-		offset: 32,
-		shader_location: 6,
-	},
-	wgpu::VertexAttribute {
-		format: wgpu::VertexFormat::Float32x4,
-		offset: 48,
-		shader_location: 7,
-	},
-	wgpu::VertexAttribute {
-		format: wgpu::VertexFormat::Uint32x4,
-		offset: 112,
-		shader_location: 11,
+		format: wgpu::VertexFormat::Unorm8x4,
+		offset: 40,
+		shader_location: 3,
 	},
 ];
+const CASTER_SKIN: [wgpu::VertexAttribute; 2] =
+	wgpu::vertex_attr_array![12 => Uint16x4, 13 => Unorm16x4];
+const CASTER_INSTANCE: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+	4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 11 => Uint32x4,
+];
+/// Two matrices, where the joints and morphs are, and marks.
+const MOVED_INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
+	4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
+	8 => Float32x4, 9 => Float32x4, 10 => Float32x4, 11 => Uint32x4,
+	14 => Uint32,
+];
 
-/// Vertex, skin, and instance buffer layouts for depth-only CSM & local shadow passes.
-pub(crate) fn shadow_vertex_layouts() -> (
+/// Vertex, skin, and instance buffer layouts for the shadow maps, for solid
+/// casters or for those their material cuts out.
+pub(crate) fn shadow_vertex_layouts(
+	cutout: bool,
+) -> (
 	wgpu::VertexBufferLayout<'static>,
 	wgpu::VertexBufferLayout<'static>,
 	wgpu::VertexBufferLayout<'static>,
 ) {
+	let vertex: &'static [wgpu::VertexAttribute] = if cutout {
+		&CUTOUT_VERTEX
+	} else {
+		&CASTER_VERTEX
+	};
+
 	(
-		buffer_layout::<crate::asset::Vertex>(wgpu::VertexStepMode::Vertex, &SHADOW_VERTEX_ATTRS),
-		buffer_layout::<crate::asset::SkinVertex>(wgpu::VertexStepMode::Vertex, &SHADOW_SKIN_ATTRS),
-		buffer_layout::<crate::upload::InstanceRecord>(
+		buffer_layout::<crate::asset::Vertex>(wgpu::VertexStepMode::Vertex, vertex),
+		buffer_layout::<crate::asset::SkinVertex>(wgpu::VertexStepMode::Vertex, &CASTER_SKIN),
+		buffer_layout::<crate::casters::CasterRecord>(
 			wgpu::VertexStepMode::Instance,
-			&SHADOW_INSTANCE_ATTRS,
+			&CASTER_INSTANCE,
 		),
 	)
+}
+
+/// Vertex, instance, and skin buffer layouts for parts that moved, whose
+/// instances are `Record`s.
+pub(crate) fn moved_vertex_layouts<Record>() -> [wgpu::VertexBufferLayout<'static>; 3] {
+	[
+		buffer_layout::<crate::asset::Vertex>(wgpu::VertexStepMode::Vertex, &CASTER_VERTEX),
+		buffer_layout::<Record>(wgpu::VertexStepMode::Instance, &MOVED_INSTANCE),
+		buffer_layout::<crate::asset::SkinVertex>(wgpu::VertexStepMode::Vertex, &CASTER_SKIN),
+	]
+}
+
+/// Vertex, instance, and skin buffer layouts for the depth that is drawn before
+/// the scene, for whole parts or for those their material cuts parts out of.
+pub(crate) fn depth_vertex_layouts(is_cut: bool) -> [wgpu::VertexBufferLayout<'static>; 3] {
+	let (vertex, skin, _) = shadow_vertex_layouts(is_cut);
+	let instance = buffer_layout::<crate::upload::InstanceRecord>(
+		wgpu::VertexStepMode::Instance,
+		&KNOCKOUT_INSTANCE,
+	);
+	[vertex, instance, skin]
 }
 
 /// Hardware single-pass stereo `MULTIVIEW` shader and layouts, created lazily
@@ -477,125 +812,30 @@ pub(crate) struct MultiviewShared {
 /// and 3D Clustered Forward+ punctual lights, created lazily on `RenderTier::Modern`.
 pub(crate) struct ForwardPlusShared {
 	mesh_layout: wgpu::PipelineLayout,
-	mesh_shader: wgpu::ShaderModule,
+	/// The shader without contact shadows, then the one with them.
+	mesh_shaders: [OnceLock<wgpu::ShaderModule>; 2],
 }
 
-/// Generates the hardware `MULTIVIEW` stereo variant of `shader.wgsl`, reading
-/// `@builtin(view_index)` in every vertex stage and forwarding it flat to
-/// every fragment stage so both eyes share one render pass and one draw stream.
-///
-/// Kept as a deterministic source transform so mono and stereo shaders never
-/// drift and `shader.wgsl` stays strictly WebGL2 / GLES 3.0 compatible.
+/// What only ground needs, made when an asset first has some.
+struct GroundShared {
+	/// `@group(1)` of `ground.wgsl`.
+	layout: wgpu::BindGroupLayout,
+	/// The shader for each way that meshes are lit, in the order of
+	/// [`MeshShader`].
+	shaders: [OnceLock<GroundShader>; 4],
+}
+
+struct GroundShader {
+	layout: wgpu::PipelineLayout,
+	module: wgpu::ShaderModule,
+}
+
+/// The mesh shader for hardware `MULTIVIEW` stereo: every entry point reads
+/// `@builtin(view_index)`, so both eyes share one render pass and one draw
+/// stream.
 #[must_use]
 pub fn multiview_shader_source() -> String {
-	let base = include_str!("shader.wgsl");
-	let mut src = base
-		.replace(
-			"\t// Print: [paper.rgb, knockout_px]. Zero in PBR and Toon.\n\tprint_paper: vec4<f32>,\n}",
-			"\t// Print: [paper.rgb, knockout_px]. Zero in PBR and Toon.\n\tprint_paper: vec4<f32>,\n\tpad_stereo: vec4<f32>,\n}\n\nstruct StereoGlobals {\n\tviews: array<Globals, 2>,\n}",
-		)
-		.replace(
-			"@group(0) @binding(0) var<uniform> globals: Globals;",
-			"@group(0) @binding(0) var<uniform> stereo_globals: StereoGlobals;\nvar<private> active_view: u32 = 0u;",
-		)
-		.replace("globals.", "stereo_globals.views[active_view].");
-
-	// Add flat view_idx varying to all four varying structs and initialize it.
-	for (needle, replacement) in [
-		(
-			"\t@location(11) tangent: vec4<f32>,\n}",
-			"\t@location(11) tangent: vec4<f32>,\n\t@location(12) @interpolate(flat) view_idx: u32,\n}",
-		),
-		(
-			"\tout.tangent = tangent;\n\treturn out;",
-			"\tout.tangent = tangent;\n\tout.view_idx = active_view;\n\treturn out;",
-		),
-		(
-			"struct OutlineVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) @interpolate(flat) color: vec3<f32>,\n\t@location(1) view_depth: f32,\n}",
-			"struct OutlineVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) @interpolate(flat) color: vec3<f32>,\n\t@location(1) view_depth: f32,\n\t@location(2) @interpolate(flat) view_idx: u32,\n}",
-		),
-		(
-			"fn outline(world: vec4<f32>, normal: vec3<f32>, local: vec3<f32>, ink: vec4<f32>, vertex_weight: f32, params_z: u32) -> OutlineVaryings {\n\tvar out: OutlineVaryings;",
-			"fn outline(world: vec4<f32>, normal: vec3<f32>, local: vec3<f32>, ink: vec4<f32>, vertex_weight: f32, params_z: u32) -> OutlineVaryings {\n\tvar out: OutlineVaryings;\n\tout.view_idx = active_view;",
-		),
-		(
-			"struct KnockoutVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) @interpolate(flat) color: vec3<f32>,\n\t@location(1) view_depth: f32,\n\t@location(2) uv: vec2<f32>,\n\t@location(3) alpha: f32,\n}",
-			"struct KnockoutVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) @interpolate(flat) color: vec3<f32>,\n\t@location(1) view_depth: f32,\n\t@location(2) uv: vec2<f32>,\n\t@location(3) alpha: f32,\n\t@location(4) @interpolate(flat) view_idx: u32,\n}",
-		),
-		(
-			"\tvar out: KnockoutVaryings;\n\tout.color = stereo_globals.views[active_view].print_paper.rgb;",
-			"\tvar out: KnockoutVaryings;\n\tout.view_idx = active_view;\n\tout.color = stereo_globals.views[active_view].print_paper.rgb;",
-		),
-		(
-			"struct ShadowVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) local: vec2<f32>,\n\t@location(1) opacity: f32,\n\t@location(2) view_depth: f32,\n}",
-			"struct ShadowVaryings {\n\t@builtin(position) clip: vec4<f32>,\n\t@location(0) local: vec2<f32>,\n\t@location(1) opacity: f32,\n\t@location(2) view_depth: f32,\n\t@location(3) @interpolate(flat) view_idx: u32,\n}",
-		),
-		(
-			"\tout.view_depth = -(stereo_globals.views[active_view].view * world).z;\n\treturn out;\n}\n\n@fragment\nfn fs_shadow",
-			"\tout.view_depth = -(stereo_globals.views[active_view].view * world).z;\n\tout.view_idx = active_view;\n\treturn out;\n}\n\n@fragment\nfn fs_shadow",
-		),
-		// Inject @builtin(view_index) into all 7 vertex entry points.
-		(
-			"fn vs_static(vertex: Vertex, instance: Instance) -> Varyings {",
-			"fn vs_static(vertex: Vertex, instance: Instance, @builtin(view_index) mv_view: u32) -> Varyings {\n\tactive_view = mv_view;",
-		),
-		(
-			"fn vs_skinned(vertex: Vertex, skin: Skin, instance: Instance) -> Varyings {",
-			"fn vs_skinned(vertex: Vertex, skin: Skin, instance: Instance, @builtin(view_index) mv_view: u32) -> Varyings {\n\tactive_view = mv_view;",
-		),
-		(
-			"fn vs_outline_static(vertex: OutlineVertex, instance: OutlineInstance, @location(15) ink_vertex: vec4<f32>) -> OutlineVaryings {",
-			"fn vs_outline_static(vertex: OutlineVertex, instance: OutlineInstance, @location(15) ink_vertex: vec4<f32>, @builtin(view_index) mv_view: u32) -> OutlineVaryings {\n\tactive_view = mv_view;",
-		),
-		(
-			"fn vs_outline_skinned(vertex: OutlineVertex, skin: Skin, instance: OutlineInstance, @location(15) ink_vertex: vec4<f32>) -> OutlineVaryings {",
-			"fn vs_outline_skinned(vertex: OutlineVertex, skin: Skin, instance: OutlineInstance, @location(15) ink_vertex: vec4<f32>, @builtin(view_index) mv_view: u32) -> OutlineVaryings {\n\tactive_view = mv_view;",
-		),
-		(
-			"fn vs_knockout_static(vertex: KnockoutVertex, instance: KnockoutInstance, @location(15) ink_vertex: vec4<f32>) -> KnockoutVaryings {",
-			"fn vs_knockout_static(vertex: KnockoutVertex, instance: KnockoutInstance, @location(15) ink_vertex: vec4<f32>, @builtin(view_index) mv_view: u32) -> KnockoutVaryings {\n\tactive_view = mv_view;",
-		),
-		(
-			"fn vs_knockout_skinned(vertex: KnockoutVertex, skin: Skin, instance: KnockoutInstance, @location(15) ink_vertex: vec4<f32>) -> KnockoutVaryings {",
-			"fn vs_knockout_skinned(vertex: KnockoutVertex, skin: Skin, instance: KnockoutInstance, @location(15) ink_vertex: vec4<f32>, @builtin(view_index) mv_view: u32) -> KnockoutVaryings {\n\tactive_view = mv_view;",
-		),
-		(
-			"fn vs_shadow(@builtin(vertex_index) index: u32, instance: ShadowInstance) -> ShadowVaryings {",
-			"fn vs_shadow(@builtin(vertex_index) index: u32, instance: ShadowInstance, @builtin(view_index) mv_view: u32) -> ShadowVaryings {\n\tactive_view = mv_view;",
-		),
-		// Restore active_view in all 6 fragment entry points.
-		(
-			"fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {",
-			"fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
-		),
-		(
-			"fn fs_outline(in: OutlineVaryings) -> @location(0) vec4<f32> {",
-			"fn fs_outline(in: OutlineVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
-		),
-		(
-			"fn fs_outline_solid(in: OutlineVaryings) -> @location(0) vec4<f32> {",
-			"fn fs_outline_solid(in: OutlineVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
-		),
-		(
-			"fn fs_knockout(in: KnockoutVaryings) -> @location(0) vec4<f32> {",
-			"fn fs_knockout(in: KnockoutVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
-		),
-		(
-			"fn fs_knockout_solid(in: KnockoutVaryings) -> @location(0) vec4<f32> {",
-			"fn fs_knockout_solid(in: KnockoutVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
-		),
-		(
-			"fn fs_shadow(in: ShadowVaryings) -> @location(0) vec4<f32> {",
-			"fn fs_shadow(in: ShadowVaryings) -> @location(0) vec4<f32> {\n\tactive_view = in.view_idx;",
-		),
-	] {
-		debug_assert!(
-			src.contains(needle),
-			"multiview shader anchor missing: {needle}"
-		);
-		src = src.replacen(needle, replacement, 1);
-	}
-	src
+	MeshShader::Stereo.source(SurfaceKind::Material)
 }
 
 /// What a device's renderers share.
@@ -611,32 +851,90 @@ pub(crate) struct Shared {
 	background_pipeline_layout: wgpu::PipelineLayout,
 	multiview: OnceLock<MultiviewShared>,
 	forward_plus: OnceLock<ForwardPlusShared>,
+	ground: OnceLock<GroundShared>,
+	pub sky: OnceLock<SkyShared>,
 	pub environment: wgpu::TextureView,
 	pub irradiance: [[f32; 4]; 9],
 	pub linear_sampler: wgpu::Sampler,
 	pub white: wgpu::TextureView,
-	pub flat_normal: wgpu::TextureView,
 	pub no_occlusion: wgpu::TextureView,
+	pub no_probes: NoProbes,
 	pub no_morphs: wgpu::BindGroup,
 	pub no_morphs_view: wgpu::TextureView,
 	pipelines: Mutex<HashMap<PipelineKey, Arc<Pipelines>>>,
-	assets: Mutex<UploadedAssets>,
+	uploads: Mutex<Uploads>,
 }
 
-/// Cache key for compiled render pipelines: `(target_format, samples, stencil, multiview_mask, forward_plus)`.
+/// Cache key for compiled render pipelines: `(target_format, samples, stencil, multiview_mask,
+/// forward_plus)`. The last says whether Forward+ pipelines read shadow maps, and whether they
+/// have contact shadows.
 type PipelineKey = (
 	wgpu::TextureFormat,
 	u32,
 	bool,
 	Option<std::num::NonZeroU32>,
-	bool,
+	Option<[bool; 2]>,
 );
 
-/// Uploaded copies by the address of the asset they copy, with a weak
-/// reference that tells when no scene holds it any more.
-type UploadedAssets = HashMap<usize, (Weak<Asset>, Arc<GpuAsset>)>;
+/// What sets one set of Forward+ pipelines apart.
+#[derive(Clone)]
+pub(crate) struct ForwardPlus {
+	/// The layout of `@group(3)`.
+	pub group3: wgpu::BindGroupLayout,
+	/// Whether they read shadow maps: `SHADOW_MAPS` in the shader.
+	pub shadows: bool,
+	/// Whether they have contact shadows. The scene's depth is then drawn before
+	/// them in every view, and they draw only what is exactly as near.
+	pub contact: bool,
+}
 
-fn texture_entry(
+impl ForwardPlus {
+	fn shader(&self) -> MeshShader {
+		if self.contact {
+			MeshShader::Contact
+		} else {
+			MeshShader::Clustered
+		}
+	}
+}
+
+/// What a device holds of the assets its renderers draw.
+#[derive(Default)]
+struct Uploads {
+	/// Copies by the address of the asset they copy, with a weak reference
+	/// that tells when no scene holds it any more.
+	assets: HashMap<usize, (Weak<Asset>, Arc<GpuAsset>)>,
+	textures: TextureStore,
+	/// Recount only when the set of uploaded models changes.
+	image_bytes: Option<u64>,
+}
+
+impl Uploads {
+	/// Drops the copies of assets that no scene holds any more, and the
+	/// textures that only they read.
+	fn sweep(&mut self) -> crate::TextureStats {
+		let before = self.assets.len();
+		self.assets.retain(|_, (asset, _)| asset.strong_count() > 0);
+
+		if before != self.assets.len() {
+			self.image_bytes = None;
+		}
+
+		let images = self.image_bytes.get_or_insert_with(|| {
+			crate::image::resident_bytes(
+				self.assets
+					.values()
+					.filter_map(|(asset, _)| asset.upgrade()),
+			)
+		});
+		crate::TextureStats {
+			image_bytes: *images,
+			texture_bytes: self.textures.sweep(),
+		}
+	}
+}
+
+pub(crate) fn texture_entry(
 	binding: u32,
 	visibility: wgpu::ShaderStages,
 	sample_type: wgpu::TextureSampleType,
@@ -654,7 +952,7 @@ fn texture_entry(
 	}
 }
 
-fn uniform_entry(
+pub(crate) fn uniform_entry(
 	binding: u32,
 	visibility: wgpu::ShaderStages,
 	dynamic: bool,
@@ -671,7 +969,7 @@ fn uniform_entry(
 	}
 }
 
-fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 	wgpu::BindGroupLayoutEntry {
 		binding,
 		visibility: wgpu::ShaderStages::FRAGMENT,
@@ -719,24 +1017,41 @@ fn pixel(
 	texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-fn bake_environment(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
-	let texture = device.create_texture(&wgpu::TextureDescriptor {
-		label: Some("leptoskit_3d environment"),
+/// A half-float cubemap, which shaders sample and `usage` fills.
+pub(crate) fn cubemap_texture(
+	device: &wgpu::Device,
+	label: &str,
+	size: u32,
+	mips: u32,
+	usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+	device.create_texture(&wgpu::TextureDescriptor {
+		label: Some(label),
 		size: wgpu::Extent3d {
-			width: environment::SIZE,
-			height: environment::SIZE,
+			width: size,
+			height: size,
 			depth_or_array_layers: 6,
 		},
-		mip_level_count: environment::MIPS,
+		mip_level_count: mips,
 		sample_count: 1,
 		dimension: wgpu::TextureDimension::D2,
 		format: wgpu::TextureFormat::Rgba16Float,
-		usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+		usage: wgpu::TextureUsages::TEXTURE_BINDING | usage,
 		view_formats: &[],
-	});
+	})
+}
 
-	for (mip, texels) in environment::bake_cubemap().into_iter().enumerate() {
-		let size = (environment::SIZE >> mip).max(1);
+pub(crate) fn cubemap_view(texture: &wgpu::Texture) -> wgpu::TextureView {
+	texture.create_view(&wgpu::TextureViewDescriptor {
+		dimension: Some(wgpu::TextureViewDimension::Cube),
+		..wgpu::TextureViewDescriptor::default()
+	})
+}
+
+/// Uploads what [`environment::bake_cubemap`] made to `texture`.
+pub(crate) fn write_cubemap(queue: &wgpu::Queue, texture: &wgpu::Texture, mips: &[Vec<[f32; 4]>]) {
+	for (mip, texels) in mips.iter().enumerate() {
+		let size = (texture.width() >> mip).max(1);
 		let bytes: Vec<u8> = texels
 			.iter()
 			.flat_map(|texel| texel.map(|value| half::f16::from_f32(value).to_bits()))
@@ -744,7 +1059,7 @@ fn bake_environment(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture
 			.collect();
 		queue.write_texture(
 			wgpu::TexelCopyTextureInfo {
-				texture: &texture,
+				texture,
 				mip_level: mip as u32,
 				origin: wgpu::Origin3d::ZERO,
 				aspect: wgpu::TextureAspect::All,
@@ -762,12 +1077,22 @@ fn bake_environment(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture
 			},
 		);
 	}
+}
 
-	texture.create_view(&wgpu::TextureViewDescriptor {
-		label: Some("leptoskit_3d environment"),
-		dimension: Some(wgpu::TextureViewDimension::Cube),
-		..wgpu::TextureViewDescriptor::default()
-	})
+fn bake_environment(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+	let texture = cubemap_texture(
+		device,
+		"leptoskit_3d environment",
+		environment::SIZE,
+		environment::MIPS,
+		wgpu::TextureUsages::COPY_DST,
+	);
+	write_cubemap(
+		queue,
+		&texture,
+		&environment::bake_cubemap(environment::radiance),
+	);
+	cubemap_view(&texture)
 }
 
 impl Shared {
@@ -786,6 +1111,9 @@ impl Shared {
 				sampler_entry(2),
 				texture_entry(3, S::VERTEX | S::FRAGMENT, unfiltered, D::D2),
 				texture_entry(4, S::FRAGMENT, unfiltered, D::D2),
+				texture_entry(5, S::FRAGMENT, filtered, D::D3),
+				texture_entry(6, S::FRAGMENT, filtered, D::D3),
+				texture_entry(7, S::FRAGMENT, filtered, D::D3),
 			],
 		});
 		let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -798,6 +1126,7 @@ impl Shared {
 				texture_entry(4, S::FRAGMENT, filtered, D::D2),
 				texture_entry(5, S::FRAGMENT, filtered, D::D2),
 				sampler_entry(6),
+				texture_entry(7, S::FRAGMENT, filtered, D::D2),
 			],
 		});
 		let morph_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -836,7 +1165,9 @@ impl Shared {
 			});
 		let mesh_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 			label: Some("leptoskit_3d meshes"),
-			source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+			source: wgpu::ShaderSource::Wgsl(
+				MeshShader::Forward.source(SurfaceKind::Material).into(),
+			),
 		});
 		let background_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 			label: Some("leptoskit_3d background"),
@@ -874,13 +1205,6 @@ impl Shared {
 				wgpu::TextureFormat::Rgba8Unorm,
 				&[255; 4],
 			),
-			flat_normal: pixel(
-				device,
-				queue,
-				"leptoskit_3d flat normal",
-				wgpu::TextureFormat::Rgba8Unorm,
-				&[128, 128, 255, 255],
-			),
 			no_occlusion: pixel(
 				device,
 				queue,
@@ -888,6 +1212,7 @@ impl Shared {
 				wgpu::TextureFormat::R32Float,
 				&0.0_f32.to_le_bytes(),
 			),
+			no_probes: NoProbes::new(device),
 			no_morphs,
 			no_morphs_view: no_morph_texture,
 			globals_layout,
@@ -901,9 +1226,11 @@ impl Shared {
 			background_pipeline_layout,
 			multiview: OnceLock::new(),
 			forward_plus: OnceLock::new(),
+			ground: OnceLock::new(),
+			sky: OnceLock::new(),
 			linear_sampler,
 			pipelines: Mutex::new(HashMap::new()),
-			assets: Mutex::new(HashMap::new()),
+			uploads: Mutex::default(),
 		}
 	}
 
@@ -911,28 +1238,125 @@ impl Shared {
 	fn forward_plus(
 		&self,
 		device: &wgpu::Device,
-		group3_layout: &wgpu::BindGroupLayout,
+		forward_plus: &ForwardPlus,
+	) -> (&wgpu::PipelineLayout, &wgpu::ShaderModule) {
+		let shared = self.forward_plus_shared(device, &forward_plus.group3);
+		let shader = shared.mesh_shaders[usize::from(forward_plus.contact)].get_or_init(|| {
+			let source = forward_plus.shader().source(SurfaceKind::Material);
+			device.create_shader_module(wgpu::ShaderModuleDescriptor {
+				label: Some("leptoskit_3d forward+ meshes"),
+				source: wgpu::ShaderSource::Wgsl(source.into()),
+			})
+		});
+		(&shared.mesh_layout, shader)
+	}
+
+	fn forward_plus_shared(
+		&self,
+		device: &wgpu::Device,
+		group3: &wgpu::BindGroupLayout,
 	) -> &ForwardPlusShared {
-		self.forward_plus.get_or_init(|| {
-			let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+		self.forward_plus.get_or_init(|| ForwardPlusShared {
+			mesh_layout: device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
 				label: Some("leptoskit_3d forward+ meshes"),
 				bind_group_layouts: &[
 					Some(&self.globals_layout),
 					Some(&self.material_layout),
 					Some(&self.morph_layout),
-					Some(group3_layout),
+					Some(group3),
 				],
 				immediate_size: 0,
-			});
-			let mesh_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-				label: Some("leptoskit_3d forward+ meshes"),
-				source: wgpu::ShaderSource::Wgsl(
-					crate::lighting::forward_plus_shader_source().into(),
-				),
-			});
-			ForwardPlusShared {
-				mesh_layout,
-				mesh_shader,
+			}),
+			mesh_shaders: Default::default(),
+		})
+	}
+
+	/// Has `source` draw the meshes with contact shadows, on a device that has drawn
+	/// none.
+	#[cfg(all(test, not(target_arch = "wasm32")))]
+	pub fn set_contact_shader(
+		&self,
+		device: &wgpu::Device,
+		group3: &wgpu::BindGroupLayout,
+		source: String,
+	) {
+		let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+			label: Some("leptoskit_3d test meshes"),
+			source: wgpu::ShaderSource::Wgsl(source.into()),
+		});
+		let shared = self.forward_plus_shared(device, group3);
+		assert!(shared.mesh_shaders[1].set(module).is_ok());
+	}
+
+	fn ground(&self, device: &wgpu::Device) -> &GroundShared {
+		self.ground.get_or_init(|| {
+			use wgpu::ShaderStages as S;
+			use wgpu::TextureViewDimension as D;
+			let filtered = wgpu::TextureSampleType::Float { filterable: true };
+			let texture =
+				|binding, dimension| texture_entry(binding, S::FRAGMENT, filtered, dimension);
+
+			GroundShared {
+				layout: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+					label: Some("leptoskit_3d ground"),
+					entries: &[
+						uniform_entry(0, S::FRAGMENT, false),
+						texture(1, D::D2),
+						texture(2, D::D2Array),
+						texture(3, D::D2Array),
+						texture(4, D::D2Array),
+						texture(5, D::D2),
+						texture(6, D::D2),
+						sampler_entry(7),
+						sampler_entry(8),
+						uniform_entry(9, S::FRAGMENT, false),
+					],
+				}),
+				shaders: std::array::from_fn(|_| OnceLock::new()),
+			}
+		})
+	}
+
+	/// The layout of what a material binds to draw as ground.
+	pub fn ground_layout(&self, device: &wgpu::Device) -> &wgpu::BindGroupLayout {
+		&self.ground(device).layout
+	}
+
+	/// The mesh shader that reads ground, for one way of lighting it.
+	fn ground_shader(
+		&self,
+		device: &wgpu::Device,
+		stereo: bool,
+		forward_plus: Option<&ForwardPlus>,
+	) -> &GroundShader {
+		let ground = self.ground(device);
+		let (shader, globals) = match forward_plus {
+			_ if stereo => (MeshShader::Stereo, &self.multiview(device).globals_layout),
+			Some(forward_plus) => (forward_plus.shader(), &self.globals_layout),
+			None => (MeshShader::Forward, &self.globals_layout),
+		};
+
+		ground.shaders[shader as usize].get_or_init(|| {
+			let mut groups = vec![
+				Some(globals),
+				Some(&ground.layout),
+				Some(&self.morph_layout),
+			];
+
+			if let Some(forward_plus) = forward_plus.filter(|_| !stereo) {
+				groups.push(Some(&forward_plus.group3));
+			}
+
+			GroundShader {
+				layout: device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+					label: Some("leptoskit_3d ground"),
+					bind_group_layouts: &groups,
+					immediate_size: 0,
+				}),
+				module: device.create_shader_module(wgpu::ShaderModuleDescriptor {
+					label: Some("leptoskit_3d ground"),
+					source: wgpu::ShaderSource::Wgsl(shader.source(SurfaceKind::Ground).into()),
+				}),
 			}
 		})
 	}
@@ -954,6 +1378,9 @@ impl Shared {
 						sampler_entry(2),
 						texture_entry(3, S::VERTEX | S::FRAGMENT, unfiltered, D::D2),
 						texture_entry(4, S::FRAGMENT, unfiltered, D::D2),
+						texture_entry(5, S::FRAGMENT, filtered, D::D3),
+						texture_entry(6, S::FRAGMENT, filtered, D::D3),
+						texture_entry(7, S::FRAGMENT, filtered, D::D3),
 					],
 				});
 			let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -983,6 +1410,67 @@ impl Shared {
 		})
 	}
 
+	/// What every scene with a sky shares, made when the first one appears.
+	pub fn sky(&self, gpu: &Gpu) -> &SkyShared {
+		self.sky.get_or_init(|| {
+			SkyShared::new(
+				gpu.device(),
+				gpu.queue(),
+				gpu.capabilities().supports_compute,
+			)
+		})
+	}
+
+	/// The pipeline that draws `sky` with `pipelines`' format, compiled on first
+	/// use. It tests depth and leaves it alone.
+	pub fn sky_pipeline<'p>(
+		&self,
+		device: &wgpu::Device,
+		pipelines: &'p Pipelines,
+		sky: &SkyShared,
+	) -> &'p wgpu::RenderPipeline {
+		pipelines.sky.get_or_init(|| {
+			let (globals_layout, shader) = if pipelines.multiview_mask.is_some() {
+				let multiview = self.multiview(device);
+				(&multiview.globals_layout, &multiview.mesh_shader)
+			} else {
+				(&self.globals_layout, &self.mesh_shader)
+			};
+			let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+				label: Some("leptoskit_3d sky"),
+				bind_group_layouts: &[Some(globals_layout), Some(&sky.background_layout)],
+				immediate_size: 0,
+			});
+
+			device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+				label: Some("leptoskit_3d sky"),
+				layout: Some(&layout),
+				vertex: wgpu::VertexState {
+					module: shader,
+					entry_point: Some("vs_sky"),
+					compilation_options: wgpu::PipelineCompilationOptions::default(),
+					buffers: &[],
+				},
+				primitive: wgpu::PrimitiveState::default(),
+				depth_stencil: Some(depth_state(
+					false,
+					wgpu::CompareFunction::LessEqual,
+					pipelines.stencil,
+					false,
+				)),
+				multisample: pipelines.multisample,
+				fragment: Some(wgpu::FragmentState {
+					module: shader,
+					entry_point: Some("fs_sky"),
+					compilation_options: wgpu::PipelineCompilationOptions::default(),
+					targets: &color_target(pipelines.format, false),
+				}),
+				multiview_mask: pipelines.multiview_mask,
+				cache: None,
+			})
+		})
+	}
+
 	/// The pipelines for `format` at `samples` (and `stencil` depth-stencil
 	/// mode and optional `multiview_mask`), compiled on first use.
 	pub fn pipelines(
@@ -993,37 +1481,86 @@ impl Shared {
 		stencil: bool,
 		multiview_mask: Option<std::num::NonZeroU32>,
 	) -> Arc<Pipelines> {
-		let mut pipelines = self
-			.pipelines
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
-		pipelines
-			.entry((format, samples, stencil, multiview_mask, false))
-			.or_insert_with(|| {
-				Arc::new(self.compile(device, format, samples, stencil, multiview_mask, None))
-			})
-			.clone()
+		self.compiled((format, samples, stencil, multiview_mask, None), || {
+			self.compile(device, format, samples, stencil, multiview_mask, None)
+		})
 	}
 
-	/// Forward+ pipelines (`@group(3)` CSM shadows + 3D Clustered Forward+ punctual lights).
+	/// Forward+ pipelines (`@group(3)` CSM shadows + 3D Clustered Forward+ punctual lights), with
+	/// or without shadow maps, compiled on first use.
 	pub fn forward_plus_pipelines(
 		&self,
 		device: &wgpu::Device,
-		group3_layout: &wgpu::BindGroupLayout,
+		forward_plus: ForwardPlus,
 		format: wgpu::TextureFormat,
 		samples: u32,
 		stencil: bool,
 	) -> Arc<Pipelines> {
-		let mut pipelines = self
-			.pipelines
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
-		pipelines
-			.entry((format, samples, stencil, None, true))
-			.or_insert_with(|| {
-				Arc::new(self.compile(device, format, samples, stencil, None, Some(group3_layout)))
-			})
-			.clone()
+		self.compiled(
+			(
+				format,
+				samples,
+				stencil,
+				None,
+				Some([forward_plus.shadows, forward_plus.contact]),
+			),
+			|| self.compile(device, format, samples, stencil, None, Some(forward_plus)),
+		)
+	}
+
+	/// Compiles the pipeline that draws `variant`, or waits for a thread that is
+	/// on it, unless `pipelines` has it.
+	pub fn compile_mesh(&self, device: &wgpu::Device, pipelines: &Pipelines, variant: Variant) {
+		pipelines.meshes[variant.index()]
+			.get_or_init(|| self.mesh_pipeline(device, pipelines, variant));
+	}
+
+	/// The pipelines kept for `key`, or the ones `compile` makes. Nothing is
+	/// locked while it does, so another thread can go on drawing.
+	fn compiled(&self, key: PipelineKey, compile: impl FnOnce() -> Pipelines) -> Arc<Pipelines> {
+		let kept = || {
+			self.pipelines
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner)
+		};
+
+		if let Some(pipelines) = kept().get(&key) {
+			return pipelines.clone();
+		}
+
+		let pipelines = Arc::new(compile());
+		kept().entry(key).or_insert(pipelines).clone()
+	}
+
+	/// The pipelines of a device that one kind of scene has been drawn on.
+	#[cfg(all(test, not(target_arch = "wasm32")))]
+	pub fn only_pipelines(&self) -> Arc<Pipelines> {
+		let pipelines = self.pipelines.lock().unwrap();
+		assert_eq!(pipelines.len(), 1);
+		pipelines.values().next().unwrap().clone()
+	}
+
+	/// What draws bind to read morph targets from the texture of `view`.
+	pub fn morph_group(&self, device: &wgpu::Device, view: &wgpu::TextureView) -> wgpu::BindGroup {
+		device.create_bind_group(&wgpu::BindGroupDescriptor {
+			label: Some("leptoskit_3d morph targets"),
+			layout: &self.morph_layout,
+			entries: &[wgpu::BindGroupEntry {
+				binding: 0,
+				resource: wgpu::BindingResource::TextureView(view),
+			}],
+		})
+	}
+
+	fn uploads(&self) -> MutexGuard<'_, Uploads> {
+		self.uploads.lock().unwrap_or_else(PoisonError::into_inner)
+	}
+
+	/// Frees what no scene holds any more. Renderers do this once a frame,
+	/// after they have uploaded what is new: a model that replaces another
+	/// then takes over the textures they share.
+	pub fn sweep_uploads(&self) -> crate::TextureStats {
+		self.uploads().sweep()
 	}
 
 	/// The device's copy of `asset`, uploaded on first use and kept while
@@ -1036,37 +1573,42 @@ impl Shared {
 		asset: &Arc<Asset>,
 	) -> Arc<GpuAsset> {
 		let key = Arc::as_ptr(asset) as usize;
-		let mut assets = self
-			.assets
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		let mut uploads = self.uploads();
+		let Uploads {
+			assets,
+			textures,
+			image_bytes,
+		} = &mut *uploads;
 
 		if let Some((weak, uploaded)) = assets.get(&key)
 			&& weak.upgrade().is_some_and(|live| Arc::ptr_eq(&live, asset))
 		{
 			return uploaded.clone();
 		}
-		// Drop copies of assets no scene holds any more.
-		assets.retain(|_, (weak, _)| weak.strong_count() > 0);
-		let uploaded = Arc::new(GpuAsset::new(device, queue, caps, self, asset));
+
+		let uploaded = Arc::new(GpuAsset::new(device, queue, caps, self, textures, asset));
 		assets.insert(key, (Arc::downgrade(asset), uploaded.clone()));
+		*image_bytes = None;
 		uploaded
 	}
 
 	/// How many assets the device holds uploaded.
 	pub fn asset_count(&self) -> usize {
-		let assets = self
+		self.uploads()
 			.assets
-			.lock()
-			.unwrap_or_else(std::sync::PoisonError::into_inner);
-		assets
 			.values()
 			.filter(|(weak, _)| weak.strong_count() > 0)
 			.count()
 	}
 
-	/// Compiles every pipeline for one target format, sample count, and
-	/// optional hardware stereo `multiview_mask` or Forward+ `@group(3)` layout.
+	/// How many textures the device holds for them.
+	pub fn texture_count(&self) -> usize {
+		self.uploads().textures.len()
+	}
+
+	/// Compiles the pipelines for one target format, sample count, and optional
+	/// hardware stereo `multiview_mask` or Forward+ lighting, but for those that
+	/// wait for a scene that needs them.
 	fn compile(
 		&self,
 		device: &wgpu::Device,
@@ -1074,7 +1616,7 @@ impl Shared {
 		samples: u32,
 		stencil: bool,
 		multiview_mask: Option<std::num::NonZeroU32>,
-		forward_plus_group3: Option<&wgpu::BindGroupLayout>,
+		forward_plus: Option<ForwardPlus>,
 	) -> Pipelines {
 		let multisample = wgpu::MultisampleState {
 			count: samples,
@@ -1090,22 +1632,11 @@ impl Shared {
 			outlines_solid: OnceLock::new(),
 			knockouts: OnceLock::new(),
 			knockouts_solid: OnceLock::new(),
-			meshes: Variant::all()
-				.map(|variant| {
-					(
-						variant,
-						self.mesh_pipeline(
-							device,
-							format,
-							multisample,
-							stencil,
-							multiview_mask,
-							forward_plus_group3,
-							variant,
-						),
-					)
-				})
+			sky: OnceLock::new(),
+			meshes: (0..Variant::SETS * Variant::IN_SET)
+				.map(|_| OnceLock::new())
 				.collect(),
+			started: [const { AtomicBool::new(false) }; Variant::SETS],
 			shadow: self.shadow_pipeline(device, format, multisample, stencil, multiview_mask),
 			background: self.background_pipeline(
 				device,
@@ -1114,20 +1645,20 @@ impl Shared {
 				stencil,
 				multiview_mask,
 			),
+			forward_plus,
 		}
 	}
 
-	#[allow(clippy::too_many_arguments)]
 	fn mesh_pipeline(
 		&self,
 		device: &wgpu::Device,
-		format: wgpu::TextureFormat,
-		multisample: wgpu::MultisampleState,
-		stencil: bool,
-		multiview_mask: Option<std::num::NonZeroU32>,
-		forward_plus_group3: Option<&wgpu::BindGroupLayout>,
+		pipelines: &Pipelines,
 		variant: Variant,
 	) -> wgpu::RenderPipeline {
+		let forward_plus = pipelines.forward_plus.as_ref();
+		let has_depth =
+			!variant.blend && forward_plus.is_some_and(|forward_plus| forward_plus.contact);
+		let stereo = pipelines.multiview_mask.is_some();
 		let vertex = wgpu::vertex_attr_array![
 			0 => Float32x3,
 			1 => Float32x3,
@@ -1159,16 +1690,40 @@ impl Shared {
 			)));
 		}
 
-		let targets = color_target(format, variant.blend);
-		let (layout, shader) = if multiview_mask.is_some() {
+		let mut targets = color_target(pipelines.format, variant.blend);
+		// OpenGL ES 3.0 has no other way for a shader to choose samples.
+		let is_gl = device.adapter_info().backend == wgpu::Backend::Gl;
+		let alpha_covers = variant.covers_samples && is_gl;
+		let fragment_entry = if variant.covers_samples && !is_gl {
+			"fs_mesh_covered"
+		} else {
+			"fs_mesh"
+		};
+
+		// Its alpha says which samples it covers, and is not the picture's.
+		if alpha_covers {
+			targets[0].as_mut().expect("one target").write_mask = wgpu::ColorWrites::COLOR;
+		}
+
+		let (layout, shader) = if variant.class.is_ground() {
+			let ground = self.ground_shader(device, stereo, forward_plus);
+			(&ground.layout, &ground.module)
+		} else if stereo {
 			let mv = self.multiview(device);
 			(&mv.mesh_layout, &mv.mesh_shader)
-		} else if let Some(group3) = forward_plus_group3 {
-			let fp = self.forward_plus(device, group3);
-			(&fp.mesh_layout, &fp.mesh_shader)
+		} else if let Some(forward_plus) = forward_plus {
+			self.forward_plus(device, forward_plus)
 		} else {
 			(&self.mesh_layout, &self.mesh_shader)
 		};
+
+		let mut constants = vec![variant.parts()];
+
+		// Only the Forward+ shader has this one, and WebGL2 never has that shader.
+		if let Some(forward_plus) = forward_plus {
+			let shadows = f64::from(u8::from(forward_plus.shadows));
+			constants.push(("SHADOW_MAPS", shadows));
+		}
 
 		device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 			label: Some("leptoskit_3d mesh"),
@@ -1197,21 +1752,32 @@ impl Shared {
 			},
 			// Blended draws test depth but do not write depth or stencil, so
 			// what is behind them still blends in and stays outside the figure
-			// stencil mask.
+			// stencil mask. The others find their own depth already there where it
+			// was drawn first, so the holes in a leaf aren't lit to be thrown away.
 			depth_stencil: Some(depth_state(
-				!variant.blend,
-				wgpu::CompareFunction::LessEqual,
-				stencil,
+				!variant.blend && !has_depth,
+				if has_depth {
+					wgpu::CompareFunction::Equal
+				} else {
+					wgpu::CompareFunction::LessEqual
+				},
+				pipelines.stencil,
 				!variant.blend,
 			)),
-			multisample,
+			multisample: wgpu::MultisampleState {
+				alpha_to_coverage_enabled: alpha_covers,
+				..pipelines.multisample
+			},
 			fragment: Some(wgpu::FragmentState {
 				module: shader,
-				entry_point: Some("fs_mesh"),
-				compilation_options: wgpu::PipelineCompilationOptions::default(),
+				entry_point: Some(fragment_entry),
+				compilation_options: wgpu::PipelineCompilationOptions {
+					constants: &constants,
+					..wgpu::PipelineCompilationOptions::default()
+				},
 				targets: &targets,
 			}),
-			multiview_mask,
+			multiview_mask: pipelines.multiview_mask,
 			cache: None,
 		})
 	}
@@ -1581,6 +2147,60 @@ impl Shared {
 
 #[cfg(test)]
 mod tests {
+	#[test]
+	fn each_variant_has_a_place_of_its_own() {
+		use super::MeshClass;
+		use super::Variant;
+
+		let variants = MeshClass::ALL.into_iter().flat_map(|class| {
+			[(false, false), (false, true), (true, false), (true, true)]
+				.into_iter()
+				.flat_map(move |(probes, covers_samples)| {
+					Variant::all(class).map(move |variant| Variant {
+						covers_samples,
+						probes,
+						..variant
+					})
+				})
+		});
+		assert!(
+			variants
+				.map(Variant::index)
+				.eq(0..Variant::SETS * Variant::IN_SET)
+		);
+	}
+
+	/// Swapping a model for its near or far version uploads no texture again.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn a_model_takes_over_the_textures_of_the_one_it_replaces() {
+		use std::sync::Arc;
+
+		use crate::Asset;
+		use crate::Gpu;
+
+		let gpu = match Gpu::headless() {
+			Ok(gpu) => gpu,
+			Err(error) if error.is_unavailable() => return eprintln!("skipping: {error}"),
+			Err(error) => panic!("{error}"),
+		};
+		let shared = gpu.shared();
+		let upload =
+			|asset: &Arc<Asset>| shared.asset(gpu.device(), gpu.queue(), gpu.capabilities(), asset);
+
+		let near = Arc::new(Asset::textured_quad(1.0, 1.0, 1, 1, vec![9; 4], true));
+		let far = Arc::new(Asset::clone(&near));
+		let texture = Arc::downgrade(&upload(&near).textures[0]);
+
+		// All in one frame.
+		drop(near);
+		let far = upload(&far);
+		shared.sweep_uploads();
+
+		assert_eq!(shared.asset_count(), 1);
+		assert!(std::ptr::eq(texture.as_ptr(), &raw const *far.textures[0]));
+	}
+
 	/// Proves `DEPTH_STENCIL_FORMAT` (`Depth24PlusStencil8`) needs no optional
 	/// wgpu features and guarantees 4× MSAA render-attachment support across
 	/// WebGPU, GLES 3.0, WebGL2, Metal, Vulkan, and DX12.

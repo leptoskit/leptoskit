@@ -2,6 +2,9 @@
 //! and for the scenes and files they build. The host sanitizes every op
 //! before applying it.
 
+use crate::adaptation::Adaptation;
+use crate::contact_shadows::ContactShadows;
+use crate::local_exposure::LocalExposure;
 use crate::protocol::*;
 
 /// The largest encoded batch of ops, in bytes.
@@ -54,6 +57,18 @@ pub const MAX_FADE: f32 = 60.0;
 pub const MAX_MORPH_WEIGHT: f32 = 16.0;
 /// The brightest emissive strength or light intensity.
 pub const MAX_INTENSITY: f32 = 1.0e5;
+/// The brightest sun or sky, in lux: ten times the real one.
+pub const MAX_ILLUMINANCE: f32 = 1.0e6;
+/// The brightest a sky's colour may be, before its illuminance scales it.
+pub const MAX_SKY_COLOR: f32 = 100.0;
+/// Half the width of the narrowest and the widest sun, in radians.
+pub const SUN_RADIUS: (f32, f32) = (1.0e-4, 0.5);
+/// The widest sun that casts shadows, in degrees.
+pub const MAX_SHADOW_SUN_WIDTH: f32 = 10.0;
+/// The least a scene's haze lets one see, in metres.
+pub const MIN_VISIBILITY: f32 = 1.0;
+/// The darkest and brightest scenes a sky can be exposed for.
+pub const EV100_RANGE: (f32, f32) = (-10.0, 24.0);
 /// The strongest rim power.
 pub const MAX_RIM_POWER: f32 = 64.0;
 /// The largest exposure.
@@ -96,6 +111,19 @@ pub const MAX_PUNCTUAL_LIGHTS: usize = 1024;
 pub const MAX_CSM_RESOLUTION: u32 = 4096;
 /// The narrowest Cascaded Shadow Map per cascade, in texels.
 pub const MIN_CSM_RESOLUTION: u32 = 256;
+
+/// The furthest from middle grey that a [`LiftCurve`](crate::LiftCurve) tells
+/// apart, in stops. Half floats end sooner.
+const MAX_STOPS: f32 = 20.0;
+/// The most stops that local exposure changes anything by.
+const MAX_LIFT: f32 = 8.0;
+/// The most stops that an exposure adapts by, and the longest it takes, in seconds.
+const MAX_ADAPTATION: f32 = 16.0;
+const MAX_ADAPTATION_TIME: f32 = 60.0;
+/// The furthest that contact shadows look, in metres.
+const MAX_CONTACT: f32 = 5.0;
+/// The least share of a picture's width that counts as surroundings.
+const MIN_SURROUNDINGS: f32 = 0.005;
 
 /// A finite value clamped to `[min, max]`; an infinity or NaN becomes the
 /// bound closest to zero.
@@ -412,6 +440,15 @@ impl Op {
 				part: part.map(|part| name(part, MAX_NAME_BYTES)),
 				blend,
 			},
+			Self::SetWetness {
+				node,
+				part,
+				wetness,
+			} => Self::SetWetness {
+				node,
+				part: part.map(|part| name(part, MAX_NAME_BYTES)),
+				wetness: unit(wetness),
+			},
 			Self::SetMaterial {
 				node,
 				part,
@@ -511,12 +548,45 @@ impl Op {
 			Self::SetEnvironmentProbe(probe) => {
 				Self::SetEnvironmentProbe(probe.map(EnvironmentProbe::sanitized))
 			}
+			Self::SetSky(sky) => Self::SetSky(sky.map(Sky::sanitized)),
 			op @ (Self::UnloadAsset { .. }
 			| Self::Spawn { .. }
 			| Self::Remove { .. }
 			| Self::SetVisible { .. }
 			| Self::SetShadow { .. }
 			| Self::SetBackdrop(_)) => op,
+		}
+	}
+}
+
+impl Sky {
+	/// A unit direction, and brightness, colours, and distances that a half
+	/// float can hold once exposed.
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		let light = |value| bounded(value, 0.0, MAX_ILLUMINANCE);
+		let sky_color = |values: [f32; 3]| values.map(|value| bounded(value, 0.0, MAX_SKY_COLOR));
+
+		Self {
+			toward_sun: direction(self.toward_sun, [0.0, 1.0, 0.0]),
+			sun_radius: bounded(self.sun_radius, SUN_RADIUS.0, SUN_RADIUS.1),
+			sun_illuminance: self.sun_illuminance.map(light),
+			sky_illuminance: light(self.sky_illuminance),
+			zenith: sky_color(self.zenith),
+			horizon: sky_color(self.horizon),
+			zenith_height: bounded(self.zenith_height, 0.01, 1.0),
+			cloud: sky_color(self.cloud),
+			blend: unit(self.blend),
+			glow: sky_color(self.glow),
+			ground: color(self.ground),
+			visibility: if self.visibility.is_nan() {
+				f32::INFINITY
+			} else {
+				self.visibility.max(MIN_VISIBILITY)
+			},
+			haze_start: bounded(self.haze_start, 0.0, MAX_COORDINATE),
+			haze_light: unit(self.haze_light),
+			ev100: bounded(self.ev100, EV100_RANGE.0, EV100_RANGE.1),
 		}
 	}
 }
@@ -530,6 +600,10 @@ impl PostProcessConfig {
 		Self {
 			hdr: self.hdr,
 			tonemap: self.tonemap,
+			anti_aliasing: self.anti_aliasing,
+			local_exposure: self.local_exposure.map(LocalExposure::sanitized),
+			contact_shadows: self.contact_shadows.map(ContactShadows::sanitized),
+			adaptation: self.adaptation.map(Adaptation::sanitized),
 			bloom: BloomConfig {
 				enabled: self.bloom.enabled,
 				threshold: bounded(self.bloom.threshold, 0.0, MAX_INTENSITY),
@@ -549,6 +623,62 @@ impl PostProcessConfig {
 				),
 				key_value: bounded(self.auto_exposure.key_value, 0.01, 2.0),
 			},
+		}
+	}
+}
+
+impl Adaptation {
+	/// Bounds every number. A band that ends below its start has no width.
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		let dark = bounded(self.band[0], -MAX_STOPS, MAX_STOPS);
+		Self {
+			band: [dark, bounded(self.band[1], dark, MAX_STOPS)],
+			follow: unit(self.follow),
+			limits: [
+				bounded(self.limits[0], -MAX_ADAPTATION, 0.0),
+				bounded(self.limits[1], 0.0, MAX_ADAPTATION),
+			],
+			opening: bounded(self.opening, 0.0, MAX_ADAPTATION_TIME),
+			closing: bounded(self.closing, 0.0, MAX_ADAPTATION_TIME),
+			point: self
+				.point
+				.map(|point| point.map(|value| bounded(value, -MAX_COORDINATE, MAX_COORDINATE))),
+			point_share: unit(self.point_share),
+		}
+	}
+}
+
+impl ContactShadows {
+	/// Bounds both distances. The passes look no further than a few hundred
+	/// pixels, so more than this would only make them miss what is near.
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		Self {
+			sky: bounded(self.sky, 0.0, MAX_CONTACT),
+			sun: bounded(self.sun, 0.0, MAX_CONTACT),
+		}
+	}
+}
+
+impl LocalExposure {
+	/// Bounds every number, and puts the curve's points in order.
+	#[must_use]
+	pub fn sanitized(self) -> Self {
+		Self {
+			lift: self.lift.map(|[stop, lift]| {
+				[
+					bounded(stop, -MAX_STOPS, MAX_STOPS),
+					bounded(lift, -MAX_LIFT, MAX_LIFT),
+				]
+			}),
+			limits: [
+				bounded(self.limits[0], -MAX_LIFT, 0.0),
+				bounded(self.limits[1], 0.0, MAX_LIFT),
+			],
+			detail: bounded(self.detail, -1.0, MAX_LIFT),
+			radius: bounded(self.radius, MIN_SURROUNDINGS, 0.5),
+			edge: bounded(self.edge, 0.05, MAX_STOPS),
 		}
 	}
 }
@@ -595,8 +725,7 @@ impl ShadowConfig {
 		let resolution = self
 			.resolution
 			.clamp(MIN_CSM_RESOLUTION, MAX_CSM_RESOLUTION)
-			.next_power_of_two()
-			.min(MAX_CSM_RESOLUTION);
+			.next_multiple_of(MIN_CSM_RESOLUTION);
 		Self {
 			enabled: self.enabled,
 			cascades: self.cascades.clamp(1, 4),
@@ -606,7 +735,7 @@ impl ShadowConfig {
 			depth_bias: bounded(self.depth_bias, 0.0, 0.05),
 			normal_bias: bounded(self.normal_bias, 0.0, 1.0),
 			pcf_radius: bounded(self.pcf_radius, 0.0, 8.0),
-			pcss_light_size: bounded(self.pcss_light_size, 0.0, 10.0),
+			sun_width: bounded(self.sun_width, 0.0, MAX_SHADOW_SUN_WIDTH),
 		}
 	}
 }

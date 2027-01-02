@@ -19,12 +19,15 @@ use crate::asset::Aabb;
 use crate::asset::AlphaMode;
 use crate::asset::Asset;
 use crate::asset::AssetNode;
-use crate::asset::InkVertex;
+use crate::asset::MaskShadow;
 use crate::asset::Material;
 use crate::asset::Mesh;
 use crate::asset::Primitive;
+use crate::asset::Scatter;
+use crate::asset::Thin;
 use crate::asset::Vertex;
 use crate::bvh::MeshBvh;
+use crate::morphs::Targets;
 use crate::tangent::generate_tangents;
 
 /// Builder for procedural physically-based materials (including glTF 2.0 PBR
@@ -54,6 +57,26 @@ impl ProceduralMaterial {
 		}
 	}
 
+	/// The material, once everything about it is said.
+	fn finish(self) -> Material {
+		let mut material = self.inner;
+		let [red, green, blue, _] = material.base_color;
+
+		if let Some(scatter) = &mut material.scatter {
+			// Light comes out in the colour that the surface has.
+			scatter.sheet.color = [red, green, blue];
+		}
+
+		material
+	}
+
+	/// Gives it a name, which a [`Piece`](crate::Piece) of the model has too.
+	#[must_use]
+	pub fn named(mut self, name: impl Into<String>) -> Self {
+		self.inner.name = name.into();
+		self
+	}
+
 	/// Sets linear RGBA base color.
 	#[must_use]
 	pub fn base_color(mut self, rgba: [f32; 4]) -> Self {
@@ -72,6 +95,15 @@ impl ProceduralMaterial {
 	#[must_use]
 	pub fn roughness(mut self, value: f32) -> Self {
 		self.inner.roughness = value.clamp(0.0, 1.0);
+		self
+	}
+
+	/// Lets a receding tide darken and smooth this material near the waterline.
+	/// Use on stationary banks. Off by default, so that props and boat interiors
+	/// stay dry. Has no effect on unlit materials or frames without water.
+	#[must_use]
+	pub fn tidal(mut self, enabled: bool) -> Self {
+		self.inner.tidal = enabled;
 		self
 	}
 
@@ -147,11 +179,26 @@ impl ProceduralMaterial {
 		self
 	}
 
-	/// Sets subsurface scattering strength in `[0, 1]` and linear RGB scatter tint.
+	/// Lets light into the surface, as into skin or wax: `factor` of what it
+	/// scatters, in `[0, 1]`, spreads under it first and comes out close by.
+	///
+	/// `depth` is how far that is, in metres, and `color` how far red, green, and
+	/// blue light gets next to that. For skin, 0.001 and `[1.0, 0.35, 0.2]` are
+	/// near.
 	#[must_use]
-	pub fn subsurface(mut self, factor: f32, color: [f32; 3]) -> Self {
-		self.inner.subsurface = factor.clamp(0.0, 1.0);
-		self.inner.subsurface_color = color.map(|c| c.clamp(0.0, 1.0));
+	pub fn subsurface(mut self, factor: f32, color: [f32; 3], depth: f32) -> Self {
+		let path = color.map(|color| color.clamp(0.0, 1.0) * depth);
+		self.inner.scatter = (factor > 0.0).then(|| Scatter {
+			sheet: Thin {
+				share: factor.min(1.0),
+				share_texture: None,
+				color: [1.0; 3],
+				color_texture: None,
+			},
+			path: path.map(Scatter::sane_path),
+			thickness: Scatter::THICKEST,
+			thickness_texture: None,
+		});
 		self
 	}
 
@@ -180,6 +227,17 @@ impl ProceduralMaterial {
 	#[must_use]
 	pub fn alpha_mask(mut self, cutoff: f32) -> Self {
 		self.inner.alpha = AlphaMode::Mask(cutoff.clamp(0.0, 1.0));
+		self
+	}
+
+	/// Lets as much of the sun through a cut-out surface as its alpha says, instead of
+	/// all or nothing. It is for hair and fur: strands that are cut out at a low alpha
+	/// otherwise cast shadows as hard as wire. The surface itself looks the same.
+	///
+	/// In a glTF file, it is `"extras": { "shadow_by_alpha": true }` on the material.
+	#[must_use]
+	pub fn shadow_by_alpha(mut self) -> Self {
+		self.inner.mask_shadow = MaskShadow::ByAlpha;
 		self
 	}
 }
@@ -235,7 +293,6 @@ impl Asset {
 
 		let mut bounds = Aabb::EMPTY;
 		let mut vertices = Vec::with_capacity(count);
-		let mut ink_vertices = Vec::with_capacity(count);
 
 		for i in 0..count {
 			let p = positions[i];
@@ -248,14 +305,6 @@ impl Asset {
 				uv: [uv.x, uv.y, uv.x, uv.y],
 				color: [255, 255, 255, 255],
 				tangent: tangents[i],
-			});
-			ink_vertices.push(InkVertex {
-				normal: [
-					(n.x.clamp(-1.0, 1.0) * 127.0).round() as i8,
-					(n.y.clamp(-1.0, 1.0) * 127.0).round() as i8,
-					(n.z.clamp(-1.0, 1.0) * 127.0).round() as i8,
-				],
-				weight: 0,
 			});
 		}
 
@@ -278,6 +327,7 @@ impl Asset {
 			bounds,
 			skin_base: None,
 			morph: None,
+			slopes: None,
 			has_open_edges: false,
 			bvh,
 		};
@@ -299,20 +349,22 @@ impl Asset {
 				target_names: Vec::new(),
 				weights: Vec::new(),
 			}],
-			materials: vec![material.inner],
+			materials: vec![material.finish()],
 			images: Vec::new(),
+			grounds: Vec::new(),
 			skins: Vec::new(),
 			clips: Vec::new(),
 			vertices,
 			skin_vertices: Vec::new(),
 			skin_vertices_8: Vec::new(),
-			ink_vertices,
+			ink_vertices: Vec::new(),
 			knockout_vertices: Vec::new(),
 			indices: valid_indices,
-			morph_deltas: Vec::new(),
+			morphs: Targets::default(),
 			names,
 			units: vec![1.0],
 			seeds: vec![0x9e37_79b9],
+			elsewhere: None,
 		}
 	}
 
@@ -732,12 +784,9 @@ impl Asset {
 			(1, 1, vec![255, 255, 255, 255])
 		};
 
-		asset.images.push(crate::asset::Image {
-			width: img_w,
-			height: img_h,
-			pixels,
-			ktx2: None,
-		});
+		asset
+			.images
+			.push(crate::asset::Image::from_pixels(img_w, img_h, pixels).into());
 		asset.materials[0].base_color_texture = Some(crate::asset::TextureRef {
 			image: 0,
 			sampler: crate::asset::SamplerDesc::default(),

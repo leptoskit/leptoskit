@@ -796,6 +796,16 @@ in
           cargo test --target wasm32-unknown-unknown --package leptoskit_web --features csr --lib
         CHROMEDRIVER="$DEVENV_PROFILE/bin/chromedriver" \
           cargo test --target wasm32-unknown-unknown --package leptoskit_use --features local-storage --test web_storage --test web_storage_worker
+        # Games need a GPU, which the shared settings turn off. Without one every
+        # test here is skipped.
+        test_browser_games="$(mktemp)"
+        jq '."goog:chromeOptions".args |= (. - ["--disable-gpu"]
+          + ["--enable-unsafe-webgpu", "--enable-unsafe-swiftshader"])' \
+          "$WASM_BINDGEN_TEST_WEBDRIVER_JSON" > "$test_browser_games"
+        WASM_BINDGEN_TEST_WEBDRIVER_JSON="$test_browser_games" \
+          CHROMEDRIVER="$DEVENV_PROFILE/bin/chromedriver" \
+          cargo test --target wasm32-unknown-unknown --package leptoskit_game --features web --test browser
+        rm -f "$test_browser_games"
         test:rive
         CHROMEDRIVER="$DEVENV_PROFILE/bin/chromedriver" \
           cargo test --target wasm32-unknown-unknown --package leptoskit_use --features web,clock --test web --test web_worker --test web_clock

@@ -5,6 +5,8 @@
 //! that CSM shadows, the main Forward+ pass, and ink outlines can all draw from
 //! without repeating vertex skinning or dropping bones 4..7.
 
+use wgpu::util::DeviceExt as _;
+
 use crate::asset::Vertex;
 use crate::gpu::Gpu;
 
@@ -44,7 +46,6 @@ pub struct SkinDispatch {
 pub struct ComputeSkinner {
 	pipeline: wgpu::ComputePipeline,
 	bind_group_layout: wgpu::BindGroupLayout,
-	params_buf: wgpu::Buffer,
 	output_buf: Option<wgpu::Buffer>,
 	output_capacity_verts: u32,
 }
@@ -140,17 +141,10 @@ impl ComputeSkinner {
 			compilation_options: wgpu::PipelineCompilationOptions::default(),
 			cache: None,
 		});
-		let params_buf = device.create_buffer(&wgpu::BufferDescriptor {
-			label: Some("leptoskit_3d compute skin params"),
-			size: size_of::<SkinDispatchParams>() as u64,
-			usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-			mapped_at_creation: false,
-		});
 
 		Some(Self {
 			pipeline,
 			bind_group_layout,
-			params_buf,
 			output_buf: None,
 			output_capacity_verts: 0,
 		})
@@ -196,7 +190,6 @@ impl ComputeSkinner {
 		job: SkinDispatch,
 	) -> &wgpu::Buffer {
 		let device = gpu.device();
-		let queue = gpu.queue();
 		let total_needed = job.output_base_vertex.saturating_add(job.vertex_count);
 		self.ensure_output_buffer(device, total_needed);
 		let dst_buf = self.output_buf.as_ref().expect("allocated above");
@@ -215,7 +208,13 @@ impl ComputeSkinner {
 				0,
 			],
 		};
-		queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&params));
+		// Each has its own. What the queue writes to a buffer comes before the whole
+		// encoder, so of one they shared, all would read the last one's.
+		let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+			label: Some("leptoskit_3d compute skin params"),
+			contents: bytemuck::bytes_of(&params),
+			usage: wgpu::BufferUsages::UNIFORM,
+		});
 
 		let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
 			label: Some("leptoskit_3d compute skin bg"),
@@ -223,7 +222,7 @@ impl ComputeSkinner {
 			entries: &[
 				wgpu::BindGroupEntry {
 					binding: 0,
-					resource: self.params_buf.as_entire_binding(),
+					resource: params.as_entire_binding(),
 				},
 				wgpu::BindGroupEntry {
 					binding: 1,
@@ -281,7 +280,7 @@ impl ComputeSkinner {
 		let skin_base = prim.skin_base?;
 		let shared = gpu.shared();
 		let gpu_asset = shared.asset(gpu.device(), gpu.queue(), gpu.capabilities(), asset);
-		let skin8_buf = gpu_asset.skin8.as_ref()?;
+		let skin8_buf = gpu_asset.skin8(gpu.device(), asset)?;
 		let morphs_view = gpu_asset
 			.morphs_view
 			.as_ref()

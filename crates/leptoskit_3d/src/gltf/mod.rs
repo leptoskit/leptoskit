@@ -3,7 +3,9 @@
 //! `KHR_materials_emissive_strength`, `KHR_materials_unlit`, and
 //! `KHR_texture_transform`.
 
+mod ground;
 mod json;
+mod labels;
 pub mod meshopt;
 
 use std::borrow::Cow;
@@ -13,6 +15,8 @@ use std::collections::hash_map::Entry;
 use glam::Mat4;
 use glam::Quat;
 use glam::Vec3;
+
+pub(crate) use labels::write as write_labels;
 
 use crate::asset::*;
 use crate::sanitize::*;
@@ -53,6 +57,10 @@ pub enum LoadError {
 	/// A buffer or image the file names could not be read.
 	#[error("{0}")]
 	Resource(String),
+	/// The code asks something of a part that is not in the file, or that
+	/// cannot do it.
+	#[error("{0}")]
+	Part(String),
 	/// Compressed geometry did not decode.
 	#[error(transparent)]
 	Meshopt(#[from] meshopt::MeshoptError),
@@ -78,6 +86,8 @@ const SUPPORTED_EXTENSIONS: &[&str] = &[
 	"KHR_materials_iridescence",
 	"KHR_materials_transmission",
 	"KHR_materials_volume",
+	"KHR_materials_diffuse_transmission",
+	"KHR_materials_scatter",
 	"KHR_texture_transform",
 	"KHR_texture_basisu",
 ];
@@ -111,7 +121,15 @@ const MAT4_FLOATS: usize = 16;
 
 /// Splits a `.glb` into its JSON and binary chunks; any other bytes are
 /// taken to be JSON.
-fn container(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), LoadError> {
+/// The embedded binary chunk of a `.glb` file alongside its byte offset.
+struct BinChunk<'a> {
+	offset: usize,
+	bytes: &'a [u8],
+}
+
+/// Splits a `.glb` container into its JSON and optional BIN chunk (with its
+/// byte offset inside `bytes`), or returns plain `.gltf` JSON with no BIN chunk.
+fn container(bytes: &[u8]) -> Result<(&[u8], Option<BinChunk<'_>>), LoadError> {
 	if !bytes.starts_with(b"glTF") {
 		return Ok((bytes, None));
 	}
@@ -147,7 +165,12 @@ fn container(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), LoadError> {
 		match kind {
 			0x4E4F_534A if json.is_none() => json = Some(&bytes[start..end]),
 
-			0x004E_4942 if bin.is_none() => bin = Some(&bytes[start..end]),
+			0x004E_4942 if bin.is_none() => {
+				bin = Some(BinChunk {
+					offset: start,
+					bytes: &bytes[start..end],
+				});
+			}
 			_ => {}
 		}
 
@@ -242,6 +265,9 @@ fn percent_decode(uri: &str) -> String {
 }
 
 struct Document<'a> {
+	reload: Option<crate::image::Reader>,
+	embedded_reload: Option<(String, crate::image::RangeReader)>,
+	bin_offset: Option<usize>,
 	root: json::Root,
 	buffers: Vec<Cow<'a, [u8]>>,
 	views: Vec<Option<Vec<u8>>>,
@@ -312,7 +338,11 @@ impl<'a> Document<'a> {
 			return Err(LoadError::TooLarge("the file is larger than 128 MiB"));
 		}
 
-		let (json, bin) = container(bytes)?;
+		let (json, bin_chunk) = container(bytes)?;
+		let (bin_offset, bin) = match bin_chunk {
+			Some(chunk) => (Some(chunk.offset), Some(chunk.bytes)),
+			None => (None, None),
+		};
 		let root: json::Root =
 			serde_json::from_slice(json).map_err(|error| LoadError::Format(error.to_string()))?;
 
@@ -360,6 +390,9 @@ impl<'a> Document<'a> {
 
 		let views = (0..root.buffer_views.len()).map(|_| None).collect();
 		let mut document = Self {
+			reload: None,
+			embedded_reload: None,
+			bin_offset,
 			root,
 			buffers,
 			views,
@@ -451,6 +484,26 @@ impl<'a> Document<'a> {
 			.get(view.byte_offset..end)
 			.ok_or_else(|| malformed("a buffer view runs past its buffer"))?;
 		Ok((bytes, view.byte_stride))
+	}
+
+	/// Returns the exact byte range of `view_index` inside the original `.glb` file
+	/// when it points directly into the embedded BIN chunk (uncompressed).
+	fn embedded_range(&self, view_index: usize) -> Option<std::ops::Range<usize>> {
+		let bin_offset = self.bin_offset?;
+
+		if self.views.get(view_index)?.is_some() {
+			return None;
+		}
+
+		let view = self.root.buffer_views.get(view_index)?;
+
+		if view.buffer != 0 || self.root.buffers.first()?.uri.is_some() {
+			return None;
+		}
+
+		let start = bin_offset.checked_add(view.byte_offset)?;
+		let end = start.checked_add(view.byte_length)?;
+		Some(start..end)
 	}
 
 	fn accessor(&self, index: usize) -> Result<&json::Accessor, LoadError> {
@@ -597,7 +650,19 @@ pub(crate) fn load_with_options(
 	options: LoadOptions,
 	resolve: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<Asset, LoadError> {
-	let document = Document::parse(bytes, resolve)?;
+	load_model(bytes, options, resolve, None, None)
+}
+
+pub(crate) fn load_model(
+	bytes: &[u8],
+	options: LoadOptions,
+	resolve: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
+	reload: Option<crate::image::Reader>,
+	embedded_reload: Option<(String, crate::image::RangeReader)>,
+) -> Result<Asset, LoadError> {
+	let mut document = Document::parse(bytes, resolve)?;
+	document.reload = reload;
+	document.embedded_reload = embedded_reload;
 	let mut asset = Asset::default();
 	load_nodes(&document, &mut asset)?;
 	load_materials(&document, &mut asset, resolve)?;
@@ -607,6 +672,7 @@ pub(crate) fn load_with_options(
 	asset.units = rest_units(&asset);
 	smooth_outline_normals(&document, &mut asset, options);
 	build_knockout_vertices(&mut asset);
+	asset.trim();
 	Ok(asset)
 }
 
@@ -616,20 +682,6 @@ pub(crate) fn load_with_options(
 /// keeps one size whatever the file's units, and stays fixed to the surface
 /// however the model moves.
 fn rest_units(asset: &Asset) -> Vec<f32> {
-	let mut world = vec![Mat4::IDENTITY; asset.nodes.len()];
-	let mut stack: Vec<(usize, Mat4)> = asset
-		.roots
-		.iter()
-		.map(|root| (*root, Mat4::IDENTITY))
-		.collect();
-
-	while let Some((index, parent)) = stack.pop() {
-		let node = &asset.nodes[index];
-		world[index] = parent
-			* Mat4::from_scale_rotation_translation(node.scale, node.rotation, node.translation);
-		stack.extend(node.children.iter().map(|child| (*child, world[index])));
-	}
-
 	let scale = |matrix: Mat4| {
 		let scale = matrix.determinant().abs().cbrt();
 
@@ -640,18 +692,7 @@ fn rest_units(asset: &Asset) -> Vec<f32> {
 		}
 	};
 
-	asset
-		.nodes
-		.iter()
-		.enumerate()
-		.map(|(index, node)| {
-			let bind = node.skin.and_then(|skin| {
-				let skin = &asset.skins[skin];
-				Some(world[*skin.joints.first()?] * *skin.inverse_bind.first()?)
-			});
-			scale(bind.unwrap_or(world[index]))
-		})
-		.collect()
+	asset.rest_places().into_iter().map(scale).collect()
 }
 
 /// Standard IEEE CRC-32, used to derive deterministic per-part seeds from
@@ -867,8 +908,6 @@ impl UvTransform {
 	}
 
 	fn new(transform: &json::TextureTransform) -> Self {
-		let finite = |value: f32, fallback: f32| if value.is_finite() { value } else { fallback };
-
 		Self {
 			offset: transform.offset.map(|value| finite(value, 0.0)),
 			rotation: finite(transform.rotation, 0.0),
@@ -888,6 +927,106 @@ impl UvTransform {
 	}
 }
 
+/// `value`, or `fallback` if it is no number.
+fn finite(value: f32, fallback: f32) -> f32 {
+	if value.is_finite() { value } else { fallback }
+}
+
+/// What becomes of the light that gets into a material.
+struct Inside {
+	/// The share that comes out as through glass.
+	transmission: f32,
+	thin: Option<Thin>,
+	scatter: Option<Scatter>,
+}
+
+/// Reads what `extensions` say of the light that gets in, with `texture` to look up
+/// their textures.
+fn inside_of(
+	extensions: &json::MaterialExtensions,
+	mut texture: impl FnMut(&Option<json::TextureInfo>) -> Result<Option<TextureRef>, LoadError>,
+) -> Result<Inside, LoadError> {
+	let transmission = extensions
+		.transmission
+		.as_ref()
+		.map_or(0.0, |v| finite(v.transmission_factor, 0.0).clamp(0.0, 1.0));
+	let thin = match &extensions.diffuse_transmission {
+		Some(sheet) if sheet.diffuse_transmission_factor > 0.0 => Some(Thin {
+			share: sheet.diffuse_transmission_factor.min(1.0),
+			share_texture: texture(&sheet.diffuse_transmission_texture)?,
+			color: sheet
+				.diffuse_transmission_color_factor
+				.map(|value| finite(value, 1.0).clamp(0.0, 1.0)),
+			color_texture: texture(&sheet.diffuse_transmission_color_texture)?,
+		}),
+		_ => None,
+	};
+	let clear = Inside {
+		transmission,
+		thin,
+		scatter: None,
+	};
+	let Some(scatter) = &extensions.scatter else {
+		return Ok(clear);
+	};
+
+	if transmission <= 0.0 || scatter.scatter_strength_factor <= 0.0 {
+		return Ok(clear);
+	}
+
+	let strength = scatter.scatter_strength_factor.min(1.0);
+	let forward = finite(scatter.scatter_anisotropy, 0.0).clamp(-0.999, 0.999);
+	let mut sheet = Thin {
+		share: transmission,
+		share_texture: None,
+		color: scatter
+			.multiscatter_color_factor
+			.map(|value| finite(value, 1.0).clamp(0.0, 1.0)),
+		color_texture: texture(&scatter.multiscatter_color_texture)?,
+	};
+	let body = extensions.volume.as_ref();
+
+	let Some(volume) = body.filter(|volume| volume.thickness_factor > 0.0) else {
+		// Without a volume it is a sheet that lets some of what it scatters through,
+		// and the rest of what gets in as glass does.
+		sheet.share *= strength * (1.0 + forward) / 2.0;
+		return Ok(Inside {
+			transmission: transmission * (1.0 - strength),
+			thin: Some(sheet),
+			scatter: None,
+		});
+	};
+	let path = Scatter::path(
+		finite(volume.attenuation_distance, f32::MAX).max(0.0),
+		volume.attenuation_color.map(|value| finite(value, 1.0)),
+		forward,
+	);
+	sheet.color = sheet.color.map(|value| value * strength);
+
+	Ok(Inside {
+		// What gets in does not come out as through glass.
+		transmission: 0.0,
+		thin: clear.thin,
+		scatter: Some(Scatter {
+			sheet,
+			path,
+			thickness: volume.thickness_factor.min(Scatter::THICKEST),
+			thickness_texture: texture(&volume.thickness_texture)?,
+		}),
+	})
+}
+
+/// What the file says about the shadow of a cut-out `material`.
+fn mask_shadow(material: &json::Material) -> MaskShadow {
+	let extras = material.extras.as_ref();
+	let by_alpha = extras.and_then(|extras| extras.get("shadow_by_alpha"));
+
+	match by_alpha {
+		Some(serde_json::Value::Bool(true)) => MaskShadow::ByAlpha,
+		_ => MaskShadow::AtCutoff,
+	}
+}
+
 /// Reads the materials, then appends a default one for primitives that
 /// name none.
 #[allow(clippy::too_many_lines)]
@@ -897,6 +1036,7 @@ fn load_materials(
 	resolve: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<(), LoadError> {
 	let mut used = vec![false; document.root.images.len()];
+	let mut grounds = ground::Grounds::default();
 
 	for material in &document.root.materials {
 		let pbr = &material.pbr_metallic_roughness;
@@ -913,7 +1053,16 @@ fn load_materials(
 
 			Ok(texture)
 		};
-		let finite = |value: f32, fallback: f32| if value.is_finite() { value } else { fallback };
+		let mut texture = |info: &Option<json::TextureInfo>| {
+			let info = info.as_ref();
+			slot(info.map(|t| (t.index, coordinate_set(t.tex_coord, &t.extensions))))
+		};
+		let Inside {
+			transmission,
+			thin,
+			scatter,
+		} = inside_of(ext, &mut texture)?;
+
 		asset.materials.push(Material {
 			name: material.name.clone().unwrap_or_default(),
 			base_color: pbr
@@ -968,9 +1117,10 @@ fn load_materials(
 				"BLEND" => AlphaMode::Blend,
 				_ => AlphaMode::Opaque,
 			},
-
+			mask_shadow: mask_shadow(material),
 			double_sided: material.double_sided,
 			unlit: ext.unlit.is_some(),
+			tidal: false,
 			ior: ext
 				.ior
 				.as_ref()
@@ -979,6 +1129,19 @@ fn load_materials(
 				.specular
 				.as_ref()
 				.map_or(1.0, |v| finite(v.specular_factor, 1.0).clamp(0.0, 1.0)),
+			specular_texture: ext
+				.specular
+				.as_ref()
+				.and_then(|v| v.specular_texture.as_ref())
+				.map(|t| {
+					texture_ref(
+						document,
+						t.index,
+						coordinate_set(t.tex_coord, &t.extensions),
+					)
+				})
+				.transpose()?
+				.flatten(),
 			specular_color: ext.specular.as_ref().map_or([1.0; 3], |v| {
 				v.specular_color_factor
 					.map(|c| finite(c, 1.0).clamp(0.0, 1.0))
@@ -1015,10 +1178,7 @@ fn load_materials(
 			iridescence_thickness: ext.iridescence.as_ref().map_or(400.0, |v| {
 				finite(v.iridescence_thickness_maximum, 400.0).clamp(100.0, 1200.0)
 			}),
-			transmission: ext
-				.transmission
-				.as_ref()
-				.map_or(0.0, |v| finite(v.transmission_factor, 0.0).clamp(0.0, 1.0)),
+			transmission,
 			thickness: ext
 				.volume
 				.as_ref()
@@ -1033,10 +1193,13 @@ fn load_materials(
 			attenuation_color: ext.volume.as_ref().map_or([1.0; 3], |v| {
 				v.attenuation_color.map(|c| finite(c, 1.0).clamp(0.0, 1.0))
 			}),
-			subsurface: 0.0,
-			subsurface_color: [1.0, 0.25, 0.15],
+			thin,
+			scatter,
+			ground: grounds.read(material, document, resolve)?,
 		});
 	}
+
+	asset.grounds = grounds.loaded;
 
 	// The default material, for primitives that name none.
 	asset.materials.push(Material::default());
@@ -1045,12 +1208,7 @@ fn load_materials(
 		asset.images.push(if used[index] {
 			load_image(document, image, resolve)?
 		} else {
-			Image {
-				width: 1,
-				height: 1,
-				pixels: vec![255; 4],
-				ktx2: None,
-			}
+			Image::from_pixels(1, 1, vec![255; 4]).into()
 		});
 	}
 
@@ -1061,7 +1219,7 @@ fn load_image(
 	document: &Document<'_>,
 	image: &json::Image,
 	resolve: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
-) -> Result<Image, LoadError> {
+) -> Result<NamedImage, LoadError> {
 	let owned;
 
 	let bytes: &[u8] = match (&image.uri, image.buffer_view) {
@@ -1073,7 +1231,29 @@ fn load_image(
 		(None, None) => return Err(malformed("an image has neither a URI nor a buffer view")),
 	};
 
-	crate::image::decode(bytes).map_err(LoadError::Image)
+	// A `data:` URI is the whole image, not a name for it.
+	let uri = image.uri.as_deref().filter(|uri| !uri.starts_with("data:"));
+	let name = image.name.as_deref().or(uri).unwrap_or_default().to_owned();
+
+	if let Some(view) = image.buffer_view {
+		let loader = document
+			.embedded_reload
+			.as_ref()
+			.zip(document.embedded_range(view))
+			.map(|((label, reader), range)| {
+				let reader = reader.clone();
+				let load: crate::image::BytesLoader =
+					std::sync::Arc::new(move || reader(range.clone()));
+				(format!("{label}#{view}"), load)
+			});
+
+		return NamedImage::new_with_loader(name, bytes, loader).map_err(LoadError::Image);
+	}
+
+	let reload = uri
+		.zip(document.reload.as_ref())
+		.map(|(path, read)| (percent_decode(path), read.clone()));
+	NamedImage::new(name, bytes, reload).map_err(LoadError::Image)
 }
 
 /// The vertex count of a primitive: its `POSITION` accessor's.
@@ -1216,13 +1396,6 @@ fn ink_weight_byte(red: f32) -> i8 {
 	};
 
 	((red * 2.0 - 1.0) * 127.0).round() as i8
-}
-
-/// A unit vector as signed normalized bytes.
-fn snorm(vector: Vec3) -> [i8; 3] {
-	vector
-		.to_array()
-		.map(|value| (value.clamp(-1.0, 1.0) * 127.0).round() as i8)
 }
 
 fn find_root(parent: &mut [usize], mut index: usize) -> usize {
@@ -2035,6 +2208,13 @@ fn load_primitive(
 		None => uvs.clone(),
 	};
 
+	// Tangents follow the coordinates that the normal map is laid out on.
+	let normal_uvs = primitive
+		.material
+		.and_then(|material| asset.materials.get(material)?.normal_texture)
+		.filter(|normals| normals.tex_coord == 1)
+		.map_or(&uvs, |_| &uvs1);
+
 	let tangents: Vec<[i8; 4]> = if let Some(index) = reader.attribute("TANGENT") {
 		reader
 			.read(index, 4)?
@@ -2044,13 +2224,13 @@ fn load_primitive(
 			.map(|chunk| crate::tangent::pack_tangent(glam::Vec4::from_slice(chunk)))
 			.collect()
 	} else {
-		let uv0_vecs: Vec<glam::Vec2> = uvs
+		let normal_uvs: Vec<glam::Vec2> = normal_uvs
 			.as_chunks::<2>()
 			.0
 			.iter()
 			.map(|uv| glam::Vec2::from_slice(uv))
 			.collect();
-		crate::tangent::generate_tangents(&positions, &normals, &uv0_vecs, &indices)
+		crate::tangent::generate_tangents(&positions, &normals, &normal_uvs, &indices)
 	};
 
 	let colors = reader.colors()?;
@@ -2102,6 +2282,7 @@ fn load_primitive(
 		bounds,
 		skin_base,
 		morph,
+		slopes: None,
 		has_open_edges: false,
 		bvh,
 	}))
@@ -2109,7 +2290,8 @@ fn load_primitive(
 
 /// Reads a primitive's joints and weights (`JOINTS_0`/`WEIGHTS_0`, plus optional
 /// `JOINTS_1`/`WEIGHTS_1` for up to 8 bones per vertex). Full 8-bone influences
-/// are jointly normalized and stored in `asset.skin_vertices_8`, while the
+/// are jointly normalized and stored in `asset.skin_vertices_8`, if any vertex has more
+/// than 4, while the
 /// strongest 4 influences are renormalized into `asset.skin_vertices` for
 /// WebGL2/Compat vertex shaders.
 fn load_skin(reader: &Attributes<'_, '_>, asset: &mut Asset) -> Result<Option<u32>, LoadError> {
@@ -2141,6 +2323,13 @@ fn load_skin(reader: &Attributes<'_, '_>, asset: &mut Asset) -> Result<Option<u3
 	};
 
 	let base = asset.skin_vertices.len() as u32;
+	// All eight are only kept if some vertex of the model follows more than four, and
+	// then for each.
+	let mut eight = Vec::with_capacity(if extra_skin.is_some() {
+		reader.count
+	} else {
+		0
+	});
 	let j0_chunks = joints0.as_chunks::<4>().0;
 	let w0_chunks = weights0.as_chunks::<4>().0;
 
@@ -2179,24 +2368,23 @@ fn load_skin(reader: &Attributes<'_, '_>, asset: &mut Asset) -> Result<Option<u3
 
 		let quant = |val: f32| (val.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16;
 
-		asset.skin_vertices_8.push(SkinVertex8 {
-			joints0: j0,
-			weights0: [
-				quant(all_w[0]),
-				quant(all_w[1]),
-				quant(all_w[2]),
-				quant(all_w[3]),
-			],
-			joints1: j1,
-			weights1: [
-				quant(all_w[4]),
-				quant(all_w[5]),
-				quant(all_w[6]),
-				quant(all_w[7]),
-			],
-		});
-
 		if extra_skin.is_some() {
+			eight.push(SkinVertex8 {
+				joints0: j0,
+				weights0: [
+					quant(all_w[0]),
+					quant(all_w[1]),
+					quant(all_w[2]),
+					quant(all_w[3]),
+				],
+				joints1: j1,
+				weights1: [
+					quant(all_w[4]),
+					quant(all_w[5]),
+					quant(all_w[6]),
+					quant(all_w[7]),
+				],
+			});
 			// Pick the 4 strongest influences for the 4-bone Compat vertex path.
 			let mut pairs = [
 				(j0[0], all_w[0]),
@@ -2220,6 +2408,15 @@ fn load_skin(reader: &Attributes<'_, '_>, asset: &mut Asset) -> Result<Option<u3
 				weights: skin_weights(&w0_raw),
 			});
 		}
+	}
+
+	let all = &mut asset.skin_vertices_8;
+
+	if !all.is_empty() || eight.iter().any(|vertex| vertex.weights1 != [0; 4]) {
+		let four = &asset.skin_vertices[all.len()..];
+		let known = four.len() - eight.len();
+		all.extend(four[..known].iter().map(SkinVertex8::from));
+		all.append(&mut eight);
 	}
 
 	Ok(Some(base))
@@ -2273,25 +2470,26 @@ fn load_morphs(
 		return Err(LoadError::TooLarge("a mesh has too many morph targets"));
 	}
 
-	let base = asset.morph_deltas.len();
-	let size = targets * count * 2;
+	let texel = asset.morphs.vertices();
 
-	if base + size > MAX_ASSET_VERTICES * 4 {
+	if texel + targets * count > MAX_ASSET_VERTICES * 2 {
 		return Err(LoadError::TooLarge("the morph targets are too large"));
 	}
 
-	asset.morph_deltas.resize(base + size, [0.0; 4]);
+	let first = asset.morphs.len() as u32;
+	let mut moves = vec![[0.0; 6]; count];
 
-	for (target, attributes) in primitive_targets.iter().enumerate() {
+	for attributes in primitive_targets {
+		moves.fill([0.0; 6]);
+
 		for (slot, name) in [(0, "POSITION"), (1, "NORMAL")] {
 			let Some(&index) = attributes.get(name) else {
 				continue;
 			};
 			let deltas = reader.read(index, 3)?;
 
-			for (vertex, delta) in deltas.as_chunks::<3>().0.iter().enumerate() {
-				let offset = base + (target * count + vertex) * 2 + slot;
-				asset.morph_deltas[offset] = [delta[0], delta[1], delta[2], 0.0];
+			for (moves, delta) in moves.iter_mut().zip(deltas.as_chunks::<3>().0) {
+				moves[slot * 3..][..3].copy_from_slice(delta);
 			}
 
 			if slot == 0 {
@@ -2301,11 +2499,14 @@ fn load_morphs(
 					.for_each(|(position, delta)| bounds.grow(*position + Vec3::from_slice(delta)));
 			}
 		}
+
+		asset.morphs.push(&moves);
 	}
 
 	Ok(Some(MorphRange {
-		base: base as u32,
+		first,
 		targets: targets as u32,
+		texel: texel as u32,
 	}))
 }
 
@@ -2528,6 +2729,7 @@ fn load_clips(document: &Document<'_>, asset: &mut Asset) -> Result<(), LoadErro
 				.unwrap_or_else(|| format!("animation{index}")),
 			duration,
 			channels,
+			labels: labels::read(animation.extras.as_ref()),
 		});
 	}
 
@@ -2717,6 +2919,61 @@ mod tests {
 		// A transform that reads another set leaves this one alone.
 		let asset = transformed_triangle(r#"{"offset":[0.5,0.5],"texCoord":1}"#);
 		assert_eq!(uvs(&asset), [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+	}
+
+	#[test]
+	fn no_more_light_comes_through_than_falls_on_a_leaf() {
+		let thin = |extension: &str| {
+			let json = format!(
+				r#"{{"asset":{{"version":"2.0"}},"materials":[{{"extensions":{{{extension}}}}}]}}"#
+			);
+			let asset = load(json.as_bytes(), &mut |_| Err("none".into())).unwrap();
+			asset.materials[0].thin.clone()
+		};
+		let sheet = |factor: f32| {
+			thin(&format!(
+				r#""KHR_materials_diffuse_transmission":{{"diffuseTransmissionFactor":{factor},"diffuseTransmissionColorFactor":[2,-1,0.5]}}"#
+			))
+		};
+
+		let most = sheet(5.0).unwrap();
+		assert_eq!((most.share, most.color), (1.0, [1.0, 0.0, 0.5]));
+		assert_eq!(sheet(0.25).unwrap().share, 0.25);
+		assert_eq!([sheet(0.0), sheet(-1.0), thin("")], [None, None, None]);
+	}
+
+	#[test]
+	fn pieces_are_where_the_rest_pose_puts_them() {
+		let json = br#"{"asset":{"version":"2.0"},
+			"buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}],
+			"bufferViews":[{"buffer":0,"byteLength":36}],
+			"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+			"materials":[{"name":"mud"},{"name":"wood"}],
+			"meshes":[
+				{"primitives":[{"attributes":{"POSITION":0},"material":1},{"attributes":{"POSITION":0},"material":0}]},
+				{"primitives":[{"attributes":{"POSITION":0}}]}],
+			"nodes":[
+				{"name":"place","translation":[10,0,0],"scale":[2,2,2],"children":[1,2]},
+				{"name":"step","translation":[0,3,0],"mesh":0},
+				{"name":"stone","rotation":[0,0,0.70710678,0.70710678],"mesh":1}],
+			"scenes":[{"nodes":[0]}],"scene":0}"#;
+		let asset = load(json, &mut |_| Err("none".into())).unwrap();
+		let pieces: Vec<_> = asset.pieces().collect();
+		let names = pieces.iter().map(|piece| (piece.node(), piece.material()));
+		assert!(names.eq([("step", "wood"), ("step", "mud"), ("stone", "")]));
+
+		let step = [[10.0, 6.0, 0.0], [12.0, 6.0, 0.0], [10.0, 8.0, 0.0]];
+		let stone = [[10.0, 0.0, 0.0], [10.0, 2.0, 0.0], [8.0, 0.0, 0.0]];
+
+		for (piece, expected) in pieces.iter().zip([step, step, stone]) {
+			let [triangle] = piece.triangles().collect::<Vec<_>>()[..] else {
+				panic!("it has one triangle");
+			};
+
+			for (corner, expected) in triangle.into_iter().zip(expected) {
+				assert!(corner.abs_diff_eq(expected.into(), 1.0e-5), "{corner}");
+			}
+		}
 	}
 
 	#[test]
@@ -3290,6 +3547,7 @@ mod tests {
 				bounds: Aabb::EMPTY,
 				skin_base: None,
 				morph: None,
+				slopes: None,
 				has_open_edges: false,
 				bvh: crate::bvh::MeshBvh::default(),
 			}],
@@ -3373,5 +3631,94 @@ mod tests {
 				"a unit of {unit} m smooths across {cell} m"
 			);
 		}
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn only_ink_that_the_vertices_do_not_say_is_kept() {
+		use crate::renderer::fixture;
+
+		// Each normal of a smooth sphere is already what the line needs, but for the
+		// copies at its seam, so look at one without any.
+		let asset = Asset::from_slice(&fixture::flat_quad([-1.0; 2], [1.0; 2], 0.0, "quad"));
+		let asset = asset.unwrap();
+		assert!(asset.ink_vertices.is_empty());
+		let expected = InkVertex {
+			normal: [0, 0, 127],
+			weight: 0,
+		};
+		assert_eq!(*asset.ink(), [expected; 4]);
+
+		let asset = split_cube_file(None).unwrap();
+		assert_eq!(*asset.ink(), asset.ink_vertices);
+		assert_ne!(asset.ink_vertices[0], InkVertex::of(&asset.vertices[0]));
+	}
+
+	/// Two parts of three vertices with a skin of six joints. With `extra`, the second
+	/// part's last vertex follows a fifth one that much.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn two_skins(extra: Option<f32>) -> Asset {
+		let mut builder = crate::renderer::fixture::Builder::default();
+		let positions = [0., 0., 0., 1., 0., 0., 0., 1., 0.];
+		let position = builder.floats(&positions, 3, true);
+		let joints = builder.u16s(&[0, 1, 2, 3].repeat(3), 4);
+		let weights = builder.floats(&[0.4, 0.3, 0.2, 0.1].repeat(3), 4, false);
+		let first = format!(r#""POSITION":{position},"JOINTS_0":{joints},"WEIGHTS_0":{weights}"#);
+		let second = extra.map_or_else(
+			|| first.clone(),
+			|extra| {
+				let joints = builder.u16s(&[4, 5, 0, 0].repeat(3), 4);
+				let mut weights = [0.0; 12];
+				weights[8] = extra;
+				let weights = builder.floats(&weights, 4, false);
+				format!(r#"{first},"JOINTS_1":{joints},"WEIGHTS_1":{weights}"#)
+			},
+		);
+		let file = builder.glb(&format!(
+			r#""asset":{{"version":"2.0"}},
+"scenes":[{{"nodes":[0,1,2,3,4,5,6]}}],
+"nodes":[{{"mesh":0,"skin":0}},{{}},{{}},{{}},{{}},{{}},{{}}],
+"meshes":[{{"primitives":[{{"attributes":{{{first}}}}},{{"attributes":{{{second}}}}}]}}],
+"skins":[{{"joints":[1,2,3,4,5,6]}}]"#
+		));
+		Asset::from_slice(&file).unwrap()
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn eight_bones_are_kept_only_where_a_vertex_follows_more_than_four() {
+		// A file may have room for eight and use none of the other four.
+		for extra in [None, Some(0.0)] {
+			let asset = two_skins(extra);
+			assert!(asset.skin_vertices_8.is_empty(), "{extra:?}");
+			assert!(!asset.has_eight_bone_skin());
+			let eight = asset.eight_bones();
+			assert_eq!(eight.len(), 6);
+
+			for (eight, four) in eight.iter().zip(&asset.skin_vertices) {
+				assert_eq!((eight.joints0, eight.weights0), (four.joints, four.weights));
+				assert_eq!(eight.weights1, [0; 4]);
+			}
+		}
+
+		let asset = two_skins(Some(0.25));
+		assert!(asset.has_eight_bone_skin());
+		let all = &asset.skin_vertices_8;
+		assert_eq!(*asset.eight_bones(), *all);
+		assert_eq!(all.len(), 6, "one for each vertex of each part");
+
+		for (index, eight) in all.iter().enumerate() {
+			let weights = [eight.weights0, eight.weights1];
+			let sum: u32 = weights.as_flattened().iter().map(|w| u32::from(*w)).sum();
+			assert!(sum.abs_diff(65_535) <= 4, "vertex {index}: {sum}");
+			assert_eq!(eight.joints0, [0, 1, 2, 3]);
+			assert_eq!(eight.weights1[0] > 0, index == 5, "vertex {index}");
+		}
+
+		assert_eq!(all[5].joints1[0], 4);
+		assert_eq!(
+			all[5].weights1[0], 13_107,
+			"a fifth, now that all add up to one"
+		);
 	}
 }

@@ -231,6 +231,7 @@ fn optional_features(adapter: &wgpu::Adapter) -> wgpu::Features {
 		| wgpu::Features::INDIRECT_FIRST_INSTANCE
 		| wgpu::Features::FLOAT32_FILTERABLE
 		| wgpu::Features::BGRA8UNORM_STORAGE
+		| wgpu::Features::DEPTH_CLIP_CONTROL
 		| wgpu::Features::TEXTURE_BINDING_ARRAY
 		| wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
 		| wgpu::Features::PARTIALLY_BOUND_BINDING_ARRAY;

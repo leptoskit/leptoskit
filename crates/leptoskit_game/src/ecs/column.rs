@@ -54,6 +54,10 @@ pub(crate) struct TypedColumn<T: Component> {
 	uniform_ticks: ComponentTicks,
 	max_added: u32,
 	max_changed: u32,
+	/// How often values were added, or lent out to be changed. Ticks cannot
+	/// tell what was written before a look from what was written after it in
+	/// the same tick.
+	writes: u64,
 }
 
 impl<T: Component> TypedColumn<T> {
@@ -65,6 +69,7 @@ impl<T: Component> TypedColumn<T> {
 			uniform_ticks: ComponentTicks::default(),
 			max_added: 0,
 			max_changed: 0,
+			writes: 0,
 		}
 	}
 
@@ -94,6 +99,7 @@ impl<T: Component> TypedColumn<T> {
 		self.data.push(value);
 		self.max_added = tick;
 		self.max_changed = tick;
+		self.writes += 1;
 	}
 
 	/// Reserves capacity in the contiguous data vector only (for bulk batch
@@ -132,6 +138,7 @@ impl<T: Component> TypedColumn<T> {
 
 		self.max_added = tick;
 		self.max_changed = tick;
+		self.writes += 1;
 	}
 
 	#[inline]
@@ -147,6 +154,7 @@ impl<T: Component> TypedColumn<T> {
 		}
 
 		self.data.push(value);
+		self.writes += 1;
 
 		if entry.added > self.max_added {
 			self.max_added = entry.added;
@@ -173,6 +181,7 @@ impl<T: Component> TypedColumn<T> {
 		}
 
 		self.max_changed = tick;
+		self.writes += 1;
 		&mut self.data[row]
 	}
 
@@ -187,6 +196,7 @@ impl<T: Component> TypedColumn<T> {
 		}
 
 		self.max_changed = tick;
+		self.writes += 1;
 		std::mem::replace(&mut self.data[row], value)
 	}
 
@@ -213,6 +223,7 @@ impl<T: Component> TypedColumn<T> {
 	#[inline]
 	pub fn as_mut_slice_unchecked_ticks(&mut self, tick: u32) -> &mut [T] {
 		self.max_changed = tick;
+		self.writes += 1;
 
 		if self.ticks.is_empty() {
 			self.uniform_ticks.changed = tick;
@@ -230,7 +241,14 @@ impl<T: Component> TypedColumn<T> {
 	pub fn as_mut_slice_with_ticks(&mut self, tick: u32) -> (&mut [T], &mut [ComponentTicks]) {
 		self.materialize_ticks();
 		self.max_changed = tick;
+		self.writes += 1;
 		(&mut self.data, &mut self.ticks)
+	}
+
+	/// Grows with every write.
+	#[inline]
+	pub fn writes(&self) -> u64 {
+		self.writes
 	}
 
 	#[inline]

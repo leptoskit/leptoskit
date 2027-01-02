@@ -1,0 +1,33 @@
+[package]
+name = "carousel"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+rust-version.workspace = true
+description = "Five hundred shapes turning around one dancer: leptoskit_game in real time, in a window and in a browser."
+
+# The library is also the browser's Wasm client, which `leptoskit dev` and
+# `leptoskit build` build with `csr`.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+leptoskit = { workspace = true, features = ["game", "game-window"] }
+leptoskit_log = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = ["Document", "Element", "HtmlCanvasElement", "Location", "UrlSearchParams", "Window", "console"] }
+
+[features]
+# The browser: leptoskit_web renders the interface and `GameCanvas` draws the
+# game, with WebGPU or WebGL2.
+web = ["leptoskit/web"]
+# Start the game when the browser loads the Wasm client.
+csr = ["web", "leptoskit/csr", "dep:leptoskit_log", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
+
+[lints]
+workspace = true

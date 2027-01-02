@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::Weak;
 
 use glam::Mat4;
 use glam::Quat;
@@ -14,6 +15,10 @@ use glam::Vec3;
 use crate::animation::Animator;
 use crate::animation::Pose;
 use crate::asset::Asset;
+use crate::changes::NodeMap;
+use crate::changes::Redraws;
+use crate::changes::Viewer;
+use crate::probes::LightProbes;
 use crate::protocol::*;
 use crate::sanitize::*;
 
@@ -27,6 +32,8 @@ pub(crate) struct Overrides {
 	pub opacity: f32,
 	pub rim: Rim,
 	pub blend: Blend,
+	/// How wet it is, from 0 to 1.
+	pub wetness: f32,
 	/// The line, from the last `SetInk` that covers the part.
 	pub ink: PartInk,
 }
@@ -44,6 +51,7 @@ impl Default for Overrides {
 				power: 2.0,
 			},
 			blend: Blend::Normal,
+			wetness: 0.0,
 			ink: PartInk::default(),
 		}
 	}
@@ -213,10 +221,13 @@ const MAX_SETTINGS: usize = 1024;
 pub(crate) struct Instance {
 	pub asset_id: AssetId,
 	pub asset: Option<Arc<Asset>>,
+	/// The model it was spawned with, while another one stands in for it.
+	own: Option<Arc<Asset>>,
 	pub cast_shadow: bool,
 	parts_visible: BTreeMap<String, bool>,
 	materials: Vec<(Option<String>, MaterialOverride)>,
 	blends: Vec<(Option<String>, Blend)>,
+	wetnesses: Vec<(Option<String>, f32)>,
 	inks: Vec<(Option<String>, PartInk)>,
 	print_all: PrintOverride,
 	print_materials: BTreeMap<String, PrintOverride>,
@@ -227,8 +238,22 @@ pub(crate) struct Instance {
 	animator: Animator,
 	rest: Option<Pose>,
 	pub pose: Option<Pose>,
+	/// The places the host holds the parts in, over any clip.
+	held: Option<Pose>,
+	/// The weights the host holds morph targets at, over any clip, part after
+	/// part. Empty when it holds none.
+	held_weights: Vec<Option<f32>>,
+	/// Where the whole model stands, and what [`Self::world`] starts from.
+	pub root: Mat4,
 	/// Per asset node, once loaded.
 	pub world: Vec<Mat4>,
+	/// The same for the last frame, in the first one that draws another model
+	/// here. The model of the last frame had other parts.
+	pub was: Option<Vec<Mat4>>,
+	/// Whether `world` is where the parts are.
+	is_placed: bool,
+	/// The walk through the parts, kept so that a frame allocates nothing.
+	walk: Vec<(usize, Mat4)>,
 	pub hidden: Vec<bool>,
 	pub overrides: Vec<Overrides>,
 	/// Pre-resolved relief-print overrides (`All` overlaid by `Material`) per
@@ -246,10 +271,12 @@ impl Instance {
 		Self {
 			asset_id,
 			asset: None,
+			own: None,
 			cast_shadow: true,
 			parts_visible: BTreeMap::new(),
 			materials: Vec::new(),
 			blends: Vec::new(),
+			wetnesses: Vec::new(),
 			inks: Vec::new(),
 			print_all: PrintOverride::default(),
 			print_materials: BTreeMap::new(),
@@ -260,7 +287,13 @@ impl Instance {
 			animator: Animator::default(),
 			rest: None,
 			pose: None,
+			held: None,
+			held_weights: Vec::new(),
+			root: Mat4::IDENTITY,
 			world: Vec::new(),
+			was: None,
+			is_placed: false,
+			walk: Vec::new(),
 			hidden: Vec::new(),
 			overrides: Vec::new(),
 			print_by_material: Arc::from([]),
@@ -285,6 +318,34 @@ impl Instance {
 		if let Some(play) = self.pending_play.take() {
 			self.play(&play);
 		}
+	}
+
+	/// Goes on as `asset`, whose parts are where those of the same names are. The
+	/// others are where they rest on the parts they hang from, under `root`.
+	fn turn_into(&mut self, asset: &Arc<Asset>, root: Mat4) {
+		let mut world = vec![root; asset.nodes.len()];
+		let mut ahead: Vec<(usize, Mat4)> = asset.roots.iter().map(|part| (*part, root)).collect();
+
+		while let Some((part, above)) = ahead.pop() {
+			let node = &asset.nodes[part];
+			let old = self.asset.as_ref();
+			let same = old.and_then(|old| old.node_named(&node.name));
+			world[part] = same.map_or_else(
+				|| {
+					let (scale, turn, at) = (node.scale, node.rotation, node.translation);
+					above * Mat4::from_scale_rotation_translation(scale, turn, at)
+				},
+				|same| self.world[same],
+			);
+			ahead.extend(node.children.iter().map(|child| (*child, world[part])));
+		}
+
+		self.animator = Animator::default();
+		self.held = None;
+		self.held_weights.clear();
+		self.bind(Arc::clone(asset));
+		self.was = self.is_placed.then(|| world.clone());
+		self.world = world;
 	}
 
 	/// The asset nodes under `part`, itself included, or every node when
@@ -338,6 +399,12 @@ impl Instance {
 		for (part, blend) in &self.blends {
 			for node in Self::subtree(asset, part.as_deref()) {
 				self.overrides[node].blend = *blend;
+			}
+		}
+
+		for (part, wetness) in &self.wetnesses {
+			for node in Self::subtree(asset, part.as_deref()) {
+				self.overrides[node].wetness = *wetness;
 			}
 		}
 
@@ -419,6 +486,18 @@ impl Instance {
 		self.resolve_materials();
 	}
 
+	/// Replaces the wetness set for `part`, or adds it while there is room. A
+	/// later setting wins where parts overlap.
+	fn set_wetness(&mut self, part: Option<String>, wetness: f32) {
+		self.wetnesses.retain(|(existing, _)| *existing != part);
+
+		if self.wetnesses.len() < MAX_SETTINGS {
+			self.wetnesses.push((part, wetness));
+		}
+
+		self.resolve_materials();
+	}
+
 	/// Replaces the line set for `part`, or adds it while there is room. A
 	/// later setting wins where parts overlap, field by field, so a field
 	/// left `None` keeps what a wider setting gave it.
@@ -484,7 +563,7 @@ impl Instance {
 			return;
 		}
 
-		if self.offsets.len() >= MAX_SETTINGS && !self.offsets.contains_key(&part) {
+		if !self.offsets.contains_key(&part) && !self.has_room(self.offsets.len(), &part) {
 			return;
 		}
 
@@ -541,8 +620,19 @@ impl Instance {
 		}
 	}
 
+	/// Whether a setting for `part` can join the `kept` others. There are only
+	/// so many names that the model has, so those always can.
+	fn has_room(&self, kept: usize, part: &str) -> bool {
+		kept < MAX_SETTINGS
+			|| self
+				.asset
+				.as_ref()
+				.is_some_and(|asset| asset.node_named(part).is_some())
+	}
+
 	fn set_part_visible(&mut self, part: String, visible: bool) {
-		if self.parts_visible.len() < MAX_SETTINGS || self.parts_visible.contains_key(&part) {
+		if self.parts_visible.contains_key(&part) || self.has_room(self.parts_visible.len(), &part)
+		{
 			self.parts_visible.insert(part, visible);
 			self.resolve_visibility();
 		}
@@ -603,6 +693,16 @@ impl Instance {
 			}
 		}
 
+		if let Some(held) = &self.held {
+			pose.copy_places_from(held);
+		}
+
+		let weights = pose.weights.iter_mut().flatten();
+
+		for (weight, held) in weights.zip(&self.held_weights) {
+			*weight = held.unwrap_or(*weight);
+		}
+
 		for (weights, manual) in pose.weights.iter_mut().zip(&self.manual_weights) {
 			for (weight, manual) in weights.iter_mut().zip(manual) {
 				if let Some(manual) = manual {
@@ -623,12 +723,16 @@ impl Instance {
 
 	/// Computes every asset node's world matrix under `root`.
 	fn update_world(&mut self, root: Mat4) {
+		self.root = root;
 		let (Some(asset), Some(pose)) = (&self.asset, &self.pose) else {
 			return;
 		};
-		let mut stack: Vec<(usize, Mat4)> = asset.roots.iter().map(|node| (*node, root)).collect();
+		self.is_placed = true;
+		self.walk.clear();
+		self.walk
+			.extend(asset.roots.iter().map(|node| (*node, root)));
 
-		while let Some((node, parent)) = stack.pop() {
+		while let Some((node, parent)) = self.walk.pop() {
 			let local = Mat4::from_scale_rotation_translation(
 				pose.scale[node],
 				pose.rotation[node],
@@ -638,7 +742,7 @@ impl Instance {
 			self.world[node] = world;
 
 			for child in &asset.nodes[node].children {
-				stack.push((*child, world));
+				self.walk.push((*child, world));
 			}
 		}
 	}
@@ -647,6 +751,15 @@ impl Instance {
 	fn is_moving(&self) -> bool {
 		self.animator.is_moving() || self.offsets.values().any(PartOffset::is_moving)
 	}
+}
+
+/// From the space of a node to that of what it hangs from.
+fn local_matrix(transform: &Transform) -> Mat4 {
+	Mat4::from_scale_rotation_translation(
+		Vec3::from(transform.scale),
+		Quat::from_array(transform.rotation),
+		Vec3::from(transform.translation),
+	)
 }
 
 /// The indices of the morph targets named `target` on `node`'s mesh.
@@ -681,9 +794,36 @@ pub(crate) struct Node {
 	pub world: Mat4,
 	/// Hidden itself or under a hidden node.
 	pub hidden: bool,
+	listed: Listed,
+	/// The last [`World::update_transforms`] that found nothing stale at or
+	/// above it.
+	settled: u64,
+}
+
+/// Which of the scene's lists of what changed a node is in.
+#[derive(Default)]
+struct Listed {
+	/// [`World::stirring`].
+	stirs: bool,
+	/// [`World::stale`].
+	stale: bool,
+	/// [`World::redraws`].
+	redraw: bool,
 }
 
 impl Node {
+	/// Whether this node would change if time moved.
+	fn is_moving(&self) -> bool {
+		self.ease.is_some() || self.instance.as_ref().is_some_and(Instance::is_moving)
+	}
+
+	/// Whether it shows a model that has yet to load.
+	fn is_waiting(&self) -> bool {
+		self.instance
+			.as_ref()
+			.is_some_and(|instance| instance.asset.is_none())
+	}
+
 	/// Sets off from where the node is towards `transform`, or puts it
 	/// there at once.
 	fn ease_to(&mut self, transform: Transform, seconds: f32, easing: Easing) {
@@ -772,6 +912,7 @@ pub(crate) struct Settings {
 	pub punctual_lights: Vec<PunctualLight>,
 	pub shadows: ShadowConfig,
 	pub environment_probe: Option<EnvironmentProbe>,
+	pub sky: Option<Sky>,
 }
 
 impl Default for Settings {
@@ -785,6 +926,7 @@ impl Default for Settings {
 			punctual_lights: Vec::new(),
 			shadows: ShadowConfig::default(),
 			environment_probe: None,
+			sky: None,
 		}
 	}
 }
@@ -796,6 +938,36 @@ enum Slot {
 	Failed,
 }
 
+/// A node that shows another model than it did.
+struct Turned {
+	node: NodeId,
+	/// Whether the frame in which it began to is over.
+	is_drawn: bool,
+}
+
+/// The most a [`World`] holds.
+///
+/// The default bounds a scene built by code the host does not trust, such as a
+/// Wasm guest. A host that builds its own scene can raise them with
+/// [`World::with_limits`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneLimits {
+	/// The most nodes; later spawns are ignored.
+	pub nodes: usize,
+	/// The most assets referred to at once; later loads fail with
+	/// [`Event::AssetFailed`].
+	pub assets: usize,
+}
+
+impl Default for SceneLimits {
+	fn default() -> Self {
+		Self {
+			nodes: MAX_NODES,
+			assets: MAX_ASSETS,
+		}
+	}
+}
+
 /// A scene: what a guest's ops build, and what a renderer draws.
 ///
 /// Feed it ops with [`World::apply`], move time forward with
@@ -803,16 +975,42 @@ enum Slot {
 /// [`World::take_loads`] and [`World::asset_loaded`].
 #[derive(Default)]
 pub struct World {
-	pub(crate) nodes: HashMap<NodeId, Node>,
-	pub(crate) roots: Vec<NodeId>,
+	pub(crate) nodes: NodeMap<Node>,
+	/// The nodes to advance: those that time moves, and those an op changed.
+	/// The rest would come out as they are.
+	stirring: Vec<NodeId>,
+	/// The nodes whose matrices are out of date, with everything under them.
+	stale: Vec<NodeId>,
+	/// The nodes that something else stands in for since one of the last two
+	/// frames.
+	turned: Vec<Turned>,
+	/// The models that belong on the GPU though nothing shows them.
+	prepared: Vec<Weak<Asset>>,
+	/// How often transforms were brought up to date.
+	updates: u64,
+	/// How many parents [`World::highest_stale`] has looked at.
+	#[cfg(test)]
+	climbed: u32,
+	/// Room for walking down from a stale node.
+	below: Vec<(NodeId, Mat4, bool)>,
+	redraws: Redraws,
+	/// How many nodes show a model that has yet to load.
+	waiting: usize,
 	assets: HashMap<AssetId, Slot>,
 	loads: Vec<(AssetId, String)>,
 	events: VecDeque<Event>,
 	pub(crate) camera: Camera,
 	pub(crate) settings: Settings,
+	/// What light reaches each part of the place that the scene shows.
+	pub(crate) light_probes: Option<Arc<LightProbes>>,
+	limits: SceneLimits,
 	aspect: f32,
 	raycasts: usize,
 	changed: bool,
+	/// Whether the picture goes on changing though the scene doesn't.
+	lingers: bool,
+	/// Whether the next picture has nothing to do with the last one.
+	cuts: bool,
 	dropped_events: u64,
 	/// Seconds the scene has advanced, the clock of the ink's boil.
 	pub(crate) time: f64,
@@ -824,8 +1022,35 @@ impl World {
 		Self {
 			aspect: 1.0,
 			changed: true,
+			lingers: false,
 			..Self::default()
 		}
+	}
+
+	/// An empty scene that holds up to `limits`, for a host building its own
+	/// scene rather than one a guest asks for.
+	#[must_use]
+	pub fn with_limits(limits: SceneLimits) -> Self {
+		Self {
+			limits,
+			..Self::new()
+		}
+	}
+
+	/// Takes on what `probes` say about the light in each part of the scene, so
+	/// that a [`Sky`](crate::Sky) lights what stands under a roof less, and ground in
+	/// the sun lights what is above it. Without
+	/// probes, or away from them, the sky is open. They do nothing without a sky,
+	/// and in the toon and print styles.
+	pub fn set_light_probes(&mut self, probes: Option<Arc<LightProbes>>) {
+		self.light_probes = probes;
+		self.changed = true;
+	}
+
+	/// The most this scene holds.
+	#[must_use]
+	pub fn limits(&self) -> SceneLimits {
+		self.limits
 	}
 
 	/// Applies a batch of ops, sanitizing each first.
@@ -854,16 +1079,7 @@ impl World {
 		match result {
 			Ok(asset) => {
 				let clips = asset.clip_names().map(str::to_owned).collect();
-				let waiting = self
-					.nodes
-					.values_mut()
-					.filter_map(|node| node.instance.as_mut())
-					.filter(|instance| instance.asset_id == id && instance.asset.is_none());
-
-				for instance in waiting {
-					instance.bind(asset.clone());
-				}
-
+				self.bind_waiting(id, &asset);
 				self.assets.insert(id, Slot::Ready(asset));
 				self.push_event(Event::AssetLoaded { asset: id, clips });
 			}
@@ -874,6 +1090,31 @@ impl World {
 		}
 
 		self.changed = true;
+	}
+
+	/// Gives `asset` to the nodes that were spawned before it had loaded.
+	fn bind_waiting(&mut self, id: AssetId, asset: &Arc<Asset>) {
+		if self.waiting == 0 {
+			return;
+		}
+
+		let mut bound = Vec::new();
+
+		for (node, instance) in &mut self.nodes {
+			if let Some(instance) = &mut instance.instance
+				&& instance.asset_id == id
+				&& instance.asset.is_none()
+			{
+				instance.bind(Arc::clone(asset));
+				bound.push(*node);
+			}
+		}
+
+		self.waiting -= bound.len();
+
+		for node in bound {
+			self.stir(node);
+		}
 	}
 
 	/// Takes the events waiting for the guest, oldest first.
@@ -900,18 +1141,75 @@ impl World {
 		self.settings.backdrop
 	}
 
+	/// Whether the scene has point, spot, or area lights. Only
+	/// [`RenderTier::Modern`](crate::RenderTier::Modern) draws them.
+	#[must_use]
+	pub fn has_punctual_lights(&self) -> bool {
+		!self.settings.punctual_lights.is_empty()
+	}
+
 	/// How many events were dropped because the guest did not take them.
 	pub fn dropped_events(&self) -> u64 {
 		self.dropped_events
 	}
 
+	/// How many of the nodes that are shown have a model that is still loading.
+	pub(crate) fn loading(&self) -> u32 {
+		if self.waiting == 0 {
+			return 0;
+		}
+
+		let is_loading = |instance: &Instance| {
+			instance.asset.is_none()
+				&& matches!(self.assets.get(&instance.asset_id), Some(Slot::Loading))
+		};
+		let shown = self.nodes.values().filter(|node| !node.hidden);
+		shown
+			.filter(|node| node.instance.as_ref().is_some_and(is_loading))
+			.count() as u32
+	}
+
 	/// Whether the scene needs drawing again: it changed since the last
 	/// [`World::advance`], or something in it is animating or easing.
 	pub fn needs_frame(&self) -> bool {
+		self.lingers || self.cuts || self.has_changed()
+	}
+
+	/// Has the renderer start its next picture without the ones before it, as
+	/// `Renderer::cut` does. It is for a host that has the scene at hand and not
+	/// what draws it.
+	pub fn cut(&mut self) {
+		self.cuts = true;
+	}
+
+	/// Whether the next picture is the first one after a cut, which counts once.
+	#[cfg(feature = "renderer")]
+	pub(crate) fn take_cut(&mut self) -> bool {
+		std::mem::take(&mut self.cuts)
+	}
+
+	/// Whether it changed since the last [`World::advance`], or time moves something
+	/// in it.
+	pub(crate) fn has_changed(&self) -> bool {
+		// Everything that time moves is stirring.
 		self.changed
-			|| self.nodes.values().any(|node| {
-				node.ease.is_some() || node.instance.as_ref().is_some_and(Instance::is_moving)
-			})
+			|| self
+				.stirring
+				.iter()
+				.any(|id| self.nodes.get(id).is_some_and(Node::is_moving))
+	}
+
+	/// Asks for another frame, though nothing in the scene changed.
+	#[cfg(feature = "renderer")]
+	pub(crate) fn ask_for_frame(&mut self) {
+		self.changed = true;
+	}
+
+	/// Asks for another frame of a scene that looks the same, which does not count
+	/// as a change.
+	#[cfg(feature = "renderer")]
+	pub(crate) fn linger(&mut self) {
+		self.lingers = true;
 	}
 
 	/// How many nodes the scene has.
@@ -936,8 +1234,186 @@ impl World {
 		self.events.push_back(event);
 	}
 
-	fn instance_mut(&mut self, node: NodeId) -> Option<&mut Instance> {
+	/// The pose the host holds `node`'s model in, at rest until it says
+	/// otherwise. Taking it asks for a frame.
+	pub(crate) fn held_pose(&mut self, node: NodeId) -> Option<&mut Pose> {
+		let instance = self.take_hold(node)?;
+		let rest = instance.rest.as_ref()?;
+
+		Some(instance.held.get_or_insert_with(|| rest.clone()))
+	}
+
+	/// The weights the host holds the morph targets of `node`'s model at, for
+	/// it to change. Taking them asks for a frame.
+	pub(crate) fn held_weights(&mut self, node: NodeId) -> Option<&mut [Option<f32>]> {
+		let instance = self.take_hold(node)?;
+		let rest = instance.rest.as_ref()?;
+		let targets = rest.weights.iter().map(Vec::len).sum();
+		instance.held_weights.resize(targets, None);
+
+		Some(&mut instance.held_weights)
+	}
+
+	pub(crate) fn drop_held_pose(&mut self, node: NodeId) {
+		self.let_go(node, |instance| instance.held.take().is_some());
+	}
+
+	pub(crate) fn drop_held_weights(&mut self, node: NodeId) {
+		self.let_go(node, |instance| {
+			let had = !instance.held_weights.is_empty();
+			instance.held_weights.clear();
+			had
+		});
+	}
+
+	/// The model at `node`, once it has loaded, for the host to change by hand.
+	/// It is worked out again in the next frame.
+	fn take_hold(&mut self, node: NodeId) -> Option<&mut Instance> {
+		self.nodes.get(&node)?.instance.as_ref()?.rest.as_ref()?;
+		self.changed = true;
+		self.stir(node);
+
 		self.nodes.get_mut(&node)?.instance.as_mut()
+	}
+
+	/// Has `node` show `asset`, or the model it was spawned with again for
+	/// `None`. Returns `false` when it has no model that has loaded.
+	pub(crate) fn turn_into(&mut self, id: NodeId, asset: Option<&Arc<Asset>>) -> bool {
+		let Some(node) = self.nodes.get_mut(&id) else {
+			return false;
+		};
+		let root = node.world;
+		let Some((instance, shown)) = node.instance.as_mut().and_then(|instance| {
+			let shown = instance.asset.clone()?;
+			Some((instance, shown))
+		}) else {
+			return false;
+		};
+		let own = instance.own.take().unwrap_or_else(|| Arc::clone(&shown));
+		let asset = asset.unwrap_or(&own);
+		instance.own = (!Arc::ptr_eq(asset, &own)).then(|| Arc::clone(&own));
+
+		if !Arc::ptr_eq(asset, &shown) {
+			instance.turn_into(asset, root);
+			self.turned.retain(|turned| turned.node != id);
+			self.turned.push(Turned {
+				node: id,
+				is_drawn: false,
+			});
+			self.changed = true;
+			self.stir(id);
+			self.redraw(id);
+		}
+
+		true
+	}
+
+	/// Asks for a copy of `asset` on the GPU, unless that was asked for already.
+	pub(crate) fn prepare(&mut self, asset: &Arc<Asset>) {
+		let known = |other: &Weak<Asset>| std::ptr::eq(other.as_ptr(), Arc::as_ptr(asset));
+
+		if !self.prepared.iter().any(known) {
+			self.prepared.push(Arc::downgrade(asset));
+			self.changed = true;
+		}
+	}
+
+	/// The models that were asked for since the last frame.
+	#[cfg(feature = "renderer")]
+	pub(crate) fn take_prepared(&mut self) -> impl Iterator<Item = Arc<Asset>> {
+		self.prepared.drain(..).filter_map(|asset| asset.upgrade())
+	}
+
+	/// The nodes that show another model than in the last frame.
+	pub(crate) fn turned(&self) -> impl Iterator<Item = (NodeId, &Arc<Asset>)> {
+		self.turned.iter().filter_map(|turned| {
+			let instance = self.nodes.get(&turned.node)?.instance.as_ref()?;
+			Some((turned.node, instance.asset.as_ref()?))
+		})
+	}
+
+	/// Forgets where the models were that something else has stood in for since
+	/// the last frame but one.
+	fn forget_turned(&mut self) {
+		let nodes = &mut self.nodes;
+		self.turned.retain_mut(|turned| {
+			let is_over = std::mem::replace(&mut turned.is_drawn, true);
+
+			if is_over
+				&& let Some(node) = nodes.get_mut(&turned.node)
+				&& let Some(instance) = &mut node.instance
+			{
+				instance.was = None;
+			}
+
+			!is_over
+		});
+	}
+
+	/// Takes what the host held from the model at `node`. `take` says whether
+	/// there was anything.
+	fn let_go(&mut self, node: NodeId, take: impl FnOnce(&mut Instance) -> bool) {
+		let shown = self.nodes.get_mut(&node);
+
+		if let Some(instance) = shown.and_then(|node| node.instance.as_mut())
+			&& take(instance)
+		{
+			self.changed = true;
+			self.stir(node);
+		}
+	}
+
+	/// Has the next [`World::advance`] work `id` out again.
+	fn stir(&mut self, id: NodeId) {
+		if let Some(node) = self.nodes.get_mut(&id)
+			&& !std::mem::replace(&mut node.listed.stirs, true)
+		{
+			self.stirring.push(id);
+		}
+
+		self.spoil(id);
+	}
+
+	/// Has the next [`World::update_transforms`] place `id`, and everything
+	/// under it, again.
+	fn spoil(&mut self, id: NodeId) {
+		if let Some(node) = self.nodes.get_mut(&id)
+			&& !std::mem::replace(&mut node.listed.stale, true)
+		{
+			self.stale.push(id);
+		}
+	}
+
+	/// Tells whoever draws the scene that `id` looks different.
+	fn redraw(&mut self, id: NodeId) {
+		if self.redraws.is_watched()
+			&& let Some(node) = self.nodes.get_mut(&id)
+			&& node.instance.is_some()
+			&& !std::mem::replace(&mut node.listed.redraw, true)
+		{
+			self.redraws.push(id, self.nodes.len() * 2 + 1024);
+		}
+	}
+
+	/// Puts the nodes that may look different since `viewer` last asked in
+	/// `changed`, those that are gone included. Returns `false` when `viewer`
+	/// has to look at every node instead.
+	pub(crate) fn take_redraws(&mut self, viewer: &mut Viewer, changed: &mut Vec<NodeId>) -> bool {
+		if !self.redraws.take(viewer, changed) {
+			for node in self.nodes.values_mut() {
+				node.listed.redraw = false;
+			}
+
+			return false;
+		}
+
+		for id in changed {
+			if let Some(node) = self.nodes.get_mut(id) {
+				node.listed.redraw = false;
+			}
+		}
+
+		true
 	}
 
 	/// Whether `node` is `ancestor` or under it.
@@ -958,13 +1434,8 @@ impl World {
 	fn detach(&mut self, id: NodeId) {
 		let parent = self.nodes.get(&id).and_then(|node| node.parent);
 
-		match parent {
-			Some(parent) => {
-				if let Some(parent) = self.nodes.get_mut(&parent) {
-					parent.children.retain(|child| *child != id);
-				}
-			}
-			None => self.roots.retain(|root| *root != id),
+		if let Some(parent) = parent.and_then(|parent| self.nodes.get_mut(&parent)) {
+			parent.children.retain(|child| *child != id);
 		}
 	}
 
@@ -974,9 +1445,8 @@ impl World {
 			node.bone = bone;
 		}
 
-		match parent.and_then(|parent| self.nodes.get_mut(&parent)) {
-			Some(parent) => parent.children.push(id),
-			None => self.roots.push(id),
+		if let Some(parent) = parent.and_then(|parent| self.nodes.get_mut(&parent)) {
+			parent.children.push(id);
 		}
 	}
 
@@ -991,7 +1461,7 @@ impl World {
 			Some(format!(
 				"{path:?} is not a relative path inside the app's assets"
 			))
-		} else if self.assets.len() >= MAX_ASSETS {
+		} else if self.assets.len() >= self.limits.assets {
 			Some("the scene already refers to the most assets it may".to_owned())
 		} else {
 			None
@@ -1008,7 +1478,7 @@ impl World {
 	}
 
 	fn spawn(&mut self, node: NodeId, asset: Option<AssetId>, parent: Option<NodeId>) {
-		if self.nodes.contains_key(&node) || self.nodes.len() >= MAX_NODES {
+		if self.nodes.contains_key(&node) || self.nodes.len() >= self.limits.nodes {
 			return;
 		}
 
@@ -1020,6 +1490,7 @@ impl World {
 
 			instance
 		});
+		self.waiting += usize::from(instance.as_ref().is_some_and(|it| it.asset.is_none()));
 		self.nodes.insert(
 			node,
 			Node {
@@ -1033,10 +1504,14 @@ impl World {
 				instance,
 				world: Mat4::IDENTITY,
 				hidden: false,
+				listed: Listed::default(),
+				settled: 0,
 			},
 		);
 		let parent = parent.filter(|parent| self.nodes.contains_key(parent) && *parent != node);
 		self.adopt(node, parent, None);
+		self.stir(node);
+		self.redraw(node);
 	}
 
 	fn remove(&mut self, id: NodeId) {
@@ -1048,8 +1523,14 @@ impl World {
 		let mut stack = vec![id];
 
 		while let Some(id) = stack.pop() {
-			if let Some(node) = self.nodes.remove(&id) {
-				stack.extend(node.children);
+			let Some(node) = self.nodes.remove(&id) else {
+				continue;
+			};
+			self.waiting -= usize::from(node.is_waiting());
+			stack.extend(node.children);
+
+			if self.redraws.is_watched() {
+				self.redraws.push(id, self.nodes.len() * 2 + 1024);
 			}
 		}
 	}
@@ -1069,25 +1550,31 @@ impl World {
 				parent,
 			} => self.spawn(node, asset, parent),
 			Op::Remove { node } => self.remove(node),
-			Op::SetTransform { node, transform } => {
-				if let Some(node) = self.nodes.get_mut(&node) {
+			Op::SetTransform {
+				node: id,
+				transform,
+			} => {
+				if let Some(node) = self.nodes.get_mut(&id) {
 					node.transform = transform;
 					node.ease = None;
+					self.spoil(id);
 				}
 			}
 			Op::EaseTransform {
-				node,
+				node: id,
 				transform,
 				seconds,
 				easing,
 			} => {
-				if let Some(node) = self.nodes.get_mut(&node) {
+				if let Some(node) = self.nodes.get_mut(&id) {
 					node.ease_to(transform, seconds, easing);
+					self.stir(id);
 				}
 			}
-			Op::SetVisible { node, visible } => {
-				if let Some(node) = self.nodes.get_mut(&node) {
+			Op::SetVisible { node: id, visible } => {
+				if let Some(node) = self.nodes.get_mut(&id) {
 					node.visible = visible;
+					self.spoil(id);
 				}
 			}
 			Op::SetPartVisible {
@@ -1121,6 +1608,11 @@ impl World {
 			Op::SetBlend { node, part, blend } => {
 				self.with_instance(node, |instance| instance.set_blend(part, blend));
 			}
+			Op::SetWetness {
+				node,
+				part,
+				wetness,
+			} => self.with_instance(node, |instance| instance.set_wetness(part, wetness)),
 			Op::SetStyle(style) => self.settings.style = style,
 			Op::SetInk { node, part, ink } => {
 				self.with_instance(node, |instance| instance.set_ink(part, ink));
@@ -1176,13 +1668,20 @@ impl World {
 			Op::SetPunctualLights(lights) => self.settings.punctual_lights = lights,
 			Op::SetShadows(cfg) => self.settings.shadows = cfg,
 			Op::SetEnvironmentProbe(probe) => self.settings.environment_probe = probe,
+			Op::SetSky(sky) => self.settings.sky = sky,
 		}
 	}
 
 	/// Runs `change` on the model instance at `node`, if there is one.
 	fn with_instance(&mut self, node: NodeId, change: impl FnOnce(&mut Instance)) {
-		if let Some(instance) = self.instance_mut(node) {
+		if let Some(instance) = self
+			.nodes
+			.get_mut(&node)
+			.and_then(|node| node.instance.as_mut())
+		{
 			change(instance);
+			self.stir(node);
+			self.redraw(node);
 		}
 	}
 
@@ -1203,6 +1702,8 @@ impl World {
 		if let Some(node) = self.nodes.get_mut(&node) {
 			node.attached = true;
 		}
+
+		self.spoil(node);
 	}
 
 	/// Casts a ray from the camera through a point of the view.
@@ -1254,8 +1755,53 @@ impl World {
 		crate::raycast::raycast(self, origin, direction, max_distance)
 	}
 
+	/// How much of the picture's height something takes that is `size` high, in
+	/// `node`'s own units, and stands where `node` does. Zero when there is no
+	/// such node.
+	#[must_use]
+	pub fn share_of_view(&self, node: NodeId, size: f32) -> f32 {
+		self.share(node, size, |_| Vec3::ZERO)
+	}
+
+	/// How much of the picture's height a model at `node` takes that is `height`
+	/// high, in its own units, as large as it is where it is closest to the
+	/// camera: a face, for a camera in front of that. Zero when there is no such
+	/// node.
+	#[must_use]
+	pub fn share_of_model(&self, node: NodeId, height: f32) -> f32 {
+		self.share(node, height, |eye| {
+			Vec3::Y * eye.y.clamp(0.0, height.max(0.0))
+		})
+	}
+
+	/// [`Self::share_of_view`] for something at the point of the node that `at`
+	/// gives for a camera at a point of the node.
+	fn share(&self, node: NodeId, size: f32, at: impl FnOnce(Vec3) -> Vec3) -> f32 {
+		let Some(node) = self.nodes.get(&node) else {
+			return 0.0;
+		};
+		// One that moved is drawn there, and not where it was last.
+		let place = match node.parent {
+			None if node.listed.stale => local_matrix(&node.transform),
+			_ => node.world,
+		};
+		let (view, projection) = self.camera.matrices(self.aspect);
+		let to_view = view * place;
+		let height = place.y_axis.truncate().length() * size;
+		// A parallel projection shows everything as large as it is.
+		let away = if projection.w_axis.w == 0.0 {
+			let eye = to_view.inverse().w_axis.truncate();
+			let eye = if eye.is_finite() { eye } else { Vec3::ZERO };
+			to_view.transform_point3(at(eye)).length()
+		} else {
+			1.0
+		};
+
+		height * projection.y_axis.y.abs() / (2.0 * away.max(1.0e-3))
+	}
+
 	/// Moves time forward by `elapsed` seconds: advances every clip and
-	/// recomputes every transform.
+	/// brings every transform up to date. What stands still costs nothing.
 	pub fn advance(&mut self, elapsed: f32) {
 		let elapsed = if elapsed.is_finite() {
 			elapsed.clamp(0.0, 0.25)
@@ -1263,9 +1809,21 @@ impl World {
 			0.0
 		};
 
+		self.forget_turned();
 		let mut finished = Vec::new();
+		let mut stirring = std::mem::take(&mut self.stirring);
+		stirring.retain(|id| {
+			let Some(node) = self.nodes.get_mut(id) else {
+				return false;
+			};
 
-		for (id, node) in &mut self.nodes {
+			// Removed and spawned again, a node can be listed twice.
+			if !std::mem::take(&mut node.listed.stirs) {
+				return false;
+			}
+
+			let was_moving = node.is_moving();
+
 			if let Some(ease) = &mut node.ease {
 				let (transform, arrived) = ease.advance(elapsed);
 				node.transform = transform;
@@ -1280,8 +1838,20 @@ impl World {
 					finished.push(Event::AnimationFinished { node: *id, clip });
 				}
 			}
+
+			// Once more after it stops, for the pose it comes to rest in.
+			let goes_on = was_moving || node.is_moving();
+			self.spoil(*id);
+			goes_on
+		});
+
+		for id in &stirring {
+			if let Some(node) = self.nodes.get_mut(id) {
+				node.listed.stirs = true;
+			}
 		}
 
+		self.stirring = stirring;
 		finished.sort_by_key(|event| match event {
 			Event::AnimationFinished { node, .. } => *node,
 			_ => NodeId(0),
@@ -1294,56 +1864,118 @@ impl World {
 		self.update_transforms();
 		self.time += f64::from(elapsed);
 		self.changed = false;
+		self.lingers = false;
 	}
 
-	/// Recomputes every node's and part's world matrix from the current
-	/// transforms and poses.
+	/// Recomputes the world matrices of the nodes and parts that are out of
+	/// date, from the current transforms and poses.
 	pub(crate) fn update_transforms(&mut self) {
-		let mut stack: Vec<(NodeId, Mat4, bool)> = self
-			.roots
-			.iter()
-			.rev()
-			.map(|root| (*root, Mat4::IDENTITY, false))
-			.collect();
+		self.updates += 1;
+		let mut stale = std::mem::take(&mut self.stale);
 
-		while let Some((id, parent_world, parent_hidden)) = stack.pop() {
-			let Some(node) = self.nodes.get(&id) else {
-				continue;
-			};
-			let local = Mat4::from_scale_rotation_translation(
-				Vec3::from(node.transform.scale),
-				Quat::from_array(node.transform.rotation),
-				Vec3::from(node.transform.translation),
-			);
-			let world = parent_world * local;
-			let hidden = parent_hidden || !node.visible;
-			let children = node.children.clone();
-
-			let node = self.nodes.get_mut(&id).expect("the node exists");
-			node.world = world;
-			node.hidden = hidden;
-
-			if let Some(instance) = &mut node.instance {
-				instance.update_world(world);
-			}
-
-			for child in children.into_iter().rev() {
-				let bone = self
-					.nodes
-					.get(&child)
-					.and_then(|child| child.bone.as_deref());
-				let base = bone
-					.and_then(|bone| {
-						let instance = self.nodes.get(&id)?.instance.as_ref()?;
-						let asset = instance.asset.as_ref()?;
-						let part = asset.node_named(bone)?;
-						let hidden = instance.hidden.get(part).copied().unwrap_or(false);
-						Some((instance.world[part], hidden))
-					})
-					.unwrap_or((world, false));
-				stack.push((child, base.0, hidden || base.1));
+		for id in stale.drain(..) {
+			if self.nodes.get(&id).is_some_and(|node| node.listed.stale) {
+				let highest = self.highest_stale(id);
+				self.place(highest);
 			}
 		}
+
+		self.stale = stale;
+	}
+
+	/// The highest stale node at or above `id`.
+	fn highest_stale(&mut self, id: NodeId) -> NodeId {
+		let mut highest = id;
+		let mut current = id;
+
+		while let Some(parent) = self.nodes.get(&current).and_then(|node| node.parent) {
+			let Some(node) = self.nodes.get(&parent) else {
+				break;
+			};
+
+			#[cfg(test)]
+			{
+				self.climbed += 1;
+			}
+
+			if node.settled == self.updates {
+				break;
+			}
+
+			if node.listed.stale {
+				highest = parent;
+			}
+
+			current = parent;
+		}
+
+		// So that the next one under any of these stops here.
+		let mut current = highest;
+
+		while let Some(parent) = self.nodes.get(&current).and_then(|node| node.parent) {
+			let Some(node) = self.nodes.get_mut(&parent) else {
+				break;
+			};
+
+			if std::mem::replace(&mut node.settled, self.updates) == self.updates {
+				break;
+			}
+
+			current = parent;
+		}
+
+		highest
+	}
+
+	/// What `child` is placed from: the part of its parent it follows, or the
+	/// parent itself.
+	fn base(&self, child: &Node) -> (Mat4, bool) {
+		let Some(parent) = child.parent.and_then(|parent| self.nodes.get(&parent)) else {
+			return (Mat4::IDENTITY, false);
+		};
+		let part = child.bone.as_deref().and_then(|bone| {
+			let instance = parent.instance.as_ref()?;
+			let part = instance.asset.as_ref()?.node_named(bone)?;
+			let hidden = instance.hidden.get(part).copied().unwrap_or(false);
+			Some((instance.world[part], hidden))
+		});
+		let (world, hidden) = part.unwrap_or((parent.world, false));
+		(world, parent.hidden || hidden)
+	}
+
+	/// Computes the world matrices of `id` and of everything under it, from its
+	/// parent's.
+	fn place(&mut self, id: NodeId) {
+		let mut below = std::mem::take(&mut self.below);
+
+		if let Some(node) = self.nodes.get(&id) {
+			let (world, hidden) = self.base(node);
+			below.push((id, world, hidden));
+		}
+
+		while let Some((id, parent_world, parent_hidden)) = below.pop() {
+			let Some(node) = self.nodes.get_mut(&id) else {
+				continue;
+			};
+			node.world = parent_world * local_matrix(&node.transform);
+			node.hidden = parent_hidden || !node.visible;
+			node.listed.stale = false;
+
+			if let Some(instance) = &mut node.instance {
+				instance.update_world(node.world);
+			}
+
+			if let Some(node) = self.nodes.get(&id) {
+				below.extend(node.children.iter().filter_map(|id| {
+					let (world, hidden) = self.base(self.nodes.get(id)?);
+					Some((*id, world, hidden))
+				}));
+			}
+
+			self.redraw(id);
+		}
+
+		self.below = below;
 	}
 }
 
@@ -1351,6 +1983,7 @@ impl World {
 mod tests {
 	use super::*;
 	use crate::asset::AssetNode;
+	use crate::dice::Dice;
 
 	/// A model whose `root` holds `body` and `head`, with `hat` on the head.
 	fn figure() -> Arc<Asset> {
@@ -1386,6 +2019,388 @@ mod tests {
 
 	fn lines(instance: &Instance) -> Vec<PartInk> {
 		instance.overrides.iter().map(|part| part.ink).collect()
+	}
+
+	/// A scene with `count` nodes at its root.
+	fn crowd(count: u32) -> World {
+		let mut world = World::with_limits(SceneLimits {
+			nodes: usize::MAX,
+			assets: 0,
+		});
+		world.apply((0..count).map(|node| spawn_at_root(NodeId(node))));
+		world
+	}
+
+	fn spawn_at_root(node: NodeId) -> Op {
+		Op::Spawn {
+			node,
+			asset: None,
+			parent: None,
+		}
+	}
+
+	/// How long `count` removals take in one batch, at best.
+	fn removal_time(count: u32) -> std::time::Duration {
+		(0..5)
+			.map(|_| {
+				let mut world = crowd(count);
+				let started = std::time::Instant::now();
+				// The first node goes last, so every search is as long as it
+				// can be.
+				world.apply(
+					(0..count)
+						.rev()
+						.map(|node| Op::Remove { node: NodeId(node) }),
+				);
+				let took = started.elapsed();
+				assert_eq!(world.node_count(), 0);
+				took
+			})
+			.min()
+			.unwrap()
+	}
+
+	#[test]
+	fn removing_eight_times_as_many_nodes_takes_about_eight_times_as_long() {
+		let (few, many) = (removal_time(1_000), removal_time(8_000));
+		let ratio = many.as_secs_f64() / few.as_secs_f64();
+		assert!(
+			ratio < 24.0,
+			"{ratio:.1} times as long: {few:?} then {many:?}"
+		);
+	}
+
+	/// What a host does by hand to the model at a node: holds its head to one
+	/// side, gives it a face, or lets go of either.
+	fn hold(scene: &mut World, held: Option<(NodeId, u32)>) {
+		let Some((node, what)) = held else {
+			return;
+		};
+
+		match what {
+			0 => scene.release_model(node),
+			1 => scene.release_shapes(node),
+			2 | 3 => {
+				scene.shape_model(node, [(1, what as f32 * 0.25)]);
+			}
+			aside => {
+				let turned = crate::PartPose {
+					translation: Vec3::X * aside as f32,
+					rotation: Quat::IDENTITY,
+					scale: Vec3::ONE,
+				};
+				scene.pose_model(node, [(2, turned)]);
+			}
+		}
+	}
+
+	/// The figure with a face, and one clip, which moves its head.
+	fn nodding_figure() -> Arc<Asset> {
+		let mut asset = Arc::unwrap_or_clone(figure());
+		asset.meshes.push(crate::asset::Mesh {
+			primitives: Vec::new(),
+			target_names: ["smile", "blink"].map(str::to_owned).to_vec(),
+			weights: vec![0.0; 2],
+		});
+		asset.nodes[2].mesh = Some(0);
+		asset.clips.push(crate::asset::Clip {
+			labels: Vec::new(),
+			name: "nod".to_owned(),
+			duration: 0.5,
+			channels: vec![crate::asset::Channel {
+				node: 2,
+				path: crate::asset::ChannelPath::Translation,
+				interpolation: crate::asset::Interpolation::Linear,
+				times: vec![0.0, 0.5],
+				values: vec![0.0, 0.0, 0.0, 0.0, 3.0, 0.0],
+				width: 3,
+			}],
+		});
+		Arc::new(asset)
+	}
+
+	impl Dice {
+		fn node(&mut self) -> NodeId {
+			NodeId(self.roll(12))
+		}
+
+		fn place(&mut self) -> Transform {
+			Transform {
+				translation: [0.0; 3].map(|_| self.roll(5) as f32),
+				rotation: Quat::from_rotation_y(self.roll(6) as f32).to_array(),
+				scale: [1.0 + self.roll(2) as f32; 3],
+			}
+		}
+
+		/// Something a guest or a game may ask of a small scene.
+		fn op(&mut self) -> Op {
+			let node = self.node();
+			let part = ["body", "head", "none"][self.roll(3) as usize].to_owned();
+			let seconds = self.roll(3) as f32 * 0.1;
+
+			match self.roll(17) {
+				0..4 => Op::Spawn {
+					node,
+					asset: (self.roll(4) > 0).then_some(AssetId(self.roll(2))),
+					parent: (self.roll(2) > 0).then(|| self.node()),
+				},
+				4 => Op::Remove { node },
+				5 | 6 => Op::SetTransform {
+					node,
+					transform: self.place(),
+				},
+				7 | 8 => Op::EaseTransform {
+					node,
+					transform: self.place(),
+					seconds,
+					easing: Easing::Linear,
+				},
+				9 => Op::SetVisible {
+					node,
+					visible: self.roll(2) > 0,
+				},
+				10 => Op::Attach {
+					node,
+					target: self.node(),
+					bone: part,
+				},
+				11 => Op::SetPartVisible {
+					node,
+					part,
+					visible: self.roll(2) > 0,
+				},
+				12 => Op::SetPartOffset {
+					node,
+					part,
+					offset: self.place(),
+					seconds,
+				},
+				13 => {
+					let play = Play::new("nod").fade(seconds);
+					let plays = [play.clone(), play.once()];
+					let play = plays[self.roll(2) as usize].clone();
+					Op::Play { node, play }
+				}
+				14 => Op::Stop {
+					node,
+					fade: seconds,
+				},
+				15 => Op::SetMorphWeight {
+					node,
+					part: None,
+					target: "smile".to_owned(),
+					weight: self.roll(3) as f32 * 0.5,
+				},
+				_ => Op::SetShadow {
+					node,
+					cast: self.roll(2) > 0,
+				},
+			}
+		}
+	}
+
+	/// All that a renderer reads of one node.
+	fn looks(node: &Node) -> String {
+		let instance = node.instance.as_ref().map(|instance| {
+			(
+				&instance.world,
+				&instance.hidden,
+				instance.pose.as_ref().map(|pose| &pose.weights),
+				instance.asset.is_some(),
+				instance.cast_shadow,
+			)
+		});
+		format!("{} {} {instance:?}", node.world, node.hidden)
+	}
+
+	fn scene_looks(world: &World) -> BTreeMap<NodeId, String> {
+		let nodes = world.nodes.iter();
+		nodes.map(|(id, node)| (*id, looks(node))).collect()
+	}
+
+	/// A scene that follows what changes and one that works out everything in
+	/// every frame, with a viewer of the first.
+	struct Twins {
+		follows: World,
+		starts_over: World,
+		viewer: Viewer,
+		/// What the viewer heard of last.
+		changed: Vec<NodeId>,
+		/// How the first looked when the viewer last asked.
+		seen: BTreeMap<NodeId, String>,
+		/// How often the viewer has asked.
+		asked: u32,
+	}
+
+	impl Twins {
+		fn new(asset: &Arc<Asset>) -> Self {
+			let [follows, starts_over] = [(); 2].map(|()| {
+				let mut scene = World::new();
+				scene.apply([0, 1].map(|asset| Op::LoadAsset {
+					asset: AssetId(asset),
+					path: "figure.glb".to_owned(),
+				}));
+				scene.asset_loaded(AssetId(0), Ok(Arc::clone(asset)));
+				scene
+			});
+
+			Self {
+				follows,
+				starts_over,
+				viewer: Viewer::default(),
+				changed: Vec::new(),
+				seen: BTreeMap::new(),
+				asked: 0,
+			}
+		}
+
+		fn for_each(&mut self, change: impl Fn(&mut World)) {
+			change(&mut self.follows);
+			change(&mut self.starts_over);
+		}
+
+		/// `moment` says when, should they differ.
+		fn assert_same(&mut self, elapsed: f32, moment: &str) {
+			let all: Vec<NodeId> = self.starts_over.nodes.keys().copied().collect();
+
+			for id in all {
+				self.starts_over.stir(id);
+			}
+
+			self.for_each(|scene| scene.advance(elapsed));
+			let (follows, starts_over) = (&mut self.follows, &mut self.starts_over);
+			assert_eq!(scene_looks(follows), scene_looks(starts_over), "{moment}");
+			assert_eq!(follows.take_events(), starts_over.take_events(), "{moment}");
+			let nodes = follows.nodes.values();
+			let waiting = nodes.filter(|node| node.is_waiting()).count();
+			assert_eq!(follows.waiting, waiting, "{moment}");
+		}
+
+		/// Has the viewer ask, who should hear of each node that looks different.
+		fn assert_heard(&mut self, moment: &str) {
+			let hears = self
+				.follows
+				.take_redraws(&mut self.viewer, &mut self.changed);
+			assert_eq!(hears, self.asked > 0, "{moment}");
+			self.asked += 1;
+			let looks = scene_looks(&self.follows);
+			let seen = std::mem::replace(&mut self.seen, looks);
+
+			if !hears {
+				return;
+			}
+
+			for (id, node) in &self.follows.nodes {
+				let is_new = node.instance.is_some() && self.seen.get(id) != seen.get(id);
+				assert!(
+					!is_new || self.changed.contains(id),
+					"{moment}: {id:?} changed unheard"
+				);
+			}
+		}
+	}
+
+	fn follow_changes(seed: u64, asset: &Arc<Asset>) {
+		let mut dice = Dice::new(seed);
+		let mut twins = Twins::new(asset);
+
+		for frame in 0..80 {
+			let moment = format!("seed {seed}, frame {frame}");
+			// Now and then nothing happens for a while.
+			let most = if frame % 20 > 12 { 1 } else { 5 };
+			let ops: Vec<Op> = (0..dice.roll(most)).map(|_| dice.op()).collect();
+			let elapsed = dice.roll(3) as f32 * 0.05;
+			// A host may pose or shape a model itself, in a call and not an op.
+			let held = (dice.roll(8) == 0).then(|| (dice.node(), dice.roll(7)));
+			twins.for_each(|scene| {
+				scene.apply(ops.iter().cloned());
+				hold(scene, held);
+			});
+
+			if frame == 30 {
+				twins.for_each(|scene| scene.asset_loaded(AssetId(1), Ok(Arc::clone(asset))));
+			}
+
+			twins.assert_same(elapsed, &moment);
+
+			// Not in every frame, so what it hears adds up.
+			if dice.roll(3) > 0 {
+				twins.assert_heard(&moment);
+			}
+		}
+
+		assert!(twins.asked > 10);
+	}
+
+	#[test]
+	fn following_changes_gives_what_starting_over_gives() {
+		let asset = nodding_figure();
+
+		for seed in 1..=60 {
+			follow_changes(seed, &asset);
+		}
+	}
+
+	#[test]
+	fn a_scene_that_stands_still_is_left_alone() {
+		let mut world = crowd(100);
+		world.apply([Op::EaseTransform {
+			node: NodeId(3),
+			transform: Transform::from_translation(1.0, 0.0, 0.0),
+			seconds: 0.1,
+			easing: Easing::Linear,
+		}]);
+		assert!(world.needs_frame());
+		world.advance(0.05);
+		assert_eq!(world.stirring, [NodeId(3)]);
+		assert!(world.needs_frame());
+		world.advance(0.05);
+		assert_eq!(world.stirring, [NodeId(3)], "it settles");
+		assert!(!world.needs_frame());
+		world.advance(0.05);
+		assert!(world.stirring.is_empty());
+
+		// A place is all that this changes, so there is nothing to advance.
+		world.apply([Op::SetTransform {
+			node: NodeId(5),
+			transform: Transform::from_translation(2.0, 0.0, 0.0),
+		}]);
+		assert!(world.stirring.is_empty());
+		assert_eq!(world.stale, [NodeId(5)]);
+		world.advance(0.05);
+		assert!(world.stale.is_empty());
+		assert_eq!(world.nodes[&NodeId(5)].world.w_axis.x, 2.0);
+	}
+
+	/// Deep trees whose leaves all move climb to the top once, not once each.
+	#[test]
+	fn a_deep_tree_is_placed_in_one_pass() {
+		const DEPTH: u32 = 2_000;
+		let mut world = World::with_limits(SceneLimits {
+			nodes: usize::MAX,
+			assets: 0,
+		});
+		let node = |id: u32| NodeId(id);
+		world.apply((0..DEPTH).map(|id| Op::Spawn {
+			node: node(id),
+			asset: None,
+			parent: id.checked_sub(1).map(node),
+		}));
+		world.apply((0..DEPTH).map(|leaf| Op::Spawn {
+			node: node(DEPTH + leaf),
+			asset: None,
+			parent: Some(node(DEPTH - 1)),
+		}));
+		world.advance(0.0);
+
+		world.apply((0..DEPTH).map(|leaf| Op::SetTransform {
+			node: node(DEPTH + leaf),
+			transform: Transform::from_translation(1.0, 0.0, 0.0),
+		}));
+		world.climbed = 0;
+		world.advance(0.0);
+		assert_eq!(world.nodes[&node(2 * DEPTH - 1)].world.w_axis.x, 1.0);
+		assert_eq!(world.climbed, 2 * DEPTH - 1);
 	}
 
 	#[test]

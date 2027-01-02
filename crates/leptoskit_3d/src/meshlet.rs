@@ -14,7 +14,7 @@ pub const MESHLET_MAX_VERTICES: usize = 64;
 pub const MESHLET_MAX_TRIANGLES: usize = 124;
 
 /// Raw WGSL source for the GPU meshlet culling & Hi-Z pyramid shader (validated
-/// across SPIR-V, MSL, and HLSL in `tests/shaders.rs`).
+/// across SPIR-V, MSL, and HLSL in `src/shader/tests.rs`).
 #[must_use]
 pub const fn cull_hiz_shader_source() -> &'static str {
 	include_str!("cull_hiz.wgsl")
@@ -83,6 +83,7 @@ impl MeshletMesh {
 	/// and builds up to `max_lods` hierarchical DAG LOD levels.
 	#[must_use]
 	pub fn from_asset(asset: &crate::Asset, max_lods: u32) -> Self {
+		let asset = asset.whole();
 		let positions: Vec<Vec3> = asset
 			.vertices
 			.iter()

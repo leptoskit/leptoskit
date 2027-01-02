@@ -102,7 +102,7 @@ fn rect_of(rect: &ScreenRect) -> Rect {
 	Rect::new(rect.x, rect.y, rect.width, rect.height)
 }
 
-fn color(bytes: [u8; 4]) -> Color {
+pub(crate) fn color(bytes: [u8; 4]) -> Color {
 	Color::rgba8(bytes[0], bytes[1], bytes[2], bytes[3])
 }
 

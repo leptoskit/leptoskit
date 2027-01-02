@@ -1,0 +1,12 @@
+#:schema https://leptoskit.dev/schemas/leptoskit.v0.schema.json
+
+schema_version = 0
+
+# `leptoskit dev --platform web` here serves the carousel in the browser: the
+# library's Wasm client, built with `csr` and started by `web/index.html`.
+[app]
+name = "carousel_web"
+
+[build]
+client_package = "carousel"
+features = ["csr"]

@@ -794,7 +794,16 @@ fn renderers_on_one_device_share_uploaded_assets() {
 	draw(&mut first);
 	draw(&mut second);
 	assert_eq!(gpu.uploaded_assets(), 1, "drawing again uploads nothing");
-	drop((first, second, asset));
+
+	let next = Arc::new(Asset::from_slice(&fixture::rig()).unwrap());
+	first.world_mut().prepare_model(&next);
+	draw(&mut first);
+	assert_eq!(gpu.uploaded_assets(), 2, "one is ready that nothing shows");
+	first.world_mut().swap_model(NodeId(1), &next);
+	draw(&mut first);
+	assert_eq!(gpu.uploaded_assets(), 2);
+
+	drop((first, second, asset, next));
 	assert_eq!(gpu.uploaded_assets(), 0, "a copy no scene holds is let go");
 }
 
@@ -3957,7 +3966,20 @@ fn single_pass_multiview_matches_two_pass_stereo_and_exports_depth() {
 		.world_mut()
 		.apply([style(Shading::Pbr, Some(red_ink(2.0)))]);
 	renderer.advance(0.0);
+	check_multiview(gpu, &mut renderer, 0.0);
 
+	// A sky has nothing to hold the eyes together: each works out where its own
+	// pixels look.
+	renderer.world_mut().apply([
+		Op::SetSky(Some(Sky::default())),
+		Op::SetBackdrop(Backdrop::Sky),
+	]);
+	check_multiview(gpu, &mut renderer, 0.1);
+}
+
+/// Draws the scene for two eyes in one pass and in two, and compares them. The
+/// right eye is turned by `turn` radians.
+fn check_multiview(gpu: &Gpu, renderer: &mut Renderer, turn: f32) {
 	let projection = glam::camera::rh::proj::directx::perspective(0.8, 1.0, 0.1, 50.0);
 	let views = [
 		ViewParams {
@@ -3966,7 +3988,7 @@ fn single_pass_multiview_matches_two_pass_stereo_and_exports_depth() {
 			viewport: [0.0, 0.0, SIZE as f32, SIZE as f32],
 		},
 		ViewParams {
-			view: Mat4::from_translation(Vec3::new(-0.4, 0.0, -3.5)),
+			view: Mat4::from_rotation_y(turn) * Mat4::from_translation(Vec3::new(-0.4, 0.0, -3.5)),
 			projection,
 			viewport: [0.0, 0.0, SIZE as f32, SIZE as f32],
 		},
@@ -4218,6 +4240,83 @@ fn clustered_forward_plus_point_and_spot_lights_illuminate_distinct_regions() {
 	);
 }
 
+/// The scene's own pass comes last, and a copy of the timestamps recorded
+/// beside it used to run before it ended, so it read as no time at all.
+#[test]
+fn every_pass_of_a_timed_frame_reports_how_long_it_took() {
+	let Some(gpu) = gpu() else { return };
+
+	if !gpu
+		.device()
+		.features()
+		.contains(wgpu::Features::TIMESTAMP_QUERY)
+	{
+		return;
+	}
+
+	let mut renderer = renderer(gpu);
+	spawn(&mut renderer, 1, 1, &fixture::lit_sphere(64, None));
+	renderer.world_mut().apply([Op::SetShadows(ShadowConfig {
+		enabled: true,
+		..ShadowConfig::default()
+	})]);
+	let texture = renderer.offscreen(1024, 1024).unwrap();
+	let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+	let target = RenderTarget::new(&view, wgpu::TextureFormat::Rgba8Unorm, 1024, 1024);
+	let assert_timed = |passes: &[PassTiming]| {
+		assert!(passes.len() > 1, "{passes:?}");
+		assert!(
+			passes.iter().all(|pass| pass.duration_ms > 0.0),
+			"{passes:?}"
+		);
+	};
+
+	// Its shadow maps are only drawn in a frame in which it has moved.
+	let step = |renderer: &mut Renderer, frame: u8| {
+		renderer.world_mut().apply([Op::SetTransform {
+			node: NodeId(1),
+			transform: Transform::from_translation(f32::from(frame) * 0.001, 0.0, 0.0),
+		}]);
+		renderer.advance(0.0);
+	};
+
+	renderer.set_gpu_profiling(true);
+
+	for frame in 0..8 {
+		step(&mut renderer, frame);
+		renderer.render(&target).unwrap();
+		assert_timed(&renderer.last_frame_profile().gpu_timings);
+	}
+
+	assert!(renderer.set_gpu_timing(true));
+	let mut measured: Vec<u64> = Vec::new();
+
+	for frame in 8..72 {
+		step(&mut renderer, frame);
+		renderer.render(&target).unwrap();
+		let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
+
+		// The same measurement is there until the next one comes back.
+		if let Some(time) = renderer.gpu_time()
+			&& measured.last() != Some(&time.frame)
+		{
+			assert!(time.duration > std::time::Duration::ZERO);
+			assert_timed(&renderer.last_frame_profile().gpu_timings);
+			assert!(time.frame <= renderer.frames(), "{time:?} is yet to come");
+			measured.push(time.frame);
+		}
+	}
+
+	assert_eq!(renderer.frames(), 8 + 64);
+	assert!(measured.is_sorted(), "{measured:?} went back");
+	assert!(measured[0] > 8, "{measured:?} has frames that waited");
+	assert!(
+		measured.len() > 32,
+		"only {} of 64 frames were measured: {measured:?}",
+		measured.len()
+	);
+}
+
 #[test]
 fn hdr_bloom_agx_aces_and_auto_exposure_render_via_render_graph() {
 	let Some(gpu) = gpu() else { return };
@@ -4264,6 +4363,7 @@ fn hdr_bloom_agx_aces_and_auto_exposure_render_via_render_graph() {
 				enabled: true,
 				..AutoExposureConfig::default()
 			},
+			..PostProcessConfig::default()
 		}),
 	]);
 	renderer.advance(1.0 / 60.0);
@@ -4291,8 +4391,7 @@ fn hdr_bloom_agx_aces_and_auto_exposure_render_via_render_graph() {
 		.apply([Op::SetPostProcess(PostProcessConfig {
 			hdr: true,
 			tonemap: ToneMapper::AcesFitted,
-			bloom: BloomConfig::default(),
-			auto_exposure: AutoExposureConfig::default(),
+			..PostProcessConfig::default()
 		})]);
 	let no_bloom_aces = draw(&mut renderer);
 	let center = no_bloom_aces.at(SIZE / 2, SIZE / 2);
@@ -4305,6 +4404,57 @@ fn hdr_bloom_agx_aces_and_auto_exposure_render_via_render_graph() {
 		halo[0] > halo_off[0] + 8,
 		"bloom halo ({halo:?}) must brighten dark surround over no-bloom ({halo_off:?})"
 	);
+}
+
+#[test]
+fn local_exposure_lifts_what_lies_in_the_shade() {
+	let Some(gpu) = gpu() else { return };
+
+	if !gpu.capabilities().is_modern() || !gpu.capabilities().supports_hdr_rgba16f_render {
+		return;
+	}
+
+	let mut renderer = renderer(gpu);
+	renderer.set_gpu_profiling(true);
+	spawn(&mut renderer, 1, 1, &fixture::lit_sphere(24, None));
+	renderer.world_mut().apply([
+		Op::SetBackdrop(Backdrop::Color([0.8, 0.8, 0.8, 1.0])),
+		Op::SetLight(Light {
+			intensity: 0.0,
+			ambient: 0.06,
+			..Light::default()
+		}),
+	]);
+	renderer.advance(0.0);
+	// What the sky and the ball in front of it look like, and what drew them.
+	let mut shown = |local_exposure, anti_aliasing| {
+		let config = PostProcessConfig {
+			hdr: true,
+			local_exposure,
+			anti_aliasing,
+			..PostProcessConfig::default()
+		};
+		renderer.world_mut().apply([Op::SetPostProcess(config)]);
+		let picture = draw(&mut renderer);
+		let passes = &renderer.last_frame_profile().pass_names;
+		let is_local = passes.iter().any(|name| name == "local_exposure");
+		assert_eq!(is_local, local_exposure.is_some());
+		(picture.at(2, 2)[0], picture.at(SIZE / 2, SIZE / 2)[0])
+	};
+
+	for anti_aliasing in [AntiAliasing::Samples, AntiAliasing::OverTime] {
+		let (sky, ball) = shown(None, anti_aliasing);
+		let (lifted_sky, lifted_ball) = shown(Some(LocalExposure::natural()), anti_aliasing);
+		assert!(
+			lifted_ball > ball + 20,
+			"the ball went from {ball} to {lifted_ball}"
+		);
+		assert!(
+			lifted_sky.abs_diff(sky) <= 6,
+			"the sky went from {sky} to {lifted_sky}"
+		);
+		assert_eq!(shown(None, anti_aliasing), (sky, ball));
+	}
 }
 
 #[test]
@@ -4382,6 +4532,10 @@ fn protocol_round_trips_modern_lighting_shadows_post_and_probe_ops() {
 				adaptation_speed_down: 1.2,
 				key_value: 0.18,
 			},
+			anti_aliasing: AntiAliasing::OverTime,
+			local_exposure: Some(LocalExposure::natural()),
+			contact_shadows: Some(ContactShadows::natural()),
+			adaptation: Some(Adaptation::natural()),
 		}),
 		Op::SetPunctualLights(vec![
 			PunctualLight::point([1.0, 2.0, 3.0], [1.0, 0.8, 0.6], 10.0, 8.0),
@@ -4414,7 +4568,7 @@ fn protocol_round_trips_modern_lighting_shadows_post_and_probe_ops() {
 			depth_bias: 0.0008,
 			normal_bias: 0.025,
 			pcf_radius: 2.0,
-			pcss_light_size: 0.5,
+			sun_width: 0.5,
 		}),
 		Op::SetEnvironmentProbe(Some(EnvironmentProbe {
 			sh: [[0.5, 0.6, 0.7]; 9],
@@ -4442,6 +4596,46 @@ fn spawn_asset(renderer: &mut Renderer, id: u32, node: u32, asset: &Arc<Asset>) 
 	world.take_loads();
 	world.asset_loaded(AssetId(id), Ok(asset.clone()));
 	world.take_events();
+}
+
+/// A scene without a style is drawn with less of the mesh shader than one with
+/// lines inside its shapes. These lines are too faint to see.
+#[test]
+fn every_part_of_the_mesh_shader_draws_a_surface_the_same() {
+	let Some(gpu) = gpu() else { return };
+	let gloss = ProceduralMaterial::new()
+		.base_color([0.6, 0.2, 0.1, 1.0])
+		.roughness(0.3);
+	let faint = Ink {
+		width: 0.0,
+		facing: 1.0e-6,
+		..Ink::default()
+	};
+
+	for (name, material) in [
+		("plain", gloss.clone()),
+		("another index of refraction", gloss.clone().ior(1.8)),
+		("a coat", gloss.clone().clearcoat(1.0, 0.1)),
+		("velvet", gloss.clone().sheen([0.2, 0.9, 1.0], 0.4)),
+		(
+			"glass",
+			gloss.clone().transmission(0.9, 0.5, 1.2, [0.3, 0.95, 0.6]),
+		),
+	] {
+		let picture = |ink| {
+			let mut renderer = renderer(gpu);
+			let sphere = Arc::new(Asset::sphere(0.85, 32, 24, material.clone()));
+			spawn_asset(&mut renderer, 1, 1, &sphere);
+			renderer.world_mut().apply([style(Shading::Pbr, ink)]);
+			draw(&mut renderer).pixels
+		};
+		let furthest = picture(None)
+			.iter()
+			.zip(picture(Some(faint)))
+			.map(|(a, b)| a.abs_diff(b))
+			.max();
+		assert!(furthest <= Some(1), "{name}: {furthest:?} levels apart");
+	}
 }
 
 #[test]
@@ -4507,7 +4701,7 @@ fn extended_pbr_clearcoat_sheen_iridescence_transmission_anisotropy_and_sss_rend
 		ProceduralMaterial::new()
 			.base_color([0.65, 0.5, 0.45, 1.0])
 			.roughness(0.75)
-			.subsurface(0.9, [1.0, 0.2, 0.1]),
+			.subsurface(0.9, [1.0, 0.2, 0.1], 0.01),
 	);
 
 	// Clearcoat must add a bright specular highlight on top of matte red.
@@ -4607,6 +4801,48 @@ fn procedural_primitives_and_projected_decal_render_and_raycast() {
 		.raycast([0.0, 2.0, 0.0], [0.0, -1.0, 0.0], 10.0);
 	assert!(!hits.is_empty(), "raycast must hit decal/floor");
 	assert_eq!(hits[0].node, NodeId(2));
+}
+
+/// Two models in one encoder, of which the second has fewer vertices.
+#[test]
+fn a_compute_skinner_deforms_each_model_by_its_own_numbers() {
+	let Some(gpu) = gpu() else { return };
+	let Some(mut skinner) = ComputeSkinner::new(gpu) else {
+		return;
+	};
+	let device = gpu.device();
+	let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+	let copies = [6, 2].map(|joints| {
+		let asset = Arc::new(Asset::from_slice(&fixture::character(joints)).unwrap());
+		let pose = vec![Mat4::from_translation(Vec3::X * 100.0); joints];
+		let (moved, count) = skinner
+			.deform_asset_primitive(gpu, &mut encoder, &asset, 0, 0, &pose)
+			.unwrap();
+		assert_eq!(count as usize, asset.vertex_count());
+		let size = u64::from(count) * 48;
+		let copy = device.create_buffer(&wgpu::BufferDescriptor {
+			label: Some("test moved vertices"),
+			size,
+			usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+			mapped_at_creation: false,
+		});
+		encoder.copy_buffer_to_buffer(moved, 0, &copy, 0, size);
+		copy
+	});
+	gpu.queue().submit([encoder.finish()]);
+
+	for copy in copies {
+		copy.slice(..)
+			.map_async(wgpu::MapMode::Read, Result::unwrap);
+		let _ = device.poll(wgpu::PollType::wait_indefinitely());
+		let mapped = copy.slice(..).get_mapped_range().unwrap();
+		let vertices: &[[f32; 12]] = bytemuck::cast_slice(&mapped);
+
+		// The character is less than half a metre across.
+		for (index, [x, ..]) in vertices.iter().enumerate() {
+			assert!((x - 100.0).abs() < 0.5, "vertex {index} is at {x}");
+		}
+	}
 }
 
 #[test]

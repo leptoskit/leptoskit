@@ -171,6 +171,7 @@ pub struct Material {
 	pub alpha_cutoff: f32,
 	pub double_sided: bool,
 	pub extensions: MaterialExtensions,
+	pub extras: Option<serde_json::Value>,
 }
 
 impl Default for Material {
@@ -186,6 +187,7 @@ impl Default for Material {
 			alpha_cutoff: 0.5,
 			double_sided: false,
 			extensions: MaterialExtensions::default(),
+			extras: None,
 		}
 	}
 }
@@ -213,6 +215,10 @@ pub struct MaterialExtensions {
 	pub transmission: Option<MaterialTransmission>,
 	#[serde(rename = "KHR_materials_volume")]
 	pub volume: Option<MaterialVolume>,
+	#[serde(rename = "KHR_materials_diffuse_transmission")]
+	pub diffuse_transmission: Option<MaterialDiffuseTransmission>,
+	#[serde(rename = "KHR_materials_scatter")]
+	pub scatter: Option<MaterialScatter>,
 }
 
 #[derive(Deserialize)]
@@ -243,8 +249,10 @@ impl Default for MaterialIor {
 
 #[derive(Deserialize)]
 #[serde(default, rename_all = "camelCase")]
+#[allow(clippy::struct_field_names)]
 pub struct MaterialSpecular {
 	pub specular_factor: f32,
+	pub specular_texture: Option<TextureInfo>,
 	pub specular_color_factor: [f32; 3],
 }
 
@@ -252,6 +260,7 @@ impl Default for MaterialSpecular {
 	fn default() -> Self {
 		Self {
 			specular_factor: 1.0,
+			specular_texture: None,
 			specular_color_factor: [1.0; 3],
 		}
 	}
@@ -309,6 +318,7 @@ pub struct MaterialTransmission {
 #[serde(default, rename_all = "camelCase")]
 pub struct MaterialVolume {
 	pub thickness_factor: f32,
+	pub thickness_texture: Option<TextureInfo>,
 	pub attenuation_distance: f32,
 	pub attenuation_color: [f32; 3],
 }
@@ -317,8 +327,51 @@ impl Default for MaterialVolume {
 	fn default() -> Self {
 		Self {
 			thickness_factor: 0.0,
+			thickness_texture: None,
 			attenuation_distance: f32::INFINITY,
 			attenuation_color: [1.0; 3],
+		}
+	}
+}
+
+#[derive(Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+#[allow(clippy::struct_field_names)]
+pub struct MaterialDiffuseTransmission {
+	pub diffuse_transmission_factor: f32,
+	pub diffuse_transmission_texture: Option<TextureInfo>,
+	pub diffuse_transmission_color_factor: [f32; 3],
+	pub diffuse_transmission_color_texture: Option<TextureInfo>,
+}
+
+impl Default for MaterialDiffuseTransmission {
+	fn default() -> Self {
+		Self {
+			diffuse_transmission_factor: 0.0,
+			diffuse_transmission_texture: None,
+			diffuse_transmission_color_factor: [1.0; 3],
+			diffuse_transmission_color_texture: None,
+		}
+	}
+}
+
+/// [A draft](https://github.com/KhronosGroup/glTF/pull/2579) in December 2026.
+#[derive(Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MaterialScatter {
+	pub scatter_strength_factor: f32,
+	pub multiscatter_color_factor: [f32; 3],
+	pub multiscatter_color_texture: Option<TextureInfo>,
+	pub scatter_anisotropy: f32,
+}
+
+impl Default for MaterialScatter {
+	fn default() -> Self {
+		Self {
+			scatter_strength_factor: 0.0,
+			multiscatter_color_factor: [1.0; 3],
+			multiscatter_color_texture: None,
+			scatter_anisotropy: 0.0,
 		}
 	}
 }
@@ -447,6 +500,7 @@ pub struct TextureBasisu {
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Image {
+	pub name: Option<String>,
 	pub uri: Option<String>,
 	pub mime_type: Option<String>,
 	pub buffer_view: Option<usize>,
@@ -474,6 +528,8 @@ pub struct Animation {
 	pub name: Option<String>,
 	pub channels: Vec<Channel>,
 	pub samplers: Vec<AnimationSampler>,
+	/// Whatever the file's maker put there; `labels` are looked for in it.
+	pub extras: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize, Default)]

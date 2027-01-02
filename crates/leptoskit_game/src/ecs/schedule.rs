@@ -2,8 +2,8 @@
 //! [`State<S>`] transitions, and DAG-ordered [`Schedule`] execution.
 //!
 //! Combines Bevy's plugin/schedule modularity with Godot's clear lifecycle
-//! stages (`Startup`, `PreUpdate`, `FixedUpdate`, `Update`, `PostUpdate`,
-//! `RenderSync`), deterministic fixed-step accumulation, and access-conflict
+//! stages (`Startup`, `PreUpdate`, `FixedUpdate`, `FixedPostUpdate`, `Update`,
+//! `PostUpdate`, `RenderSync`), deterministic fixed-step accumulation, and access-conflict
 //! wave planning.
 
 use std::any::TypeId;
@@ -12,6 +12,11 @@ use std::hash::Hash;
 
 use crate::ecs::hash::FastMap;
 use crate::ecs::hash::FastSet;
+use crate::inbox::GameSender;
+use crate::inbox::deliver;
+use crate::interpolate::Interpolation;
+use crate::pointer::Pointer;
+use crate::sim::Input;
 use crate::world::TICK_HZ;
 use crate::world::World;
 
@@ -25,6 +30,9 @@ pub enum Stage {
 	/// Runs zero or more times per frame at a deterministic fixed step
 	/// (`Time::fixed_dt`). Gameplay and physics belong here.
 	FixedUpdate,
+	/// Runs after each [`Self::FixedUpdate`], once everything has moved. What
+	/// follows the simulation belongs here, such as a character's steps.
+	FixedPostUpdate,
 	/// Runs once per rendered frame with variable `Time::delta`. Camera
 	/// smoothing, visual tweens, and HUD updates belong here.
 	Update,
@@ -862,6 +870,13 @@ impl GameApp {
 		&mut self.world
 	}
 
+	/// A way to reach this game from outside it: its interface, an event
+	/// listener, another thread. Take it before handing the app to a host such
+	/// as `GameWindow` or `GameCanvas`.
+	pub fn sender(&mut self) -> GameSender {
+		GameSender::to(&mut self.world)
+	}
+
 	/// Runs [`Stage::Startup`] once if it has not yet run.
 	pub fn startup(&mut self) {
 		if self.started {
@@ -875,14 +890,24 @@ impl GameApp {
 
 	/// Advances one complete frame by `raw_dt` seconds:
 	/// 1. Runs [`Stage::Startup`] on the first frame.
-	/// 2. Rotates double-buffered event channels.
-	/// 3. Runs [`Stage::PreUpdate`].
-	/// 4. Runs [`Stage::FixedUpdate`] `0..N` times according to [`Time`].
-	/// 5. Runs [`Stage::Update`], [`Stage::PostUpdate`], [`Stage::RenderSync`].
-	/// 6. Flushes any queued [`NextState`] transitions.
+	/// 2. Takes in what [`Self::sender`] has sent since the last frame.
+	/// 3. Rotates double-buffered event channels.
+	/// 4. Runs [`Stage::PreUpdate`].
+	/// 5. Runs [`Stage::FixedUpdate`] and [`Stage::FixedPostUpdate`] `0..N`
+	///    times according to [`Time`].
+	/// 6. Runs [`Stage::Update`], [`Stage::PostUpdate`], [`Stage::RenderSync`].
+	/// 7. Flushes any queued [`NextState`] transitions.
 	pub fn update(&mut self, raw_dt: f32) {
 		if !self.started {
 			self.startup();
+		}
+
+		let _speaking = deliver(&mut self.world, |world, messages| {
+			world.get_or_insert_default::<Input>().receive(messages);
+		});
+
+		if let Some(pointer) = self.world.get_mut::<Pointer>() {
+			pointer.begin_frame();
 		}
 
 		self.world.update_events();
@@ -894,17 +919,46 @@ impl GameApp {
 		self.run_stage(Stage::PreUpdate);
 		self.flush_state_transitions();
 
-		for _ in 0..fixed_steps {
+		for step in 0..fixed_steps {
+			// Only the last step is on the way to being drawn.
+			let drawn = step + 1 == fixed_steps;
+
+			if drawn {
+				Interpolation::before_step(&mut self.world);
+			}
+
+			if let Some(input) = self.world.get_mut::<Input>() {
+				input.before_step();
+			}
+
+			if let Some(pointer) = self.world.get_mut::<Pointer>() {
+				pointer.before_step();
+			}
+
 			self.run_stage(Stage::FixedUpdate);
+			self.run_stage(Stage::FixedPostUpdate);
 			self.world.advance();
+
+			if let Some(input) = self.world.get_mut::<Input>() {
+				input.after_step();
+			}
+
+			if let Some(pointer) = self.world.get_mut::<Pointer>() {
+				pointer.after_step();
+			}
 
 			if let Some(time) = self.world.get_mut::<Time>() {
 				time.fixed_ticks += 1;
 			}
 
 			self.flush_state_transitions();
+
+			if drawn {
+				Interpolation::after_step(&mut self.world);
+			}
 		}
 
+		Interpolation::after_steps(&mut self.world);
 		self.run_stage(Stage::Update);
 		self.flush_state_transitions();
 		self.run_stage(Stage::PostUpdate);
