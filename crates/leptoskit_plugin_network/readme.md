@@ -71,7 +71,7 @@ Add `leptoskit_plugin_network` as a direct dependency and select the `network` p
 ```toml
 # In a native host, select `network` in `native.plugins`.
 [dependencies]
-leptoskit_plugin_network = { version = "0.5.2", features = ["guest"] }
+leptoskit_plugin_network = { version = "0.6.0", features = ["guest"] }
 ```
 
 ## Learn more

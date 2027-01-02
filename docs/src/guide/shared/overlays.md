@@ -41,8 +41,8 @@ Turn the feature on in `Cargo.toml`, and for a phone app add the plugin to `lept
 
 ```toml
 # Cargo.toml
-leptoskit = { version = "0.5.2", features = ["links"] }
-leptoskit_plugin_linking = "0.5.2"
+leptoskit = { version = "0.6.0", features = ["links"] }
+leptoskit_plugin_linking = "0.6.0"
 ```
 
 ```toml

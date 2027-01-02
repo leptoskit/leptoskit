@@ -4,6 +4,48 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+### Features
+
+#### Live connections that survive flaky networks
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1879](https://github.com/leptoskit/leptoskit/pull/1879)
+
+Live clients now survive flaky networks, sleep/wake transitions, and rolling server restarts without hot reconnect loops or stale caches:
+
+- Reconnects use equal-jitter exponential backoff (`250 ms` to `30 s`) guarded by a 30-second connection stability window, honor server `reconnect.after_ms` drain hints without penalizing backoff, pause cleanly when `OnlineManager` reports offline, and wake immediately when network or window focus returns.
+- Half-open and silent sockets are detected via idle-only client `ping` heartbeats (zero pings while traffic flows), proactive unanswered-request probes after 1 second, and wake/resume replacement racing (`LiveClient::probe()`, focus return, or online recovery) that races a fresh socket beside a silent one after 150 ms while keeping healthy sockets intact.
+- `ServerFrame::Welcome` and `Resume` now carry a server `epoch` (`Live::log_epoch`), forcing a full resync whenever the server restarts or swaps to a restored database with a different change log.
+- Multiple `use_live` hooks watching the same query and arguments now share one server subscription and one in-place patched shadow value, avoid redundant HTTP fetches on cold opens when the live socket is open, and surface subscription errors onto the query handle via `QueryClient::set_query_error`.
+- Browser SSE fallback now batches outbound client frames into bounded JSON array requests on `POST /live/frames`.
+
+#### A compressed offline cache and a sturdier outbox
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1884](https://github.com/leptoskit/leptoskit/pull/1884)
+
+Adds compressed offline read caching, durable vs. evictable filesystem roots, WAL-mode SQLite, multi-observer native network hints, and hardened offline RPC outbox replay:
+
+- **`leptoskit_query`**: Adds `QueryClient::persist_with`, `CacheStorage` / `MemoryCacheStorage`, `PersistOptions`, `PersistHandle`, `encode_snapshot` / `decode_snapshot` (LKW v1 + Auto-LZ4), `dehydrate_persistable`, `hydrate_with_gc_time`, and `OnlineManager::{set_metered, is_metered}` with 1 s settle debouncing, startup echo suppression, blur flush, and oldest-first LRU byte eviction.
+- **`leptoskit_plugin_filesystem`**: Adds `StorageRoot::{Data, Cache}` and root-aware bridge methods (`MethodId(7..=13)`) with independent quotas and OPFS cache isolation while keeping legacy `MethodId(0..=6)` on `Data`.
+- **`leptoskit_plugin_sqlite`**: Enables SQLite `WAL` journal mode with `synchronous=NORMAL` and a 4 MiB `journal_size_limit` while preserving page quotas and symlink-escape checks.
+- **`leptoskit_plugin_network`**: Adds `Snapshot::{is_online_hint, is_metered}`, Windows runtime metadata, shared guest single-flight fan-out (`SharedSource`) preventing Apple/Android `Error::Busy` collisions, and `observe_changes` / `guest::subscribe_default` with desktop polling fallback.
+- **`leptoskit_rpc`**: Fixes expired-token `AuthStatus { refused: true }` wiping queued mutations before `Credentials::refused()` can renew them, replaces `DefaultHasher` identity stamps with deterministic 64-bit FNV-1a, migrates the native guest outbox to compressed LKW v1 under `StorageRoot::Data` (`rpc/offline_queue.lkw`), adds bounded eviction (`MAX_OFFLINE_QUEUE_CALLS` / `MAX_OFFLINE_QUEUE_BYTES`), causal `seen_state` / `OfflinePrecondition` checks, `flush_offline_queue()`, and bridges native `leptoskit_plugin_network` updates into `OnlineManager`.
+
+### Fixes
+
+- **Ask once when invalidated data can't be read again.** A screen that shows a query's data or error is built again by each answer. When its data had been invalidated and the refetch failed, for example because the server was down or refused it, every rebuild fetched again, and the screen kept asking for as long as it stayed open. The two seconds in which a new mount reuses the last fetch now count from a failed refetch, too, if it began after the invalidation and asked for all of the data. Invalidating the query again still fetches at once. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1780](https://github.com/leptoskit/leptoskit/pull/1780)
+- **Add fast PR performance benchmarks and regression reports.** Add deterministic `verify_bench` (`leptoskit_axum`) and `reactive_query_bench` (`leptoskit_query`) benchmark runners to lock in verification audit/crypto/receipt latency, reactive graph speed, and wire/cache byte budgets on every pull request. Optimize `.github/workflows/performance.yml` with zero-checkout PR classification, shallow base worktrees, shared single-compile Cargo target directories, `main` cache warming, and two-phase progressive sticky PR reporting that surfaces advisory performance and bandwidth regressions unmistakably while preserving mergeability. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1899](https://github.com/leptoskit/leptoskit/pull/1899)
+
+#### Zero-clone query predicates and glitch-free reactive fan-out
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1895](https://github.com/leptoskit/leptoskit/pull/1895)
+
+Eliminates deep payload clones during query status checks, fixes mid-fan-out reactive glitches, reuses steady-state effect edges, and removes quadratic cache and hydration scans:
+
+- **`leptoskit_reactive`**: Brackets subscriber fan-out in RAII `BatchGuard` with `mark_dirty_from_memo` so diamond `RenderEffect`s run once without stale-memo glitches, reuses unchanged upstream edges in `EffectInner` with unwind-safe cleanup, batches `Owner::cleanup_at` arena disposal under a single write lock, and promotes `TriggerBatch` dedup past 16 entries from linear scan to indexed `HashSet`.
+- **`leptoskit_query`**: Eliminates `T`/`E` clones in `Observer::{status, is_pending, is_loading, is_success, is_error, is_placeholder_data}` and `QueryHandle::{select, select_memo}`, reads `Observer::current` once in `get()`, batches signal transitions in `begin_fetch`/`write_data`/`set_error`/`reset`, honors `data_eq` in `write_data`, adds `O(1)` bucket lookups in `CacheInner::find_all`, replaces `O(M^2)` hydration eviction with a `BTreeSet` expiry index + bulk `hydrate_many`, and avoids deep cloning and redundant disk writes in `persist`.
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 ### Features

@@ -88,7 +88,7 @@ Add `leptoskit_plugin_location` as a direct dependency and select the `location`
 ```toml
 # In a native host, select `location` in `native.plugins`.
 [dependencies]
-leptoskit_plugin_location = { version = "0.5.2", features = ["guest"] }
+leptoskit_plugin_location = { version = "0.6.0", features = ["guest"] }
 ```
 
 ## Learn more

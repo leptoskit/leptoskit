@@ -4,6 +4,2145 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+Grouped release for `release`.
+
+### Breaking changes
+
+#### Real-time 3D rendering, characters, water, and game hosts
+
+_Packages:_ 🔴 _leptoskit_3d_, 🔴 _leptoskit_game_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+`leptoskit_3d` and `leptoskit_game` add real-time desktop (`GameWindow`) and browser (`GameCanvas`) hosts, animated characters with foot placement, facial morphs, speech, eye gaze, and hand IK, interactive water with wakes and buoyancy, physical sky, environment probes, local exposure, AgX tone mapping, contact shadows, reloadable assets, and GPU/CPU performance optimizations. `leptoskit_cli` updates its bundled game-host skill reference.
+
+**Breaking Rust API changes (`leptoskit_3d`).** `ProceduralMaterial::subsurface` now takes a third `depth: f32` argument, and `Ktx2Format::from_vk_format` is no longer `const`. New variants were added to `gltf::LoadError`, `ktx2::Ktx2Format`, `protocol::Backdrop`, `protocol::Op`, and `protocol::ToneMapper`. Struct literals or exhaustive patterns on `Asset`, `CsmCascades`, `PostProcessConfig`, `ShadowConfig`, `FrameStats`, and `gltf::json` structs (`Animation`, `Image`, `Material`, `MaterialExtensions`, `MaterialSpecular`, `MaterialVolume`) should use `Default::default()` / `..`.
+
+**Breaking Rust API changes (`leptoskit_game`).** Removed `hierarchy::propagate_transforms`, `sim::post`, and `sim::clear_posts` (use `GameApp::sender` / `RunningGame::sender` or `GameSender` instead). New variants/fields were added to `Error`, `ecs::schedule::Stage`, `physics::PhysicsRaycastHit`, and `render3d::Render3dSettings`.
+
+#### Batch skinned crowds, compute bloom, keep inked scenes
+
+_Packages:_ 🔴 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2017](https://github.com/leptoskit/leptoskit/pull/2017)
+
+`Renderer` now retains static geometry across frames in inked and soft-shadow scenes as well as shadowed PBR scenes, merges static and posed draw lists linearly without re-culling or re-sorting static props when only animated characters move, and uploads only coalesced dirty instance and shadow-caster spans.
+
+Skinned and morphed meshes now batch into single instanced draw calls across main, depth-first, shadow-cascade, outline, and TAA motion passes, reducing 50-character shadowed crowds from 51 main draws and 88 shadow draws to 2 main draws and 6 shadow draws. All vertex skinning shaders use skip-zero 3x4 affine row blending without 4x4 transposes, and `Renderer` wires live batched GPU compute skinning (`FrameSkinner`) for 8-bone meshes and cached still frames on compute-capable devices with automatic vertex-skinning fallback on WebGL2.
+
+`HdrPostProcessor`, `OverTime`, `ModernLightingState`, and `ContactShade` cache steady-state GPU bind groups and execute Dual-Kawase bloom in a single compute pass instead of nine render passes, cutting steady-state frame allocations by 2.5x-3.3x and accelerating 2,000-object soft-shadow CPU prep by 11x on Apple M4 Metal.
+
+#### Characters give way and step over obstacles
+
+_Packages:_ 🔴 _leptoskit_game_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2019](https://github.com/leptoskit/leptoskit/pull/2019)
+
+`Character` now supports layered physical reactions and obstacle-clearing swing trajectories without interrupting the active motion:
+
+- **Layered physical reactions:** `Character::react` (and shorthands `stumble`, `shove`, and `flinch`) layer directional hip, spine, shoulder, head, and arm recoil onto any playing clip using critically-damped springs, controlled through `character::Reaction` (`ReactionKind`, `.intensity`, `.twist`, `.over`, `.in_local_space`). Read-only state is available via `Character::reaction_weight` and `Character::reaction` (`ReactionState`).
+- **Obstacle-clearing foot swings:** During a foot's swing phase, `CharacterPlugin` detects low `Collider` and `MeshCollider` obstacles protruding along the stride corridor and lifts the sole smoothly over their top clearance height while keeping zero raycast overhead on clear flat ground, slopes, and stairs.
+
+#### Continuous swept tool hit detection
+
+_Packages:_ 🔴 _leptoskit_game_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2021](https://github.com/leptoskit/leptoskit/pull/2021)
+
+`leptoskit_game` adds continuous swept hit detection (`sweep_first`, `sweep_all`, `sweep_first_with_material`, `sweep_all_with_material`, `ToolShape`, `SweepQuery`, `SweepHit`, and `SurfaceMaterial`) for tools, blades, shafts, heads, and projectiles moving between simulation poses or world-space endpoints.
+
+- Supports point/tip (`ToolShape::Point`), segment/edge/capsule (`ToolShape::Segment`), and offset head (`ToolShape::Head`) geometries, subdividing fast rotational arcs so swings cannot tunnel through thin targets.
+- Queries both primitive `Collider` shapes and `MeshCollider` triangle BVHs, returning the earliest normalized time of impact `t`, world-space contact point, outward unit normal, surface material, triangle index, and instantaneous impact velocity and speed including angular lever-arm velocity.
+- Supports entity ignore lists, layer masks, optional sensor hits, and caller-provided material lookups.
+
+#### Run local Android apps with apksim
+
+_Packages:_ 🔴 _leptoskit_testing_, 🔴 _leptoskit_cli_, 🟢 _leptoskit_codepush_, 🟢 _leptoskit_devtools_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2007](https://github.com/leptoskit/leptoskit/pull/2007)
+
+With Google’s Android CLI on an Apple Silicon Mac or x86-64 Linux, `lk dev --platform android` and `lk device boot` can start one APK without a VM. Screenshots, input, snapshots, hot reload and DevTools use the running instance. Use `--android-runtime emulator` for a full Android virtual device.
+
+You can switch projects without shutting down apksim. Starting a different app stops the previous one. Debug Android builds for arm64 on Apple Silicon Macs use mio’s pipe waker so DevTools can finish a hot reload.
+
+`lk test run` runs self-terminating test APKs in apksim. Standalone test programs still need a device or emulator with a shell.
+
+**Breaking Rust API change.** Add `android_runtime: None` to `cli::Command::Dev`, `dev::Options`, `testing::RunArgs`, `device::DeviceCommand::Boot` and `control::Step::StartEmulator`. Wrap an existing boot ID in `Some`, or use `None` for local Android. Handle `inventory::DeviceKind::AndroidApksim` in exhaustive matches.
+
+#### Start mobile devices in the background
+
+_Packages:_ 🟠 _leptoskit_testing_, 🔴 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1983](https://github.com/leptoskit/leptoskit/pull/1983)
+
+`leptoskit dev` and `leptoskit device boot` now start Android emulators and iOS simulators without opening a window. Screenshots still work. Pass `--headful` to see a new device, or set `target.headless` to `false` in a control document. On SSH the window opens on the remote host.
+
+`dev` prints the device ID and the command to shut it down. Running devices stay as they are. Android tests also skip the boot animation when they start an emulator.
+
+On Apple Silicon Macs, new local headless Android emulators use the host GPU at 30 Hz. Set `LEPTOSKIT_EMULATOR_PROFILE=full` to keep the usual renderer and refresh rate without opening a window.
+
+**Breaking Rust API change.** When constructing `leptoskit_cli`'s `dev::Options`, `cli::Command::Dev` or `device::DeviceCommand::Boot`, add `headful: false` for the new default. Use `headful: true` to keep the previous visible `dev` launches. In exhaustive patterns, bind `headful` or use `..` to ignore it.
+
+#### Record a mobile screen on demand
+
+_Packages:_ 🔴 _leptoskit_testing_, 🔴 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1983](https://github.com/leptoskit/leptoskit/pull/1983)
+
+Run `lk device record clip.mp4 --device emulator-5554 --seconds 5` to capture a local Android phone or emulator. For an iOS simulator, use its UDID and a `.mov` path. Both work without a window. The `device_record` step saves the clip as an artifact in JSON and MCP control runs.
+
+**Breaking Rust API change.** If you match these enums exhaustively, add an arm for `leptoskit_cli::device::DeviceCommand::Record { target, path, seconds }` or `leptoskit_testing::control::Step::DeviceRecord { seconds }` in the corresponding match.
+
+### Features
+
+#### Everything around the camera casts a shadow
+
+_Packages:_ 🟢 _leptoskit_gpu_, 🟠 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+With shadow maps on (`Op::SetShadows`), a 3D scene is now shaded by what stands behind the camera and beside it, not only by what is in view. A post behind the player lays its shadow across the ground ahead, and shadows no longer appear and vanish as the camera turns. Models and skinned characters out of view cast the pose they are in.
+
+- **Leaves and lace cast their holes.** A model whose material cuts it out (`MASK` alpha mode) used to cast its whole card.
+- **Shadows start at the foot of what casts them,** and level ground no longer needs a bias to stay clean, at any height of the sun. `ShadowConfig::depth_bias` and `normal_bias` are now extra offsets in metres and both default to 0. Take out values you set to hide speckles.
+- **Shadow edges hold still** while the camera moves. They used to crawl.
+- **A model can leave its shadow out:** `Op::SetShadow` now also covers shadow maps.
+- **`ShadowConfig::resolution` keeps the size you give,** rounded up to a multiple of 256. 1536 used to become 2048.
+- **Shadows cost less.** On an Apple M4, a scene of 1.5 million triangles at 1920×1080 pays less than half of what it did. A scene that is lit by lamps and has no shadows no longer pays for them at all.
+
+- **Turning shadows on holds no frame up.** Their shaders compile on another thread, and a scene that is on screen goes on as it was until they are done: about a second the first time an app runs, and a few frames after that. `World::needs_frame` stays true meanwhile. A scene's first frame, and `Renderer::render_to_rgba`, wait for them. In a browser they are made in the frame that first needs them.
+
+`FrameStats` has `shadow_draws` and `shadow_triangles`, and `CsmCascades` has `texels` and `to_light`. Code that writes either struct out in full needs the new fields.
+
+- **Publish the CMS and Canvist crates.** The Canvist editor and the CMS runtime, macros, studio, and templates now join the lockstep release group and are published to crates.io alongside the rest of LeptosKit. _Packages:_ 🟠 _leptoskit_canvist_, 🟠 _leptoskit_cms_, 🟠 _leptoskit_cms_macros_, 🟠 _leptoskit_cms_studio_, 🟠 _leptoskit_cms_templates_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1939](https://github.com/leptoskit/leptoskit/pull/1939)
+
+#### Characters saved sitting down can look up
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A model may be saved in any pose, such as sitting bent over some work. A `Character` took that pose for upright and looking ahead. So someone who sat with their head down kept it down when you told them to look at a person in front of them.
+
+What counts now is the pose the model had when its skin was put on it. The front of the head and the eyes, the soles of the feet, and the height of the hips are all measured there. Models that are saved the way they were made, which is nearly all, move exactly as before.
+
+- **`Motion::anchored()`** keeps the body where the clip has it in the file. Use it for someone who sits on a bench or holds a tool that is in the same file. Without it, a motion puts the hips over the character's place and turns them to face ahead. A clip that never moves the hips is anchored by itself.
+- **`Asset::bind_pose()`** in `leptoskit_3d` says where each part of a model was when its skin was put on.
+
+#### A 3D scene can stand under a real sky
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A `Sky` lights a 3D scene from outdoors: a sun, a sky with clouds, and the haze between you and the hills. The shade and the reflections come from the same sky you see, and the sun glows and has its real size.
+
+```rust
+let settings = world.get_or_insert_default::<Render3dSettings>();
+settings.sky = Some(Sky {
+	toward_sun: [0.3, 0.4, -0.8],
+	visibility: 5_000.0,
+	..Sky::default()
+});
+settings.backdrop = Backdrop::Sky;
+```
+
+- Light is in lux, lamps are in candelas, and `ev100` is a camera's exposure value, so numbers from a light meter work. A sky takes the place of the scene's directional light and of `exposure`.
+- `zenith`, `horizon`, and `cloud` are the sky's colours. `zenith_height`, `blend`, and `glow` shape how they meet, and [the guide](https://leptoskit.dev/docs/game-engine#light-a-place-outdoors) says what each does to the picture.
+- With the same colours, the sky matches the one Blender renders to within 2%.
+- It draws in a window and in browsers, with WebGPU and WebGL2, and wherever a `Scene3d` draws. In a scene without the game engine, send `Op::SetSky`.
+
+A scene without a sky draws exactly as it did, and pays nothing for this. A `match` on `Backdrop` or `Op` that names every case needs an arm for the new one. A native app needs a host built with this version before its interface sends a sky.
+
+#### A 3D scene can use Blender's tone curve
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+`ToneMapper::AgXMediumHighContrast` shows light as Blender does with the view `AgX` and the look `Medium High Contrast`, so you can put a scene beside its Blender render and compare the two. Greys match to within 1 in 255, and most colours to within 4. The purest blues and reds are up to 40 away.
+
+```rust
+let settings = world.get_or_insert_default::<Render3dSettings>();
+settings.post_process.tonemap = ToneMapper::AgXMediumHighContrast;
+```
+
+In a scene without the game engine, send it with `Op::SetPostProcess`. It draws wherever the HDR pipeline does: not with WebGL2, and not in stereo, where scenes keep Khronos PBR Neutral.
+
+The other tone curves have not changed, and `ToneMapper::AgX` is still its own curve. A `match` on `ToneMapper` that names every curve needs an arm for the new one. A native app needs a host built with this version before its interface asks for the curve.
+
+#### Characters walk at the pace you move them
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A game can now give a model captured motion that follows its simulation. A `Character` plays motions by name, cut from any clip of a glTF model:
+
+```rust
+let body = Arc::new(Body::new(&model)?);
+let motions = Arc::new(
+	Motions::new()
+		.with(&body, &Motion::new("stand"))?
+		.with(&body, &Motion::new("walk").clip("Take 12").between(4.8, 6.2))?,
+);
+
+app.add_plugin(CharacterPlugin);
+app.world_mut().spawn((
+	Transform3d::default(),
+	Mesh3d::new(Arc::clone(&model)),
+	Character::new(&body, &motions).playing("stand"),
+));
+
+// Later, in any system:
+character.play("walk");
+```
+
+- A walk advances by how far you move the character, so half the speed takes half the steps. Your code owns where the character is; a motion never carries it away.
+- A change of motion starts from however the body stands and moves at that moment, also in the middle of another change, and nothing jumps.
+- One set of motions fits every model with the same bones, whatever its size, so a child can use an adult's walk.
+- `Character::stride` moves a character the way the performer moved, for starts, stops, and turns.
+- `Stage::FixedPostUpdate` runs after each `Stage::FixedUpdate`, once everything has moved. A `match` on `Stage` needs an arm for it.
+
+`Animation3d` still plays a clip as its file has it, for doors and windmills.
+
+In `leptoskit_3d`, `Asset::parts` and `Asset::clip_pose` read a model's skeleton and clips, and `World::pose_model` holds a model in a pose you worked out.
+
+`BlendSpace1D`, `BlendSpace2D`, `FabrikSolver`, `PoseTransform`, `SkeletonPose`, and `solve_two_bone_ik` are deprecated. Nothing in the engine could play what they worked out. Use `Character` to blend motion on a model.
+
+#### Shapes of clothes are drawn from any distance
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A long wrapper has morph targets that open it where a knee comes forward, and the clips move them with the legs. A `Character` treated them like the shapes of a face: from three metres on they competed for twelve places, and far away none was drawn. The wrapper closed, and the legs came through.
+
+Now a shape that moves the head less than everything else is drawn at the weight the clip gives it for as long as its model is, whatever `BodyNames::faintest_shape` says. It takes none of the twelve places. There is nothing to set.
+
+`Asset::morph_reach(part)` says how far each morph target moves what hangs from a part, and how far it moves the rest.
+
+#### Things in the shade stand on the ground
+
+_Packages:_ 🟠 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A basket in the shade seemed to float, since the ground beneath it was as bright as the ground around it. Set `PostProcessConfig::contact_shadows` to `Some(ContactShadows::natural())`, and what is close to a surface keeps the sky's light from it: under feet, inside a hem, between folds of cloth.
+
+```rust
+settings.post_process.hdr = true;
+settings.post_process.anti_aliasing = AntiAliasing::OverTime;
+settings.post_process.contact_shadows = Some(ContactShadows::natural());
+```
+
+- **`ContactShadows::sky`** is how close something has to be, half a metre in `natural()`.
+- **`ContactShadows::sun`** is how far each surface looks toward the sun, 20 cm in `natural()`. It finds the shadows of things that are too small for a shadow map, such as a wood shaving.
+- It is off by default, and needs `AntiAliasing::OverTime`, a camera with perspective, and `Shading::Pbr`. It costs 0.6 to 0.8 ms a frame at 2560×1440 on an M4. A scene in which many leaves hide others takes less time than before.
+
+`PostProcessConfig` has a new field, so code that writes it out in full needs `..PostProcessConfig::default()`. A native app needs a host built with this version before its interface sends `Op::SetPostProcess`.
+
+- **Leave a wake behind a boat.** Call `Water::stroke` as a paddle leaves the water. Two eddies carry the bubbles away from the blade. Shallow ripples break up as they reach the bank, while longer waves travel on behind the boat. Water and floating props keep moving smoothly in long sessions. _Packages:_ 🟠 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+#### A game can say that the picture cuts
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+The engine finds most cuts by itself, when the camera jumps two metres or turns by 20° within a 60th of a second. It can't see a shorter one, or a place that changes around the camera, and then a dark room opened up slowly after the cut. Insert `CameraCut` into the world in the frame that makes one, and the first picture is right already:
+
+```rust
+use leptoskit_game::CameraCut;
+
+world.insert(CameraCut);
+```
+
+A host that draws a `leptoskit_3d` scene itself has `World::cut` for the same.
+
+#### Release uploaded GLB textures and cache render graphs
+
+_Packages:_ 🟠 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+`Asset::from_file_with_reloadable_images` (and `Asset::from_file_with_reloadable_images_and_options`) drops both embedded GLB `bufferView` textures and external URI textures from CPU memory once uploaded to the GPU, seeking directly to the texture's byte range inside the `.glb` if another GPU ever uploads it. `Asset::reloadable` also releases embedded textures alongside meshes and reloads both in a single `load()` call on another device. On a shipped 78,926-triangle RPG character (`dad_L0.glb`), resident image RAM drops from 26.22 MB to 0 B, bringing total CPU heap to 18.16 MB (meshes hot for raycasts) or 11.27 MB (`Asset::reloadable`), down 9.7× from the original 109.32 MB while rendering bit-identical pixels.
+
+`Renderer` now caches its compiled modern `RenderGraph` and transient pool mapping across frames with unchanged pass topology, and `HdrPostProcessor` stages all bloom and composite `PostParams` into a single pre-allocated uniform buffer instead of allocating ten GPU buffers per frame.
+
+#### The picture adjusts to the dark, as eyes do
+
+_Packages:_ 🟠 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+With one exposure for a whole game, a hut was black inside, or the beach outside it was white. Set `PostProcessConfig::adaptation` to `Some(Adaptation::natural())`, and the picture opens up under a roof within a second and a half, and closes again outside within half of one.
+
+```rust
+settings.post_process.adaptation = Some(Adaptation::natural());
+```
+
+- The exposure that you set stays where it starts from. While the middle of the picture is within `Adaptation::band`, no pixel changes, so an open view keeps its sky.
+- `Adaptation::limits` are the most stops it closes and opens by, and `Adaptation::point` is a place that counts as much as the middle, such as the face of the person who is speaking.
+- The sun, a lamp, and people who walk by hardly count. After a jump of the camera, the first picture is right already. `Renderer::cut` tells it of a jump that is too short to notice.
+- It is off by default, works with WebGL2 too, and costs 0.09 ms a frame at 2560×1440 on an M4.
+
+It takes the place of `PostProcessConfig::auto_exposure`, which still works and does nothing while `adaptation` is set. `PostProcessConfig` has a new field, so code that writes it out in full needs `..PostProcessConfig::default()`. A native app needs a host built with this version before its interface sends `Op::SetPostProcess`.
+
+#### Characters blink, and smile when you say so
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A `Character` now has a face, when its model has morph targets for one. Set a shape by its name, from any system, and it eases there:
+
+```rust
+character.set_face("mouthSmileLeft", 0.25, 0.5);
+```
+
+- It goes on top of what the clip does with the face. Clips that move morph targets now play them on a `Character`, and they fade from one motion to the next.
+- People blink without any code when their model has the shapes `eyeBlinkLeft` and `eyeBlinkRight`: irregularly, no two together, and the same way every time for the same start. `Character::seed` fixes the moments, and `Character::set_blinking(false)` stops them.
+- Eyes never open so wide that white shows above and below the iris at once, and never open wide with a round open mouth. `BodyNames::caps` holds these rules: add your own `ShapeCap`, or empty it for a cartoon.
+- `Character::face` says where a shape is.
+- Only shapes that change are sent to the scene, and nothing is for someone too far away for their face to be seen.
+
+In `leptoskit_3d`, `Asset::morph_targets` and `Asset::clip_weights` read a model's morph targets, `World::shape_model` and `World::release_shapes` hold them, and `World::share_of_view` says how large something is in the picture.
+
+#### Feet stay where they are put
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+The feet of a `Character` no longer slide, float, or sink. A foot that stands is held to the ground until it lifts, on level ground, slopes, and steps, and the leg, the heel, and the hips make up for it. On a captured walk that slid 49 mm at worst, it is 3.3 mm.
+
+It needs to know when each foot is down. A tool finds that out once and stores it in the model:
+
+```rust
+let labels = body.find_contacts("Take 12")?;
+std::fs::write("rider.glb", Asset::label_clip(&file, "Take 12", &labels)?)?;
+```
+
+- The ground is every solid `Collider`. `Character::stand_on` limits it to some layers, and `Character::hold_feet(false)` turns all of this off.
+- Someone who is pushed or turned while they stand steps back under themselves.
+- `Character::feet` says whether each foot is held and how far it slid, for tests and for a figure on the screen.
+- Twist bones in the arms and legs share the roll of a wrist or a shoulder, so skin does not wring. `BodyNames::twists` names them.
+- Clips without labels play as before.
+
+In `leptoskit_3d`, `Asset::clip_labels` and `Asset::label_clip` read and write named stretches of a clip, and `Asset::part_points` gives the skin a bone carries.
+
+#### Games run in real time, in a window and in the browser
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A game built with `GameApp` can now be played. `GameWindow` runs it in a desktop window on macOS, Windows, and Linux, and `GameCanvas` runs it in a page's `<canvas>` with WebGPU, or with WebGL2 where the browser has none. The picture goes straight to the screen, so the CPU no longer waits for each frame and copies it back.
+
+```rust
+GameWindow::new(app)
+	.title("Lighthouse")
+	.hud(|world| Text(score(world)).class("text-white"))
+	.run()?;
+```
+
+Turn on the new `game-window` feature for the window, or `game` with `web` for the browser. The interface over the game is ordinary leptoskit components: the page's DOM on the web, and drawn over the picture in a window.
+
+- The simulation runs at a fixed step, and what it moves is drawn smoothly between steps at any refresh rate.
+- The game pauses while it is hidden, follows the size and pixel density of its window or canvas, and carries on after losing the GPU. Windows and Wayland do not say when a window is covered, so there it plays on.
+- Entities stay in the 3D scene between frames, and only changes are sent. Characters can now move: before, a game had no way to play a model's clip, and its models stood still. Add `Animation3d(Play::new("walk"))` to an entity.
+- `GameSender` sends a game messages, and work to do on its world, from a button, a listener, or another thread. Each game has its own messages, so a page can hold several. `post` still works, and with several games goes to the one that is calling it, or else to the one that started last.
+- `RenderStats` in the world says what each frame cost on the CPU and the GPU, and what it drew.
+- `Render3dSettings::resolution` draws the 3D picture with fewer pixels than the screen has, and can change while the game runs. If you build `Render3dSettings` without `..Render3dSettings::default()`, add the field.
+
+`leptoskit_game::Error` has new variants for windows and GPUs, and is now `#[non_exhaustive]`. A `match` on it needs a `_` arm.
+
+Three faults in 3D scenes are fixed. Chrome's WebGPU rejected the mesh shader, so a scene drew no models there. GPU frame times could be far too low on Apple GPUs. Multisampled targets no longer take memory of their own on GPUs that can keep them in tile memory.
+
+`leptoskit_3d` also drops render targets whose size is no longer drawn, instead of keeping each one for 60 frames, and removes many nodes in one batch in time that grows with how many there are.
+
+#### A game's frame costs what moves, not what is there
+
+_Packages:_ 🟢 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_native_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A level can hold tens of thousands of still things. Before, a game worked out every one of them again in every frame: where it is, whether it changed, and how to draw it. Now it does so once, and after that a frame only finds out which of them the camera sees, and which of them cast a shadow in it. You don't have to change or mark anything.
+
+- Moving parents still move their children, and what glides between two steps still glides. The picture is the same.
+- When nothing has changed and the camera stands still, the last frame's draws are used again.
+- 3D scenes with ink lines, relief print, or the soft shadow under each model are drawn as before. In those, how a model looks depends on how large it is in the view. Shadow maps are fine.
+
+The interface over a window's game is built in every frame. Wrap what seldom changes in `Element::memo`, and it is left alone until a value it shows changes:
+
+```rust
+.hud(|world| {
+	let coins = world.get::<Purse>().map_or(0, |purse| purse.coins);
+	Element::memo(coins, || Text(format!("{coins} coins")).class("text-white"))
+})
+```
+
+`NativeSurface::set_root_with` and `try_set_root_with` do the same for a host of your own: they take a function that builds the tree, and keep its memoized parts.
+
+With several `DirectionalLight3d` in the world, the sun is now the one whose `Entity` compares lowest, as with cameras. Before, it could change when entities gained or lost components.
+
+A host that skips memoized elements could lose the label of a repeated row when two siblings had the same key. The second is now built afresh, as `Element::key` says.
+
+#### Ground takes its mask with it
+
+_Packages:_ 🟠 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+The mask of an `extras.ground` lay in the world, so a model with ground in it had to stay at the scene's origin. Turned or moved, it showed the wrong earth: silt on the path, and puddles on the bank. Now the mask lies on the model. Move, turn, or scale it, or show it in several places at once.
+
+`LightProbes::bake` does the same, so the light that ground sends up has the colour that is seen there. Bake probes again if their ground isn't at the origin.
+
+A model at the origin looks exactly as before. For one that isn't, `origin_xz` is now in the model's own space.
+
+#### Walk on a model
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A `MeshCollider` makes the triangles of a model solid. People walk on it, their feet lie on it, and rays and spheres stop at it, so a muddy bank no longer has to be laid out in tilted boxes.
+
+```rust
+let ground = landing.pieces().filter(|piece| piece.node().starts_with("ground"));
+let solid = TriangleMesh::new(ground)?;
+world.spawn((Transform3d::default(), MeshCollider::new(Arc::new(solid))));
+```
+
+- **Choose what is solid** by node and by material with `Asset::pieces`.
+- **Make it ahead of time.** `TriangleMesh::to_bytes` and `from_bytes` store it. Ground of 176,000 triangles takes 7 MB, and about a millisecond to read.
+- **Know what was hit.** `PhysicsRaycastHit::triangle` says which triangle it was, and `hit.material(&world)` what it is made of, so mud can sound unlike wood. If you make a `PhysicsRaycastHit` yourself, it needs the new field.
+- `ProceduralMaterial::named` gives a material a name, and `BoxTree` is the tree of boxes that casts and picking use, for triangles of your own.
+
+A `RigidBody` still falls through a model. Put a `Collider` where things have to land.
+
+#### Ground in 3D scenes blends, gets wet, and floods
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+Ground can be made of up to three layers of earth, such as dry clay, damp clay, and silt. A mask over the whole place says where each one shows, where it's wet, and where water stands. Wet earth is darker and shines, puddles fill the hollows and footprints first, and nothing seems to repeat from afar. Describe it in `extras.ground` on a glTF material. The [3D guide](https://leptoskit.dev/docs/3d-scenes#ground) says how.
+
+Anything can get wet:
+
+```rust
+scene.set_wetness(boat, Some("hull"), 0.8);
+```
+
+This adds `Op::SetWetness`, with wire tag 35. An app that sends it needs a host with this version.
+
+Scenes that use neither draw exactly as before.
+
+#### Hair can let the sun through by its alpha
+
+_Packages:_ 🟠 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A pale beard or grey curls got near-black dots in the sun. Hair is cut out of cards at a low alpha, so every strand cast a full shadow on the ones behind it, even where it was mostly clear.
+
+Now a material can say that its shadow is as thin as its alpha:
+
+```json
+{
+	"name": "Beard",
+	"alphaMode": "MASK",
+	"alphaCutoff": 0.12,
+	"extras": { "shadow_by_alpha": true }
+}
+```
+
+In Blender this is a custom property of the material. In code it is `ProceduralMaterial::shadow_by_alpha()`. Where the alpha is 0.3, 0.7 of the sun gets through. The hair itself is drawn as before.
+
+Materials that don't ask for it, such as leaves and nets, look exactly as they did. The shadow is made of fine dots that `AntiAliasing::OverTime` smooths away, so use the two together.
+
+#### Haze can begin further away
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+`Sky::haze_start` is how far from the viewer the haze begins, in metres. The air is clear up to there, and thickens from there on as it did from the viewer before. A place with thick haze between its trees can now keep the colours of what stands close by.
+
+```rust
+let sky = Sky {
+	haze_start: 40.0,
+	visibility: 800.0,
+	..Sky::default()
+};
+```
+
+`visibility` counts from the start: here, 2% of the contrast is left 840 metres away. The default is 0, and draws the same picture as before.
+
+#### Haze stays dark under a roof
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+In a scene with light probes, the haze now takes its light from them. Before, the air in a dark room or under a shelter glowed as if the whole sky were above it, and a hazy day washed out what stood in the shade.
+
+There is nothing to set: every scene with a `Sky` that has haze and with `LightProbes3d` looks like this. The haze over open ground stays as it was, and so does every scene without probes. WebGL2 can't do it and keeps the haze as it was, too.
+
+Keep `Sky::haze_light` low where trees or hills shade the air and the probes don't know them.
+
+- **Add water to a 3D scene.** Draw a river or lake with a reflected scene and sky, depth-dependent colour and ripples from moving objects. Sample the current and long waves on the CPU to float a prop, and give the surface a hull outline to keep water out of it. _Packages:_ 🟠 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+#### Ground in the sun lights the roof above it
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+Under a roof, only what came from the sky lit anything. Now the light that the ground, walls, and leaves send on is there too, in their colours: thatch over clay in the sun is warm from below, and a wall in the shade isn't as cold and dark.
+
+It comes from the same light probes, `World::set_light_probes` or `LightProbes3d`. The files say more now, so **bake your places again**: a file from before gives `ProbesError::Version`. `ProbeSettings` has two new fields:
+
+- `suns`: where the sun stands in your game. The light under a roof is then right for each of these places, and between them.
+- `water`: how high a river or the sea stands. What lies below it sends no light back.
+
+- It follows the sun and the weather. Move the sun, and the light under a roof follows within a second.
+- People get it too, from wherever they stand.
+- Probes cost 0.85 ms a frame with it at 2560×1440 on an M2 Max, instead of 0.5. Without probes, scenes draw as before.
+
+#### Light follows the folds of clothes
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A vertex turns with the bones it follows, and does not know that its neighbours go elsewhere. So a skirt that a knee lifts into a fold was lit as if it still hung flat.
+
+`Asset::with_surface_normals` names the parts of a model whose light is to follow their surface, however bones and shapes move it:
+
+```rust
+let person = Asset::from_slice(&bytes)?.with_surface_normals(["Skirt", "Shawl"])?;
+```
+
+It works on every platform, with bump maps, and in every level of detail that asks for it. The shapes of such a part need no normals in the file. A name that is not in the file is an error, the new `LoadError::Part`.
+
+Parts that are not named look as before and cost nothing. Adding up the shapes of a face takes a little less time than it did.
+
+- **Sunlight shines through leaves in 3D scenes.** A leaf with the sun behind it now glows, and so do paper and thin cloth. Give the material `KHR_materials_diffuse_transmission` in the glTF file, and light from the sun, lamps, and the sky comes through it in the colour you choose. It works with WebGPU and WebGL2, and materials without it cost what they did. _Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+#### See into the shade without losing the sky
+
+_Packages:_ 🟠 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A roof with the low sun behind it was either black, or the sky behind it white. Set `PostProcessConfig::local_exposure` to `Some(LocalExposure::natural())`, and shade is lifted while bright parts stay as they were, as a photographer does with a print. It goes by how bright the surroundings of each pixel are, so small contrasts stay and no edge gets a halo.
+
+```rust
+settings.post_process.hdr = true;
+settings.post_process.local_exposure = Some(LocalExposure::natural());
+```
+
+- **`LocalExposure`** holds the settings, in stops: a `LiftCurve` of up to eight points, the most and the least that anything changes by, how much small contrasts grow, and how far surroundings reach.
+- It is off by default, and needs `hdr` and `RenderTier::Modern`. It costs about 0.25 ms a frame at 2560×1440 on an M4.
+
+`PostProcessConfig` has a new field, so code that writes it out in full needs `..PostProcessConfig::default()`. A native app needs a host built with this version before its interface sends `Op::SetPostProcess`.
+
+#### Models take less memory
+
+_Packages:_ 🟠 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A morph target moves a brow or a lip, but a model kept a number for every other vertex as well, and all of them were zero. Now only what moves is kept. A face with 52 shapes takes 5.3 MB and not 35.3, and looks the same to the last bit. Adding its shapes up takes half as long, too.
+
+Models with few shapes or none take a quarter to almost half less, since what the ink line and the second four bones of a skin need is only kept where it says something new.
+
+`Asset::reloadable` goes further. It takes a closure that loads the model, and lets go of the triangles once they are on the GPU. They are loaded again if a ray comes near, or another GPU asks. Use it for scenery that nobody picks.
+
+#### Move, turn, and hide parts of a model in a game
+
+_Packages:_ 🟢 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A chest and its lid can be one model, and so can a table and everything on it. `Parts3d`, beside an entity's `Mesh3d`, moves, turns, and hides the parts of such a model by the names they have in its file:
+
+```rust
+let chest = world.spawn((
+	Transform3d::default(),
+	Mesh3d::new(model),
+	Parts3d::default().with("key", Part3d::HIDDEN),
+));
+
+let parts = world.get_component_mut::<Parts3d>(chest).unwrap();
+parts.part("lid").rotation = Quat::from_rotation_x(-1.2);
+```
+
+- A move is in metres along the axes of the model as a whole, whichever way the part itself is turned in the file.
+- What hangs from a part goes with it, and so do its shadows.
+- Only what changed is sent to the scene. A model without `Parts3d` costs nothing.
+- A name that the model does not have is an `Error::Part`, from `render_frame` and from a window alike.
+
+In `leptoskit_3d`, `Op::SetPartOffset` and `Op::SetPartVisible` now always take a part that the model has. Before, an instance ignored them after 1024 different names.
+
+#### Models in 3D scenes share the textures they have in common
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A picture that several models use is now decoded once and kept in memory once, on the GPU too. It used to be there once for each model. This helps most when a model has near and far versions, or when many props are cut from the same few materials. Nothing changes in how they look, and your files can stay as they are: it doesn't matter if the models refer to one file or each have a copy inside.
+
+The memory is freed when the last model that uses the picture goes. `Gpu::uploaded_textures` says how many textures there are.
+
+#### People take fewer triangles from further away
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A person of 80,000 triangles was drawn with all of them at any distance. Another model in `Mesh3d` would have started the animation over. Now a `Body` can have levels of detail, each with the share of the picture's height below which it is drawn:
+
+```rust
+let body = Body::new(&finest)?
+	.with_level(&fine, 1.0)?
+	.with_level(&coarse, 1.0 / 3.0)?
+	.with_level(&coarsest, 0.1)?;
+```
+
+Everything that goes on goes on through a change: steps, blends, layers, looks, hands that reach, things that are held, faces, and the shapes of clothes. The character is worked out on the finest model all along, so the same steps give the same poses wherever the camera is. A level whose skeleton does not match is refused, with the name of the bone.
+
+Twenty people 10 to 30 metres away took 7.6 ms of each frame at 1920×1080 on a Mac mini, and take 1.3 ms with four levels.
+
+For models without a character, `leptoskit_3d::World` has `swap_model`, `prepare_model`, `model`, and `share_of_model`.
+
+#### Give back the memory of pictures after upload
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+Use `Asset::from_slice_with_reloadable_images` when a model's pictures live beside it and you can read them again. The model lets go of their bytes after upload and asks for them again if the GPU is replaced. Existing loaders keep their pictures as before.
+
+`Renderer::texture_stats()` and the game's `TextureStats` resource report image bytes in ordinary memory and texture bytes on the GPU.
+
+#### Sun shadows have smooth edges up close
+
+_Packages:_ 🟠 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A shadow close to the camera had stairs along its edge, because the camera saw the single squares of the shadow map. Now the edge is drawn over three squares, and the map is turned so that level and upright edges no longer run along its rows. On ground half a metre from the camera, an edge that was 6.4 mm off a straight line is 3.5 mm off, and soft. This holds on water too, and a frame takes no longer to draw. Shadows of thin upright things, such as a post, are a little softer than before.
+
+For close-ups there is `ShadowConfig::with_first_map_to`. It tells the finest shadow map how far to reach, in metres, so that all of its detail goes to a face and not to the ten metres behind it:
+
+```rust
+let shadows = shadows.with_first_map_to(1.6, camera.near);
+```
+
+#### Shadows are as soft as the sun is wide
+
+_Packages:_ 🟠 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+With shadow maps on, a post's shadow is now sharp where the post meets the ground and soft at its far end, as it is outdoors. Small gaps between leaves throw round spots of light, 9 cm wide for each 10 m of height, and no longer their own shape. A tree 100 m away shades the ground without a hard edge.
+
+- **`ShadowConfig::sun_width` replaces `pcss_light_size`.** It is how wide the sun looks, in degrees, and defaults to the real sun's 0.53. With 0, every edge is as soft as `pcf_radius` says, as before. A scene with a `Sky` uses its `sun_radius` instead. `pcf_radius` still sets how soft the shadows of spot lights are.
+- **Shadows fade out** over the last tenth of `max_distance`. They used to end in a line.
+- **Small things have shadows again.** Leaves and stones on the ground used to lose theirs.
+- **Gathering what casts a shadow allocates nothing** once a scene runs.
+
+Code that writes `ShadowConfig` out in full, or sets `pcss_light_size`, needs the new name. A shader of your own that calls `sun_visibility` needs no change.
+
+#### Creases in 3D scenes no longer glow
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+Faces, cloth, and earth look less like plastic:
+
+- Creases don't reflect sky that they can't see. Models with an occlusion map lose the pale lines around nostrils, lips, and folds.
+- The sun and lamps no longer light the bumps of a normal map on the side that faces away from them, which left white specks along edges.
+- `KHR_materials_specular`'s `specularFactor` now scales reflections at every angle, as glTF says it should. It used to have no effect at a glancing angle, so dry ground in low sun shone white. Point, spot, and area lights follow it too, as well as `specularColorFactor`, the index of refraction, and transmission. They used to ignore all four.
+
+Materials without a normal map, an occlusion map, or one of these extensions draw exactly as before. If you compare pictures of your scenes in tests, expect the others to change once.
+
+#### Skin lets light in, in 3D scenes
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+Skin no longer looks like painted clay. Light gets into it, spreads, and comes out again close by, red the furthest: pores look softer, the edge of shade is warm, and ears glow with the sun behind them. Wax and milk work the same way.
+
+A glTF file asks for it with the draft extension `KHR_materials_scatter` in a `KHR_materials_volume`. It works with WebGPU and WebGL2, and materials without it cost what they did.
+
+`ProceduralMaterial::subsurface` now takes a third number, how far the light spreads in metres, and no longer adds light that was never there. For skin, write `.subsurface(0.6, [1.0, 0.35, 0.2], 0.001)`.
+
+#### A roof keeps the sky's light out
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+Under a `Sky`, the floor of a hut was as bright as the yard, and the underside of its roof was blue. Light probes know how much of the sky each part of a place can see. Bake them once from its models, in a small program of your own:
+
+```rust
+let things = [Standing { asset: &village, place: Mat4::IDENTITY, moving: &doors }];
+std::fs::write("village.probes", LightProbes::bake(&things, &settings))?;
+```
+
+Then give the file to the game:
+
+```rust
+let probes = LightProbes::from_bytes(include_bytes!("../village.probes"))?;
+world.spawn((LightProbes3d(Arc::new(probes)),));
+```
+
+- One file serves every hour and all weather. The same models always give the same bytes.
+- People and things that move are lit by the probes around them. Name what can move in `Standing::moving`, and it leaves no shade behind.
+- It costs 0.5 ms a frame at 2560×1440 on an M2 Max, and works with WebGPU and with WebGL2. Without probes, scenes draw as before and pay nothing.
+- Light that the ground throws back up is not counted yet, so it's darker in a house than it should be.
+
+Without the game engine, call `World::set_light_probes`.
+
+#### Hair, nets, and leaves without flicker
+
+_Packages:_ 🟠 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+Beards, nets, and thatch are thinner than a pixel, so they broke up into dots that flickered whenever the camera moved. In a scene with water, every edge did. Set `PostProcessConfig::anti_aliasing` to `AntiAliasing::OverTime`, and each frame is mixed with the ones before it, which follow the camera and everything that moves: people, faces, props, and water. A picture that stands still ends up as smooth as with 64 samples in every pixel.
+
+It is off by default, and needs `hdr` and `RenderTier::Modern`. Elsewhere, such as with WebGL2, a scene keeps its four samples.
+
+- **`Renderer::cut`** starts over between two views that lie close together. A camera that jumps far does so by itself.
+- **`Renderer::render_to_rgba`** draws the finished picture, so with this setting it draws 65 frames.
+- **Cut-out textures have smooth edges with four samples as well.** Leaves, hair, and nets with `AlphaMode::Mask` used to be cut pixel by pixel. Scenes that have them look slightly different, unless something shows through their background.
+
+`PostProcessConfig` has a new field, so code that writes it out in full needs `..PostProcessConfig::default()`. A native app needs a host built with this version before its interface sends `Op::SetPostProcess`.
+
+#### Stills and still scenes draw less
+
+_Packages:_ 🟠 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A picture from `render_to_rgba` is made of 65 frames, and each of them drew every shadow map, the bloom, and the tone curve again, though nothing in the scene moves and only the last one is seen. Now shadow maps are drawn once, and what only the eye needs comes at the end. A scene with four fine cascades and bloom takes less than half as long, and every pixel is the same as before.
+
+The same goes for frames on a screen: a shadow map is drawn again only if something in it moved, or the light or the camera did. `FrameStats::shadow_maps` says how many a frame drew.
+
+Scenes without shadows or bloom gain little, because the scene itself still has to be drawn 65 times.
+
+`ComputeSkinner` can now deform several models in one command encoder. All of them used to get the numbers of the last one.
+
+- **Reflect offscreen scenery in water.** Capture stationary parts of a scene once when the light changes. Water can now reflect those parts where its live reflection misses. An empty capture keeps the sky visible. _Packages:_ 🟠 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+#### Textures in 3D scenes stay sharp, bright, and full from afar
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+Every textured model looks a little different, and closer to what its artist made:
+
+- Ground and walls seen at a low angle stay sharp instead of smearing.
+- Fine patterns keep their brightness from afar. They used to get darker.
+- Leaves, nets, hair, and other cut-out textures keep their fullness from afar, and have no dark edges.
+- Glossy bumps don't sparkle or turn into mirrors when they are too small to see.
+- Normal maps with two channels (BC5) work. They used to draw black. GPUs that can't read BC5 get them unpacked. Models without tangents make them from the texture coordinates that the normal map uses.
+- Colours in KTX2 files are read as sRGB even if the file is labelled as linear, so they match the same picture in a PNG.
+
+If you compare pictures of your scenes in tests, expect every textured one to change once.
+
+A texture the GPU can't read, such as BC7 on a phone, used to draw as black or as noise. Now its material draws in its own colour, the log names the texture, and `FrameStats::unreadable_textures` counts it. Code that builds a `FrameStats` with every field needs the new one.
+
+The engine uses the mips in a KTX2 file as they are. The [3D guide](https://leptoskit.dev/docs/3d-scenes#textures) says what the tool that writes them has to do.
+
+#### Water in a game's world
+
+_Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+Insert a `Water` in a game's world and it is drawn with the 3D scene, in the window, in a browser, and in `GameRenderer3d::render_frame`, and moves on the game's clock. A game without water does no more work than before.
+
+`Water::default` mirrors the scene's sky, and `Water::under` a picture of one, for a scene that has none. Neither needs a GPU, so a game can fill a creek before it has a window. `Renderer::render_to_rgba_with_water` draws water to pixels in memory, and `Renderer::can_draw_water` says whether the camera is where water can be drawn. Waves now carry on when the size of the picture changes.
+
+Without HDR, water now has the exposure and the tone curve of the rest of the picture. It had neither before, so its brightness did not match what stood beside it.
+
+- **Know when everything in a game's picture is there.** The first time a computer draws a kind of surface, it is drawn more simply for a moment, or comes in late. `RenderStats::waiting` now says how many parts of the picture that is true of. Keep your loading screen up until it is 0, and players see the whole place at once. Scenes outside a game have the same number in `FrameStats::waiting`, which also counts models that are still loading. _Packages:_ 🟠 _leptoskit_3d_, 🟠 _leptoskit_game_, 🟠 _leptoskit_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+#### The thumb faces the fingers around what a hand holds
+
+_Packages:_ 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+With `Touch::grip`, the thumb bent beside the fingers, so its tip stood 2 cm off a mango and a hand seemed to balance it. Now the thumb comes round to the other side and closes against the fingers:
+
+```rust
+// The mango is 5 cm high.
+dad.reach_for(Hand::Right, Touch::at(mango).facing(Vec3::Y).grip(0.025));
+```
+
+There is nothing to set. How far a thumb gets is worked out from the skin of the model: around about 6 cm for an adult, and 4 cm for a small child. Around a thin handle it lies on the fingers. On something thicker, such as a shoulder, it stays beside them as before. `.flat()` and `.relaxed()` don't change.
+
+#### A crowd of recorded faces no longer fills the frame
+
+_Packages:_ 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A face recorded from an actor has a little of nearly every shape, and the GPU works each one out for every vertex of the face, whether it can be seen or not. A `Character` now leaves out what nobody can see:
+
+- A shape that weighs less than 0.005 is not drawn. Change that for a model with `BodyNames::faintest_shape`.
+- From about three metres away, a face shows its twelve strongest shapes. One too small to make out shows none, as before.
+
+Shapes come and go softly, also in a game that is paused. `Character::face` still gives the weight a shape has, not the one it is drawn with.
+
+#### Fingers close around what a hand holds
+
+_Packages:_ 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A hand on something kept the fingers of its motion, so curled fingers went into a flat wall. Now they lie on it, and a `Touch` can say how:
+
+```rust
+// Flat, without a word.
+dad.reach_for(Hand::Right, Touch::at(post).facing(Vec3::Z));
+// On the heel of the hand and the fingertips.
+dad.reach_for(Hand::Right, Touch::at(table).facing(Vec3::Y).relaxed());
+// Around a handle that is 24 mm thick. The place is the middle of it.
+dad.reach_for(Hand::Left, Touch::on(basket, "handle_l").grip(0.012));
+```
+
+Each finger bends until it touches, and no further than a finger goes. It is worked out from the skin of the model, so any hand will do. A child's shoulder is a bar too, with a radius of about 4.5 cm.
+
+It uses the three bones of each finger, such as `index_01_l` to `index_03_l`, or their names in `BodyNames::arms`. A finger the model lacks is passed over.
+
+A wrist now bends back by 75° instead of 60°, so a hand lies flat on lower things. The elbow still moves aside first to spare it.
+
+#### Hands reach for things and stay on them
+
+_Packages:_ 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A captured motion doesn't know where your table or the other person is, so a hand that should rest on a shoulder floated beside it. Now a `Character` can be told where a hand goes. The arm bends to get it there, the palm lies flat, and it stays there while the thing moves:
+
+```rust
+dad.reach_for(Hand::Right, Touch::at(post).facing(Vec3::Z));
+dad.reach_for(Hand::Left, Touch::on_bone(boy, "upperarm_r").facing(Vec3::Y).above(0.03));
+
+// Your game moves the basket, and the hands follow in the same step.
+dad.reach_for(Hand::Left, Touch::on(basket, "side_l"));
+
+dad.let_go(Hand::Left);
+```
+
+It works on top of any motion. `dad.hand(Hand::Left)` says whether the hand is there. An arm that is too short gets help from the chest, and never stretches: `OutOfReach(metres)` says how much nearer the thing has to be. The fingers do what the motion does.
+
+It needs the bones `upperarm_l`, `lowerarm_l`, and `hand_l`, and finds the palm with the first bone of each finger, such as `index_01_l`. Give other names in the new `BodyNames::arms`. If you list every field of `BodyNames` yourself, add this one, or end the list with `..BodyNames::default()`.
+
+#### Look around with the mouse past the window's edge
+
+_Packages:_ 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A game can hold the mouse pointer in its window and read how far the mouse moves, so a camera that follows it is never stopped by the window's edge. It works in `GameWindow` on macOS, Windows, and Linux, and in `GameCanvas` in a browser.
+
+```rust
+// When the player clicks:
+world.get_or_insert_default::<Pointer>().capture();
+
+// In a system, in any stage:
+let turn = world.get::<Pointer>().unwrap().motion() * 0.002;
+```
+
+Escape and going to another window give the pointer back, and `Pointer::is_captured` says so. A browser wants a click before it lets a page hold the pointer, so `capture` waits for one. Games that do not ask for the pointer behave as before.
+
+#### Text over a game has the size you give it
+
+_Packages:_ 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+The interface of a `GameWindow` drew all its text in one size, in plain strokes, eight points from the edge of its box. It now follows the size, line-height, and alignment classes, wraps to its box, and is sharp on displays of any density. A button's title is in the middle.
+
+It is written in Skribble Noto, which has the letters of Western and Central Europe and of West African languages such as Efik, Ibibio, Igbo, and Yoruba. A game can bring a typeface of its own:
+
+```rust
+GameWindow::new(app).font(include_bytes!("../assets/Lettering.ttf"))?
+```
+
+Only builds with the `game-window` feature contain the typeface, which is 48 KB. A game in a browser has its interface in the page, and does not change.
+
+#### Eyelids follow the eyes
+
+_Packages:_ 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+Someone who looked down did so with wide open eyes, and seemed to stare. Now the lids of a `Character` go along with its eyes, when its model has bones for the eyes and the shapes `eyeLookDownLeft`, `eyeLookUpLeft`, and the same on the right. There is nothing to call. A blink shuts the eyes wherever they look, and `set_face` still goes on top.
+
+Two things to know about your model:
+
+- **The lids now decide these four shapes, not the clip.** A clip's own lids belong to where its eyes looked, and they may look elsewhere now.
+- **Leave the shapes out of the eyeballs.** There they turn the eyes a second time.
+
+The names of shapes may end in `_L` and `_R` as well as in `Left` and `Right`. A model that wrote them the short way did not blink until now, and nothing kept its eyes from opening too wide.
+
+#### A character can carry something while it walks
+
+_Packages:_ 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+To have someone walk with a bowl in front of them, you needed a second walk, a second stop, and a second turn with that arm in them. Now a clip of the arm alone lies over whatever plays:
+
+```rust
+boy.play("walk");
+boy.set_layer("carry_right", 1.0, 0.3); // all of it, in 0.3 seconds
+boy.set_layer("carry_right", 0.0, 0.3); // and gone again
+```
+
+A layer turns only the bones that its clip turns. It is always as far through as the motion under it, so an arm sways with the steps and is nearly still over someone who stands. It comes and goes without a jump, also while the motion under it changes.
+
+Several can be on at once, such as an arm that carries and the fingers of the other hand around a stick. A hand that reaches for something, and fingers around what they hold, go before any layer. `boy.layer("carry_right")` says how much of it there is. Characters without layers cost what they did.
+
+#### Characters look at things
+
+_Packages:_ 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+`Character::look_at` has someone look at a point, at another entity, or into somebody's eyes. The eyes jump there first, the head follows, and the chest helps when it is far to the side. The eyes stay on the target while everything moves, jump about on it a little, and blink on the way to something far off.
+
+```rust
+dad.look_at(boy);
+dad.look_at(Gaze::at_bone(boy, "hand_r").chest(0.0));
+dad.look_freely();
+```
+
+It works on top of any motion. A look takes the place of the small glances that people who stand make by themselves.
+
+#### People who stand still are no longer frozen
+
+_Packages:_ 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A `Character` that stands now shifts its weight from one leg to the other, breathes, and looks about. You write nothing for it, and no two people do it together. Feet stay where they are, and all of it fades once someone walks.
+
+```rust
+character.set_idle_motion(0.0); // a guard at attention
+```
+
+- 1 is what people do unless you say otherwise, less is calmer, and 0 is none.
+- `Character::seed` fixes the movements, together with the blinks.
+- What a motion moves much itself is left to it. Someone who sits breathes and looks about, but does not shift their weight.
+- `BodyNames::{spine, shoulders, neck, head, eyes}` name the bones it moves. A face without bones for its eyes uses the shapes `eyeLookInLeft`, `eyeLookUpLeft`, and so on.
+- A leg that is bent to reach its foot now gets it there to a thousandth of a millimetre. It was up to half a millimetre off.
+
+#### People's lips follow what they say
+
+_Packages:_ 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A `Character` could smile, blink, and look at you, but a voice came from a still mouth. Now their lips, jaw, and brows go along with a recording:
+
+```rust
+// Once, where the line is loaded.
+let line = Arc::new(Speech::new(&voice, &letters));
+
+// In the step in which the sound starts.
+character.say(&line);
+```
+
+`letters` says when each character of the text is said, as services that make voices from text give it with the sound. Lips meet for every _m_, _b_, and _p_, are round for _two_, and open further when someone speaks up. Without letters, the jaw follows how loud the voice is.
+
+`say_from` keeps the lips with a sound that starts late or stops to load, `hush` interrupts someone, and `saying` tells where in the line they are. The model needs the mouth shapes that ARKit names, `jawOpen` first of all.
+
+#### Things stay in the hand that holds them
+
+_Packages:_ 🟠 _leptoskit_game_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+To put a mango in someone's hand, a game had to copy the place of a bone in every step, turn it the right way, and curl the fingers in the clip. Now a `Character` holds it:
+
+```rust
+let touch = Touch::at(mango).facing(Vec3::Y).grip(0.025);
+
+// Once the hand is on it, or when a clip has brought the hand down.
+dad.hold(Hand::Right, touch);
+
+// Puts it down, or throws it.
+dad.let_go(Hand::Right);
+```
+
+It is the same `Touch` as for `reach_for`. The thing is in the hand in every step and in the pictures between them, and the fingers stay closed around it while the arm does what the motion does. A hand that is told to reach for something else brings it there.
+
+A thing with a `RigidBody` goes on as fast as the hand when it is let go. While it is held, nothing else moves it and nobody bumps into it. If somebody else takes it, the first hand opens. `dad.held(Hand::Right)` says what is in there.
+
+`let_go` does for a hand that reaches what it did before.
+
+#### Add CMS runtime crate and anti-flash DelayedLoading
+
+_Packages:_ 🟠 _leptoskit_native_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1921](https://github.com/leptoskit/leptoskit/pull/1921)
+
+Adds `LoadingState` and `DelayedLoading` (pure `@starting-style` + `delay-*` anti-flash loading wrapper, default `200 ms`) beside `Skeleton` in `leptoskit_native::components`.
+
+Adds the workspace `leptoskit_cms` and `leptoskit_cms_macros` crates (`#[derive(Slots)]`, `#[derive(Document)]`, `#[derive(Collection)]`, instant-first L0/L1/L2 `CmsClient` with LKW v1 + LZ4 persistent snapshots, singleflight coalescing, strict `LiveOnly` zero-stale enforcement, Canvist-compatible `RichTextView`, editorial review gates, rollback, redirects, and site feeds).
+
+#### Commands on a Mac go to the app you used last
+
+_Packages:_ 🟠 _leptoskit_testing_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1811](https://github.com/leptoskit/leptoskit/pull/1811)
+
+Every command on a Mac had to name its app, and `lk device open TextEdit --kind macos --show` failed because it didn't. Now `open` is enough: the commands after it, from the same directory, are for that app. `--app` turns to another one. Documents and the MCP tools do the same after an `open_app` step.
+
+- `lk device enter-text "Save As" "/Users/ada/Notes/list"` saves a file under a full path. It goes to the folder and then types the name. Before, macOS opened its field for a folder in the middle of the path, and the file got a name such as "Users/ada/Notes/list".
+- `lk device press-key shift+right --times 6` presses a key several times, and so does `"times": 6` in a `press_key` step.
+- A screenshot shows only the app's windows, and no longer the whole screen with everything else in grey. On a large screen, or with two of them, an app was too small in it to read. It has one pixel for each point and says what to add to a place in it to click there. The one with all of a Retina screen's pixels is beside it, with `-2x` in its name.
+- `tap "Save As…"` holds `option` for menu items that show only then. Before, the click hit "Duplicate", which is in the same place.
+- `tap --at -201,-730` clicks on a screen to the left of the first one, or above it. The command line took such a place for an option.
+- A snapshot after a click on a Mac says when nothing changed, and that the app may list the element in the wrong place. Apple's Chess does that with its squares.
+- A snapshot keeps the line breaks of a text, as `\n`. Before, all its lines ran together.
+- `tap "closed"` on a word inside a text says which input has it, and how to select it there with `cmd+f`.
+- A command for an Android device no longer waits until Xcode's tools have listed their simulators and iPhones. On one Mac that took 23 seconds each time.
+- `lk device list` says that commands on a computer need an app.
+- `tap "Three"` finds the calculator's key "3", because a snapshot shows its id: `button "3" id=Three`.
+
+- **Agents can double-click.** `lk device double-tap "Report"`, or `double-click`, taps an element twice in a row: on a Mac it opens a file in Finder or selects a word in a text, on a phone it zooms in on a map or a photo, and a web page gets a `dblclick`. `--at 120,300` does it at a place. In documents and for the MCP tools the steps are `double_tap` and `double_tap_point`. _Packages:_ 🟠 _leptoskit_testing_, 🟠 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1811](https://github.com/leptoskit/leptoskit/pull/1811)
+- **Drag an icon or a row somewhere else.** `lk device drag "@e3" 200,640` picks something up and puts it down elsewhere: an app's icon, a row of a list, or a card on a website. Each end is a ref, visible text, or a point, and `--before` or `--after` puts a row between two others in its list. `swipe` can't do that, because it moves at once and the page scrolls instead. On a website the pointer moves in small steps, so pages that follow it themselves notice the drag too. Agents have the same step as `drag` in `lk mcp serve`. On Android the finger keeps still long enough at the end for the newest Chrome to drop a card. A slow `swipe` through a driver, as on an iPhone, no longer takes twice the time it was given. _Packages:_ 🟠 _leptoskit_testing_, 🟠 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+#### Add enforced native/desktop host verification, containerized reproducible Wasm guest builds, and out-of-page browser extension verification:
+
+_Packages:_ 🟠 _leptoskit_gtk_, 🟠 _leptoskit_codepush_, 🟠 _leptoskit_wasm_, 🟠 _leptoskit_extension_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1801](https://github.com/leptoskit/leptoskit/pull/1801)
+
+- Explicit fail-closed `GuestVerificationMachine`, immutable `HostVerificationStatus`, `AllowedPluginsPolicy`, and `wasm32`-compatible `BrowserVerifier` in `leptoskit_codepush::verify`.
+- Host-owned `PluginPolicy` allowlist enforced inside `leptoskit_wasm` (`resolve` and `submit`) and automatically preserved across `WasmHost::replace_guest` code-push updates.
+- Verified desktop code push unlocked in `leptoskit_cli` (`rust_desktop`) when `[codepush.provenance]` is valid, emitting host-owned provenance pins and `PluginPolicy` enforcement into generated `registrant.rs`, plus host-owned GTK4 verification chrome in `leptoskit_gtk::verification`.
+- Containerized offline double-build Wasm guest builder `lk verify guest-build` for reproducible `wasm32-unknown-unknown` bundles.
+- Out-of-page verification badge and report helper in `leptoskit_extension::verify`.
+
+#### Your app's fonts on Linux and Windows
+
+_Packages:_ 🟠 _leptoskit_gtk_, 🟠 _leptoskit_windows_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1880](https://github.com/leptoskit/leptoskit/pull/1880)
+
+Text on Linux and Windows is now drawn and measured in the fonts `[theme.fonts]` declares, chosen with the same `font-[var(--name)]` class as everywhere else. Before, both drew every text in the system font and said nothing. An app you already have needs no change to its own files: build it again. Its texts take the room the font needs, so lines can become longer or shorter than they were.
+
+Not supported yet:
+
+- Windows draws a variable font at the one weight its file starts at, so `font-bold` changes nothing there. Declare a file for each weight you use. Linux draws every weight of a variable font.
+- Windows refuses a font whose own family name is longer than 31 characters, and draws the system font.
+- HarmonyOS, watchOS and the terminal still draw the system font.
+
+#### Controlled Win32 TextView and window close veto
+
+_Packages:_ 🟠 _leptoskit_windows_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1916](https://github.com/leptoskit/leptoskit/pull/1916) · _Closed issues:_ [#1509](https://github.com/leptoskit/leptoskit/issues/1509)
+
+Add an opt-in controlled `TextView` attachable to a `TextArea` control via `WindowsBackend::attach_text_view`, preserving exact UTF-16 text and line endings, full-width directed selections, bounded deferred clipboard/IME `BulkText` payloads, and deterministic epoch-based revocation of stale edit intents.
+
+Also add `WindowsWindow::set_close_listener`, `clear_close_listener`, `request_close`, and `callbacks_retired` (along with `WindowsBackend::clear_listeners` and `has_active_callbacks`) so hosts can veto `WM_CLOSE` and confirm listener release deterministically.
+
+#### Multi-route failover, network metrics, and wire CI gates
+
+_Packages:_ 🟠 _leptoskit_apm_, 🟠 _leptoskit_rpc_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1888](https://github.com/leptoskit/leptoskit/pull/1888)
+
+Adds ranked multi-route live failover with make-before-break upgrades, zero-packet egress IP change tracking, zero-PII APM network metrics, and automated RPC/wire byte-budget and resilience CI gates:
+
+- **`leptoskit_rpc`**: Adds `client::routes` (`RouteKind::{Loopback, Lan, Tailnet, Public, Relay}`, `RouteEndpoint`, `RoutePolicy`, `RoutePreflight`, `PreflightResult`, `RouteMetrics`, `configure_routes`, `configure_routes_with_preflight`) with parallel bounded preflights, `expected_env_id` verification before sending credentials, `https -> http` downgrade refusal, sticky last-working route selection, exponential silence backoff (10 s to 30 min), and 5-minute anti-flap cooldown.
+- **`leptoskit_rpc` live client**: Adds a dedicated make-before-break upgrade path on `LiveClient` that probes higher-ranked routes without tearing down the active fallback socket and defers cutover while at-most-once actions or non-resumable streams are active, plus zero-packet `detect_local_egress_ip()`, `EgressIpTracker`, `notify_network_change()`, `MultiRouteClients`, and the deterministic `rpc_wire_bench` example.
+- **`leptoskit_apm`**: Adds zero-PII `NetworkEvidence` on `Snapshot` (`rx_bytes`, `tx_bytes`, `decoded_bytes`, `compression_ratio`, `failovers`, `route_upgrades`, `offline_queue_depth`, `offline_queue_max_depth`), recording helpers on `Analytics`, and OTLP metric export preserving `metrics[0]` compatibility.
+- **CI (`performance.yml` and `benchmarks/`)**: Adds `benchmarks/scripts/rpc_bench.ts`, unit tests in `benchmarks/tests/rpc_bench_test.ts`, and a fast path-filtered Linux `rpc` job in `.github/workflows/performance.yml` reporting byte budgets and enforcing all zero-violation virtual-clock gates.
+
+- **Choose crash reporting and usage analytics per Cloud project.** Organisation owners can approve or stop each stream in project settings or apply `[cloud.analytics]` and `[cloud.crashes]` with `lk cloud project collection`. New projects suggest both choices and wait for confirmation. Existing projects stay off. Usage events expire after 90 days by default. The managed collector counts events without charging, and crash reporting stays free on every plan. _Packages:_ 🟠 _leptoskit_analytics_, 🟠 _leptoskit_config_, 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_app_, 🟠 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1985](https://github.com/leptoskit/leptoskit/pull/1985)
+
+#### Crash reports name the functions of a release build
+
+_Packages:_ 🟠 _leptoskit_analytics_, 🟠 _leptoskit_config_, 🟠 _leptoskit_cli_, 🟢 _leptoskit_axum_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1961](https://github.com/leptoskit/leptoskit/pull/1961)
+
+A release web build has no function names in it, so a crash report from a browser said `wasm-function[812]`. With this setting, the build writes the names to `dist/function-names`:
+
+```toml
+[bundle]
+function_names = true
+```
+
+Your server sends the file to the analytics service when it starts, with `analytics.send_function_names(&site_root)`. Crash reports then name the functions, and a crash in one function is one issue in every version.
+
+Browsers can't download the names: `leptoskit_axum::static_files` refuses the file. The client grows by about 30 bytes, which say which build it is.
+
+#### The analytics service stores and groups crash reports
+
+_Packages:_ 🟠 _leptoskit_analytics_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1938](https://github.com/leptoskit/leptoskit/pull/1938)
+
+The analytics service takes crash reports at `POST v1/crashes`, groups the ones with the same cause, and deletes each 90 days after it happened. `LEPTOSKIT_ANALYTICS_CRASH_DAYS` changes how long, and `0` turns crash reports off.
+
+A report can't carry a crash's message, which often quotes what someone was doing. It has no field for free text, and the service refuses a report with a field it doesn't know. An event named `$exception` is refused too, because other libraries put the message in it.
+
+The app's server reads and manages crashes with `crash_issues`, `crash_issue`, `set_crash_status`, and `delete_crash`. Resolving one takes the version with the fix, and it opens again when that version or a newer one crashes the same way.
+
+The service adds two tables, `crash_issues` and `crash_reports`, when it starts.
+
+#### Browsers and servers report their crashes
+
+_Packages:_ 🟠 _leptoskit_analytics_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1940](https://github.com/leptoskit/leptoskit/pull/1940)
+
+`client::crashes` reports a web app's crashes to the analytics service: panics, errors nothing caught, and failed promises. Nothing is sent until the person agrees. The app decides when to ask, and passes the answer to `set_consent`, which remembers it:
+
+```rust
+crashes::init(crashes::Options {
+	version: env!("CARGO_PKG_VERSION"),
+	route: leptoskit_router::page_pattern::<Route>,
+	..crashes::Options::default()
+});
+```
+
+On a server, `Analytics::report_panics` reports panics in routes and background jobs.
+
+A report says where a crash was and what kind it is, and never its message. The browser sends it without cookies and without the page's address.
+
+#### Page views no longer store the page's address
+
+_Packages:_ 🟠 _leptoskit_analytics_, 🟠 _leptoskit_router_, 🟢 _leptoskit_admin_pages_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1936](https://github.com/leptoskit/leptoskit/pull/1936)
+
+Product analytics kept the full address of every page view, with its query, its title, and the full address of the page someone came from. Those can hold ids, names, and what someone searched for. Now a view says which route was shown, such as `/notes/:note`, and nothing about which note.
+
+Name the route when the client starts:
+
+```rust
+web::init(web::Options {
+	route: leptoskit_router::page_pattern::<Route>,
+	..web::Options::default()
+});
+```
+
+Until an app does that, its views are counted without a page. The service also drops addresses that arrive from older clients and scripts, so updating the service is enough to stop storing them. A script that records pages sends the route's pattern as `$lk_route`. It is stored as `$pathname`, so saved insights and filters keep working.
+
+**Addresses that are already stored stay as they are.** To remove them, run this on the analytics database. It can't be undone, and top pages from before then are lost. On SQLite:
+
+```sql
+UPDATE events SET properties = json_remove(properties, '$."$current_url"', '$."$pathname"', '$."$title"', '$."$referrer"');
+UPDATE sessions SET entry_url = '', exit_url = '', entry_pathname = '', exit_pathname = '';
+```
+
+On Postgres:
+
+```sql
+UPDATE events SET properties = (properties::jsonb - '{$current_url,$pathname,$title,$referrer}'::text[])::text;
+UPDATE sessions SET entry_url = '', exit_url = '', entry_pathname = '', exit_pathname = '';
+```
+
+One load of a page also counted as two views in an app that uses `leptoskit_router`, because the router rewrites the page's history entry when it starts. A view now counts when the path changes, so changing only the query is no longer a view either. Expect page view counts to fall by about half for such apps, and bounce rates to rise to what they really are.
+
+`Href::pattern` and `leptoskit_router::page_pattern` name a route without its parameters.
+
+#### See and resolve crashes in the admin and with `lk crashes`
+
+_Packages:_ 🟠 _leptoskit_admin_, 🟠 _leptoskit_admin_pages_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1970](https://github.com/leptoskit/leptoskit/pull/1970)
+
+The admin's Analytics area has a Crashes page. It lists the crashes your app reported, grouped by cause, the latest first. A crash's page shows its stack, its versions, and its newest reports, and there you can resolve, ignore, or delete it.
+
+`lk crashes` shows the same in the terminal while `leptoskit dev` runs in your project:
+
+```sh
+lk crashes
+lk crashes show <id>
+lk crashes resolve <id> --version 1.4.1
+```
+
+`lk mcp` has a `crashes` tool, so your coding agent can read them. It can't change them.
+
+#### Android push needs no Firebase project
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_notifications_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1976](https://github.com/leptoskit/leptoskit/pull/1976)
+
+An Android app gets pushes with `[native.android] push = true` alone. Without Firebase settings, the generated app takes them through Google Play services, as Chrome does, and `native::enroll` asks the notifications service for the key it needs. App code doesn't change. Before, a build with no Firebase settings stopped with an error.
+
+When Google drops a phone's address, `native::reconcile` replaces it at the next launch and removes the old one. It learns that from the new `push_endpoint_summary` query, which answers one of a person's own devices.
+
+A send's `android` options reach these phones too: the channel, color, icon, and tag. An image isn't shown, and silent data messages don't arrive.
+
+The service needs Web Push set up, which LeptosKit Cloud does by itself. The phone needs Google Play services, and Google documents this route for browsers only, so keep the inbox as the place where every notification can be found. An app with Firebase settings works as before.
+
+#### Android push needs no google-services.json
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_cli_, 🟢 _leptoskit_plugin_notifications_, 🟢 _leptoskit_notifications_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1964](https://github.com/leptoskit/leptoskit/pull/1964)
+
+An Android app that takes push had to carry a `google-services.json` from the Firebase console. The three values it needs can now go in `leptoskit.toml`:
+
+```toml
+[native.android]
+push = true
+
+[native.android.firebase]
+project-id = "my-app-1a2b3"
+app-id = "1:123456789012:android:0a1b2c3d4e5f"
+api-key = "<your project's Android API key>"
+```
+
+None of them is a secret, and a flavor with its own package ID can set its own `app-id`. A value that Firebase never issues, such as an iOS app's id, stops the build and says which one it is.
+
+An app that has the file keeps working without a change. With both the file and the table, the build stops and asks you to keep one.
+
+- **Add your own commands to an app CLI.** Set `commands` under `[cli]` in `leptoskit.toml` to the directory of a crate that exports a clap `Commands` enum. `lk cli generate` builds those commands into the same program as the ones generated from your RPCs. They run without a server or a sign-in, and appear in help, shell completions and snapshots. A name or flag that clashes with a generated one stops the build. _Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_rpc_codegen_, 🟠 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1538](https://github.com/leptoskit/leptoskit/pull/1538)
+
+#### Build staging and production apps from one project
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1787](https://github.com/leptoskit/leptoskit/pull/1787)
+
+Write the parts of `leptoskit.toml` that differ again under `[flavors.staging]`, and `lk build --flavor staging` builds a second app that installs next to the production one. It gets its own package id, name ("Water Staging") and code push channel without further settings, and can have its own icon, endpoints and stores. Its web build goes to `.leptoskit/flavors/staging/dist`, so it never mixes with production's `dist`.
+
+Two new settings help here and work without flavors too: `app.display_name` is the name people see, and `[env]` holds public values that are compiled into the app and read with `env!`. `lk dev` uses `[flavors.dev]` when there is one. Commands for servers and HarmonyOS builds refuse a flavor.
+
+#### Add platform-witnessed verifiable deployments for LeptosKit Cloud.
+
+These are the parts: LeptosKit Cloud accepts `[cloud.verify]` but does not act on it yet, so a deploy ignores the settings:
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_runtime_, 🟠 _leptoskit_cloud_worker_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1800](https://github.com/leptoskit/leptoskit/pull/1800)
+
+- `[cloud.verify]` configuration (`enabled`, `mode`, `repository`, `require_reproducible`, public-only `egress_allowlist`, `transparency_log`) with regenerated JSON schemas.
+- `CloudAttestation`, `VerificationBundle`, and explicit fail-closed `CloudVerificationMachine` in `leptoskit_cloud::verify`, plus edge-owned `CloudWitnessService` and `/.well-known/leptoskit/*` witness/transparency Axum routes in `leptoskit_cloud::server::verify`.
+- Signed in-toto SLSA v1 provenance generation and `--verified` / `--witness-key-file` worker build mode in `leptoskit_cloud_worker`.
+- Egress CIDR allowlist `NetworkPolicy` enforcement (`allow-egress-allowlist`) and digest-pinned `verified_release_admission_policy` in `leptoskit_cloud_runtime`.
+
+#### Add `[cms]` settings, CMS lint rules, and an agent skill
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_cli_, 🟠 _leptoskit_lint_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1918](https://github.com/leptoskit/leptoskit/pull/1918)
+
+Adds the `[cms]` configuration table (`mode`, `studio_enabled`, `studio_path`, `space`, `locales`, `default_locale`, `strict_keys`, `[cms.workflow]`, `[cms.media]`, `[cms.cache]` with `default_freshness` / `client_persist` / `loading_delay_ms` / `live_only_slots`, `[cms.environments]`, and `[cms.sites.<name>]`) with full validation and updated JSON Schema contracts (`leptoskit.v0.schema.json`).
+
+Adds four pre-deploy CMS content-safety rules to `leptoskit lint`:
+
+- `cms_no_raw_key` (elevated to `deny` when `[cms] strict_keys = true`): rejects raw magic-string slot keys and directs authors to typed `#[derive(cms::Slots)]` enum variants.
+- `cms_unused_slot`: cross-file check flagging declared `#[derive(cms::Slots)]` variants never referenced anywhere in the project.
+- `cms_deprecated_slot`: flags references to deprecated slot variants before deployment.
+- `cms_missing_fallback`: requires `.fallback(...)`, `.empty_if_unpublished()`, `#[cms(fallback = "...")]`, or (for `live-only` slots) `.unavailable(...)` / `.pending(...)` on CMS slot, image, region, zone, and document views.
+
+Updates the public documentation (`guide/48-cms.md`, `guide/03-configuration.md`, `guide/23-linting.md`) and embeds the new `cms-and-content` reference inside `lk skill`.
+
+#### Desktop CodePush, native auto-updater, and Cloud updates
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_plugin_updater_, 🟠 _leptoskit_codepush_, 🟠 _leptoskit_wasm_, 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cli_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1908](https://github.com/leptoskit/leptoskit/pull/1908)
+
+- **Desktop CodePush (macOS, Windows, Linux)**: Generated macOS, Linux, and Windows hosts now support over-the-air Wasm updates, including seamless **in-app hot refresh** without restarting (`WasmHost::replace_guest` / `App::replace_guest` / `launch_staged_in_app`), background staging, startup crash rollback, and automatic old-bundle cleanup.
+- **Native Desktop Auto-Updater (`leptoskit_plugin_updater`)**: Full Electron `autoUpdater`-class updates for macOS, Windows, and Linux supporting **LeptosKit Cloud** feeds (`/_leptoskit/updates/{org}/{project}/{env}`) and **self-hosted** update servers (`updater_router` / `lk updater serve`) or static CDNs. Supports user prompts (`Prompt`), **forced / mandatory background download, atomic binary/bundle swap, and runtime restart** (`ForceBackground` / `mandatory: true`), and `InstallOnQuit`. Enforces cryptographic Ed25519 + OS-native signatures by default on **macOS and Windows**, while keeping signatures **optional/configurable on Linux**. Includes automatic post-boot cleanup of old versions and caches (`RetentionPolicy` & `VersionStore::cleanup`).
+- **LeptosKit Cloud & CLI**: Built-in CodePush (`/_leptoskit/codepush/...`) and native desktop auto-updater (`/_leptoskit/updates/...`) endpoints with O(1)-RAM streaming delivery, signed release enforcement, staged rollout controls, and automatic retention sweeping. New `lk updater` subcommands (`keygen`, `release`, `publish`, `serve`, `check`, `prune`, `rollout`, `retention`), plus `lk codepush publish --cloud`, `lk codepush release --binary-deltas`, and `lk codepush prune`.
+- **Configuration & Schemas**: Added `[updater]` (and per-target `[targets.<name>.updater]`) plus desktop `[codepush]` `activation` (`in-app`, `next-launch`, `force-restart`) and `retain_previous_versions`, and regenerated the published JSON Schemas.
+- **OTA Performance**: Gear rolling-hash delta generation with flat chained tables and L1 bucket bitset, compact `LKD2` binary delta wire format (`.lkdelta`), 64 KiB constant-memory streaming patching, header-only container reads, O(1) `ReleaseStore` lookups, SHA-256-keyed `VerifiedCache`, and shared `wasmi::Engine` pooling for fast in-app Wasm hot reload.
+
+#### One-step desktop updates and GitHub Releases forwarding
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_plugin_updater_, 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cli_, 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_codepush_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1926](https://github.com/leptoskit/leptoskit/pull/1926)
+
+Setting up native desktop auto-updates and CodePush now takes a single command, and LeptosKit Cloud can host signed desktop update feeds for free by forwarding downloads straight to GitHub Releases.
+
+- **`lk updater init`**: generates Ed25519 signing keys outside the repository, writes `[cloud]`, `[updater]` (including optional `github_repo`), `[codepush]` (`--with-codepush`), and `native.plugins = ["updater"]` into `leptoskit.toml`, wires `leptoskit/updater` and `leptoskit_plugin_updater` across the app crate and macOS/Linux/Windows hosts, and scaffolds a desktop-only `UpdateBanner` component.
+- **Free zero-egress LeptosKit Cloud forwarding to GitHub Releases**: pass `--github-release owner/repo@vX.Y.Z`, `--from-github` (reading `[updater].github_repo`), or `--external-base-url` with `--publish` to `lk updater release` or `lk updater publish`. LeptosKit Cloud serves the signed manifest, rollout cohorts, and kill switches while responding to artifact downloads with a `307 Temporary Redirect` directly to GitHub Releases — zero Cloud storage or egress, with full Ed25519, SHA-256, and OS signature verification on the client.
+- **Desktop plugin & host fixes**: fixes `leptoskit_plugin_updater` runtime metadata (`tui` instead of unsupported `watchos`/`wearos`), makes `native.plugins = ["updater"]` skip mobile/non-desktop targets safely, fixes macOS `"in-app"` CodePush activation parsing, and forwards `auto_download` and `install_on_quit` from `[updater]` into desktop hosts.
+- **End-to-end desktop OTA tests & advisory CI**: adds live Linux/macOS/Windows integration tests covering on-the-fly CodePush guest hot-swaps (with trap rollback and cleanup) and native auto-updater atomic swap + real process relaunch (direct `LKD2` deltas and `307` GitHub Releases forwarding), plus a non-required cross-OS workflow in `.github/workflows/desktop-ota-e2e.yml`.
+
+#### Set code push independently for each app target
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1518](https://github.com/leptoskit/leptoskit/pull/1518)
+
+Use `[targets.<name>.codepush]` to replace the app-wide settings for one target. Keep store targets disabled and opt in to a strict internal iOS or Android track, or a direct Android track. The release planner and evidence checks use the target's policy at each commit. Targets without an override retain the existing root settings.
+
+Rust callers using exhaustive `TargetConfig` literals need to add `codepush: None` to keep the app-wide policy.
+
+#### Declare what `lk verify` checks in `leptoskit.toml`
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_codepush_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1793](https://github.com/leptoskit/leptoskit/pull/1793)
+
+Added `[verify]` and `[verify.capabilities]` configuration in `leptoskit.toml` alongside `[lint] auditability` anti-obfuscation rule knobs so projects declare their repository, trusted deployment keys, transparency log, tracking posture, egress allowlist, and secret purposes in one place.
+
+Added `leptoskit_codepush::verify` with reusable, `wasm32`-compatible DSSE signing, RFC 6962 Merkle transparency log inclusion and consistency proofs with an anti-equivocation monitor, canonical frontend asset and capability manifests with SHA-384 SRI, and an explicit observable `VerificationMachine` state machine deriving `TrustLevel` strictly from verified claims.
+
+Upgraded `lk verify deployment` to support Deployment Policy v3 (binding frontend asset trees, API specs, capability manifests, and transparency checkpoints) with `--json` state-machine output, added `lk verify init`, and allowed `lk verify build` to derive recipes automatically from `[verify]` in `leptoskit.toml`.
+
+#### Guard app-wide recovery across mobile scenes
+
+_Packages:_ 🟠 _leptoskit_bridge_, 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1519](https://github.com/leptoskit/leptoskit/pull/1519)
+
+On iOS and Android, call `leptoskit::guest::rollout::capture_recovery` before saving or reconciling all scenes. Pass the captured receipt to `saved_or_recovered_with` only after the save is durable. A new grant invalidates the receipt even if the operation finishes during the save. Capture again and reconcile the newer work before acknowledging it.
+
+An older host cannot acknowledge a guarded save. An explicitly disabled host returns `RecoveryCapture::Disabled`. Keep `saved_or_recovered` for single-owner flows that exclude new grants through acknowledgement.
+
+#### A compressed offline cache and a sturdier outbox
+
+_Packages:_ 🟠 _leptoskit_plugin_filesystem_, 🟠 _leptoskit_plugin_network_, 🟠 _leptoskit_rpc_, 🟠 _leptoskit_query_, 🟢 _leptoskit_plugin_sqlite_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1884](https://github.com/leptoskit/leptoskit/pull/1884)
+
+Adds compressed offline read caching, durable vs. evictable filesystem roots, WAL-mode SQLite, multi-observer native network hints, and hardened offline RPC outbox replay:
+
+- **`leptoskit_query`**: Adds `QueryClient::persist_with`, `CacheStorage` / `MemoryCacheStorage`, `PersistOptions`, `PersistHandle`, `encode_snapshot` / `decode_snapshot` (LKW v1 + Auto-LZ4), `dehydrate_persistable`, `hydrate_with_gc_time`, and `OnlineManager::{set_metered, is_metered}` with 1 s settle debouncing, startup echo suppression, blur flush, and oldest-first LRU byte eviction.
+- **`leptoskit_plugin_filesystem`**: Adds `StorageRoot::{Data, Cache}` and root-aware bridge methods (`MethodId(7..=13)`) with independent quotas and OPFS cache isolation while keeping legacy `MethodId(0..=6)` on `Data`.
+- **`leptoskit_plugin_sqlite`**: Enables SQLite `WAL` journal mode with `synchronous=NORMAL` and a 4 MiB `journal_size_limit` while preserving page quotas and symlink-escape checks.
+- **`leptoskit_plugin_network`**: Adds `Snapshot::{is_online_hint, is_metered}`, Windows runtime metadata, shared guest single-flight fan-out (`SharedSource`) preventing Apple/Android `Error::Busy` collisions, and `observe_changes` / `guest::subscribe_default` with desktop polling fallback.
+- **`leptoskit_rpc`**: Fixes expired-token `AuthStatus { refused: true }` wiping queued mutations before `Credentials::refused()` can renew them, replaces `DefaultHasher` identity stamps with deterministic 64-bit FNV-1a, migrates the native guest outbox to compressed LKW v1 under `StorageRoot::Data` (`rpc/offline_queue.lkw`), adds bounded eviction (`MAX_OFFLINE_QUEUE_CALLS` / `MAX_OFFLINE_QUEUE_BYTES`), causal `seen_state` / `OfflinePrecondition` checks, `flush_offline_queue()`, and bridges native `leptoskit_plugin_network` updates into `OnlineManager`.
+
+#### HTTP compression and cacheable GET queries
+
+_Packages:_ 🟠 _leptoskit_plugin_http_, 🟠 _leptoskit_axum_, 🟠 _leptoskit_rpc_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1881](https://github.com/leptoskit/leptoskit/pull/1881)
+
+Low-bandwidth HTTP responses are now compressed and conditionally cached by default across server, browser, and native clients:
+
+- **`leptoskit_axum`**: Added `compression_layer()` and `compression_layer_with(CompressionOptions)` (Brotli quality 4 and Gzip with `Vary: accept-encoding`), wired into `dev_router()`. Automatically skips already-encoded precompressed assets, small payloads below 256 bytes, `text/event-stream`, `application/grpc`, `application/vnd.leptoskit.wire.v1`, and already-compressed media (`image/*` except `image/svg+xml`, `audio/*`, `video/*`, `font/woff*`, archives).
+- **`leptoskit_plugin_http`**: Native HTTP requests now advertise `Accept-Encoding: br, gzip` when the caller omits it and stream-decompress `br`, `gzip`, and `deflate` responses incrementally within `max_body_bytes` (plus a compressed wire-byte cap) to reject zip bombs mid-stream with `Error::TooLarge` and truncated streams with `Error::Transport`.
+- **`leptoskit_rpc`**: Read-only `#[rpc::query]` routes now accept `GET` (`?input=<json>` or `?w=<base64url-lkw>`), emit weak content-derived `ETag`s with `Cache-Control: private, no-cache` and `Vary: accept, authorization, cookie`, and return `304 Not Modified` on `If-None-Match` hits while keeping mutations and actions `POST`-only. Remote RPC clients issue conditional `GET` requests backed by a bounded per-client `ETag` cache (invalidated on `reauthenticate()`), falling back transparently to `POST` on oversized URLs or `405` from older servers.
+
+#### Smaller and faster live updates over WebSockets
+
+_Packages:_ 🟠 _leptoskit_plugin_websocket_, 🟠 _leptoskit_wire_, 🟠 _leptoskit_rpc_codegen_, 🟠 _leptoskit_rpc_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1883](https://github.com/leptoskit/leptoskit/pull/1883)
+
+Low-latency live queries and streams now minimize wire bytes and reactive churn across browser, native guest, and generated SDK clients:
+
+- **`leptoskit_wire`**: Bounded `SchemaCache` with LRU eviction (`DEFAULT_SCHEMA_CACHE_ENTRIES = 512`, `SchemaCache::with_max_entries`, `clear`) so long-lived dynamic connections cannot grow schema memory unboundedly.
+- **`leptoskit_plugin_websocket`**: Added optional `MethodId(4)` (`GuestConnection::protocol`) exposing the negotiated `Sec-WebSocket-Protocol` to native Wasm guests with graceful fallback on older hosts.
+- **`leptoskit_rpc`**:
+  - Wired `leptoskit.live.v1.wire` (`LKW v1` binary columnar wire + Auto-LZ4) onto `/live` WebSockets ahead of `leptoskit.live.v1.json` in `server/transport/socket.rs`, browser/guest clients, and `testing::LiveClients::new_wire`.
+  - Added bounded WebSocket frame chunking (`LKC\x01` binary and `\x1e` text) with `FrameReassembler` emitting synthetic liveness ticks per chunk so large transfers over slow links never trip heartbeat deadlines.
+  - Added sparse in-place `RowPatch` (`set`/`unset`) and append-only `TextDelta` (`offset`/`chunk`) to `live::Patch`, dropping streaming text updates from `O(n²)` to `O(n)` wire bytes.
+  - Only connections that speak `leptoskit.live.v1.wire` get `RowPatch` and `TextDelta`. Over JSON (`leptoskit.live.v1.json`, server-sent events and the generated SDKs) an edited row still arrives whole, because a 0.5.2 client skips `modify` without an error and would keep showing the old row.
+  - Optimized `PendingTransition::frame()` from `O(N²)` to `O(N)` incremental JSON budgeting while preserving the prefix cursor invariant.
+  - Added smoothed EWMA RTT tracking (`LiveClient::rtt_ms`) driving BDP-adaptive stream credit windows (`[16, 1024]`) and 16 ms frame-coalesced `use_stream` reactive batching with immediate zero-delay TTFT on the first item.
+- **`leptoskit_rpc_codegen`**: Updated the TypeScript, Python, Go, Dart, and Rust live runtime templates to apply sparse `Patch.modify` (`unset`, `set`, and UTF-8 byte-offset `text` deltas).
+
+#### An Android app can get pushes without a Firebase project
+
+_Packages:_ 🟠 _leptoskit_plugin_notifications_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1950](https://github.com/leptoskit/leptoskit/pull/1950)
+
+The notifications plugin can now ask Google Play services for a Web Push address, as Chrome does, and show what arrives while the app is closed. A tap opens the app with the notification's link. Ask with `register_web_push` and your server's VAPID public key; the answer is the new `RemoteState::WebPush`, or a code that says why this phone can't: `play-services-missing` or `play-services-refused`.
+
+The phone needs Google Play services, Google documents this for browsers only, and delivery isn't guaranteed, so keep an inbox and tell people when their phone can't get pushes. The push setup guide has the manifest lines it needs.
+
+An app that ships `google-services.json` behaves as before. `RemoteState` has a new variant, so an exhaustive `match` on it needs another arm.
+
+#### Tell browsers a file changed by its contents
+
+_Packages:_ 🟠 _leptoskit_codepush_, 🟠 _leptoskit_axum_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1927](https://github.com/leptoskit/leptoskit/pull/1927)
+
+`static_files` and `dev_router` used a file's date to tell a browser that its copy was still good. After a rollback, or a deployment of an earlier build, the files are older, so a browser that had the newer ones was told to keep them, and ran a script that didn't match the server.
+
+Every file now has an `ETag` made from its contents and those of its `.br` and `.gz` copies. An unchanged file still answers `304`, and a changed one is always sent, also to a browser that only knows a date from an earlier version. `Last-Modified` is no longer sent. A file is read when it is first asked for, and again only once it changes. A request that resumes a download with `If-Range` gets the whole file, so it can't join parts of two builds.
+
+`leptoskit_codepush::hash_reader` hashes a file without holding it in memory.
+
+#### CodePush caching and Cloud bandwidth and scrape perf
+
+_Packages:_ 🟠 _leptoskit_codepush_, 🟠 _leptoskit_cloud_runtime_, 🟢 _leptoskit_cloud_, 🟢 _leptoskit_cloud_worker_, 🟢 _leptoskit_cloud_app_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1902](https://github.com/leptoskit/leptoskit/pull/1902)
+
+Cuts bandwidth, round-trips, redundant I/O, and database query fan-out across CodePush update delivery and LeptosKit Cloud control plane, console, runtime, and worker components:
+
+- **`leptoskit_codepush`**: Switches `index.json` to compact JSON with strong SHA-256 `ETag` / `If-None-Match` `304 Not Modified` responses, precompressed `.br`/`.gz` serving, and isolated metadata-poll vs binary-download concurrency limits; adds conditional `304` polling, persistent `ureq::Agent` reuse, bounded gzip decoding, `(len, mtime)` verified-bundle poll caching, and single-pass verification on clients; advertises `delta_bases` to skip wasted 404 delta probes, caches `ReleaseStore` metadata in memory, and uses `Bucket::head` for publish deduplication.
+- **`leptoskit_cloud` and `leptoskit_cloud_app`**: Mounts `leptoskit_axum::compression_layer()` on the control-plane and console SSR routers, enables `reqwest` Brotli/Gzip decompression, gzip-compresses S3 log chunks with backward-compatible magic-byte decoding and 16-way concurrent S3 `PUT`/`GET`/`DELETE`, replaces N+1 queries across operator/token/billing/cluster endpoints with batched `in_list` lookups and aggregate/projected archive totals, and adds `ETag`/`304`/`Cache-Control` caching to `/.well-known/leptoskit-cloud` and OCI manifest responses.
+- **`leptoskit_cloud_runtime` and `leptoskit_cloud_worker`**: Adds tick-scoped singleflight Prometheus and kubelet scrape caching so cluster-wide metrics are fetched and parsed once per tick instead of once per environment, parallelizes K8s `observe_inner` `LIST` calls and pod log reads while reusing observed pods, enables `reqwest` Brotli/Gzip decompression, and parallelizes S3 backup inspection and pruning.
+
+#### Add confidential-computing RA-TLS session verification and confidential Kubernetes runtime support:
+
+_Packages:_ 🟠 _leptoskit_codepush_, 🟠 _leptoskit_cloud_runtime_, 🟠 _leptoskit_cloud_platform_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1802](https://github.com/leptoskit/leptoskit/pull/1802)
+
+- `leptoskit_codepush::verify::attestation`: `wasm32`-compatible `TeeKind` (AMD SEV-SNP, Intel TDX, AWS Nitro, Contrast), `HardwareMeasurement`, `AttestationPolicy`, `AttestationEvidence`, `TlsChannelBinding`, `expected_ratls_report_data`, and explicit fail-closed `AttestedSessionMachine` requiring pinned hardware root verification with zero mock/self-reported approvals.
+- `leptoskit_cloud_runtime`: `ConfidentialTee`, `RuntimeProfile`, `Policy::confidential` (enforcing exact TEE `runtimeClassName` match and forbidding gateway-terminating HTTP wake interceptors), Traefik `IngressRouteTCP` TLS pass-through (`tls.passthrough: true`, `HostSNI`, port 443, TCP health probes), `confidential_runtime_class`, and fail-closed `confidential_exec_block_admission_policy` blocking `pods/exec`, `pods/attach`, `pods/portforward`, and `pods/ephemeralcontainers`.
+- `leptoskit_cloud_platform`: `confidential_platform_addons` combining the TEE `RuntimeClass` and exec-blocking `ValidatingAdmissionPolicy` for confidential tenant namespaces.
+- Updated `docs/agents/verification-plan.md` and `docs/src/guide/30-verifying-releases.md`.
+
+#### Add Trust Score (`lk verify score`), endpoints, and MCP tool
+
+_Packages:_ 🟠 _leptoskit_codepush_, 🟠 _leptoskit_axum_, 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1873](https://github.com/leptoskit/leptoskit/pull/1873)
+
+Added a deterministic, fail-closed, anti-gaming 100-point Trust Score (`TrustScoreMachine` and `TrustScoreReport`) across four pillars (Codebase Auditability & Honesty, Verifiable Routes/Contracts/Hardening, Reproducible Supply Chain & Transparency, and Deployment & Runtime Attestation) with major boosts for verifiable routes and `LeptosKit` Cloud `[cloud.verify]` deployments:
+
+- `leptoskit_codepush::verify::trust_score`: `wasm32`-compatible `TrustScoreMachine`, 100-point rubric, anti-gaming penalties/caps (`capability_mismatch`, `response_cloaking`, live verification failure, inflated remote `trust-score.json`), and prioritized `UpgradeRecommendation` steps.
+- `leptoskit_axum::verification`: `VerificationAssets::with_trust_score` / `.with_trust_score_file` serving `/.well-known/leptoskit/trust-score.json` tagged `self_reported`.
+- `leptoskit_cloud::server::verify`: `CloudWitnessService::set_origin_trust_score` and edge-owned `/.well-known/leptoskit/trust-score.json` tagged `platform_witnessed`.
+- `leptoskit_cli`: `lk verify score [PATH]` (offline + live `--origin`, `--cloud-witness-key`, `--write-artifact`, `--min-score`, `--json`) and `verify_trust_score` in `lk mcp`.
+
+#### Verify a live site with `lk verify live`
+
+_Packages:_ 🟠 _leptoskit_codepush_, 🟠 _leptoskit_axum_, 🟠 _leptoskit_web_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1795](https://github.com/leptoskit/leptoskit/pull/1795)
+
+Add end-to-end live web verification, Subresource Integrity (SRI), strict CSP, well-known verification routes, and RFC 9421 / RFC 9530 signed HTTP receipts:
+
+- `leptoskit_codepush::verify::receipts`: `wasm32`-compatible RFC 9530 `Content-Digest` and RFC 9421 Ed25519 HTTP Message Signatures with request-nonce binding and the explicit fail-closed `ReceiptMachine` state machine.
+- `leptoskit_web`: Subresource Integrity (`integrity="sha384-..."`, `crossorigin="anonymous"`, and SRI-checked Wasm `fetch`) on `ShellOptions`, plus the deterministic strict `ContentSecurityPolicy` builder.
+- `leptoskit_axum`: `verification_router` serving `/.well-known/leptoskit/*`, `strict_csp_from_capabilities` / `strict_csp_layer`, and `signed_receipts_middleware` (`ReceiptSigner`).
+- `leptoskit_cli`: `lk verify live <origin>` verifying signed policies, Merkle transparency proofs, live served frontend asset hashes, HTML CSP/SRI posture, capability manifests, and signed HTTP receipts.
+
+#### Default Axum compression, smart static caching, and web SSR
+
+_Packages:_ 🟠 _leptoskit_axum_, 🟠 _leptoskit_, 🟢 _leptoskit_web_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1898](https://github.com/leptoskit/leptoskit/pull/1898)
+
+Turns on dynamic Brotli/Gzip compression and tuned HTTP/2 windows by default for Axum servers, upgrades static and SPA caching, shrinks SSR HTML/CSS/hydration payloads, adds LIS keyed DOM reconciliation, and re-exports `leptoskit::wire`:
+
+- **`leptoskit_axum`**: Auto-mounts `compression_layer()` in `serve_listener_with` (skipping `1xx`/`204`/`304`, `Content-Digest`, and already-compressed responses), configures 2 MiB stream / 4 MiB connection / 64 KiB frame HTTP/2 windows, adds `is_content_hashed_asset` + `StaticCacheControl` (`immutable` for hashed assets, `must-revalidate` for unhashed assets), and upgrades `SpaFallback` to async cached `index.html` + `.br`/`.gz` serving with weak `ETag`, `304`, and `HEAD` body suppression.
+- **`leptoskit_web`**: Embeds non-string JSON hydration payloads directly without double-encoding/`\"` escaping (with backward-compatible zero-dependency parsing in `dom.rs`), omits duplicate inline Tailwind CSS on SSR when `static_tailwind` is enabled, deduplicates multi-native stylesheets, trims CSS `f32` precision noise to 4 decimal places, caches release `theme_head` reads via `OnceLock`, uses `O(N log N)` LIS keyed list reconciliation, and batches overlay layout reads/writes with rAF-throttled scroll teardown.
+- **`leptoskit` and `leptoskit_cli`**: Re-exports `leptoskit_wire` as `leptoskit::wire` (`wire` and `rpc` features), routes `leptoskit serve` proxies through `leptoskit_axum::serve_listener`, and applies `CARGO_PROFILE_RELEASE_PANIC=abort` and `CARGO_PROFILE_RELEASE_STRIP=symbols` (preserving build-override strip safety) on default release Wasm builds.
+
+#### Session-cached wire frames, LIS deltas, and pooled services
+
+_Packages:_ 🟠 _leptoskit_wire_, 🟠 _leptoskit_rpc_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1894](https://github.com/leptoskit/leptoskit/pull/1894)
+
+Eliminates repeated schema overhead on live WebSocket streams, fixes post-reconnect delta invalidation, adds reorder and wrapper-object diffing, batches WebSocket writes, and wires HTTP caching and compression for server-to-service calls:
+
+- **`leptoskit_wire`**: Adds `SchemaCache::{encode_json_value, decode_json_value}` with direct `extract_json_row`, caches `SchemaTableRef` conversion in `OnceCell`, avoids double-hashing via `Schema::from_fingerprint`, and skips the `O(F^2)` field pre-scan in `push_json_object`.
+- **`leptoskit_rpc` live & wire**: Wires per-connection `SchemaCache` into `leptoskit.live.v1.wire` sockets and in-memory pipes, batches outbound WebSocket flushes (`sink.feed` + `try_recv` drain), fixes `Session::resume` so unchanged subscriptions retain their patch base, narrows `full_next` backpressure recovery to dirty subscriptions, adds LIS row-reorder diffing and generalized wrapper-object diffing (including `Inbox`), switches live/stream size checks to zero-alloc `json_encoded_len`, replaces `inventory::iter` lookups with `LazyLock` indexes, and shares decoded `use_live` / `use_live_paginated` updates via `SharedValue`.
+- **`leptoskit_rpc` HTTP & multi-route**: Adds single-flight `GET` deduplication and `405` POST-only caching on `Remote`, persists `Remote` caches with `GET`/`ETag`/`wire`/`gzip`/`brotli` support on `FromEnvironment`, syncs active multi-route failover origins to HTTP RPC calls, triggers `notify_network_change()` on native network interface/metered switches, exposes `LiveClient::wire_stats()`, and omits empty `Resume` on initial `Hello`.
+
+#### Live connections that survive flaky networks
+
+_Packages:_ 🟠 _leptoskit_rpc_, 🟠 _leptoskit_query_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1879](https://github.com/leptoskit/leptoskit/pull/1879)
+
+Live clients now survive flaky networks, sleep/wake transitions, and rolling server restarts without hot reconnect loops or stale caches:
+
+- Reconnects use equal-jitter exponential backoff (`250 ms` to `30 s`) guarded by a 30-second connection stability window, honor server `reconnect.after_ms` drain hints without penalizing backoff, pause cleanly when `OnlineManager` reports offline, and wake immediately when network or window focus returns.
+- Half-open and silent sockets are detected via idle-only client `ping` heartbeats (zero pings while traffic flows), proactive unanswered-request probes after 1 second, and wake/resume replacement racing (`LiveClient::probe()`, focus return, or online recovery) that races a fresh socket beside a silent one after 150 ms while keeping healthy sockets intact.
+- `ServerFrame::Welcome` and `Resume` now carry a server `epoch` (`Live::log_epoch`), forcing a full resync whenever the server restarts or swaps to a restored database with a different change log.
+- Multiple `use_live` hooks watching the same query and arguments now share one server subscription and one in-place patched shadow value, avoid redundant HTTP fetches on cold opens when the live socket is open, and surface subscription errors onto the query handle via `QueryClient::set_query_error`.
+- Browser SSE fallback now batches outbound client frames into bounded JSON array requests on `POST /live/frames`.
+
+- **Share connection limits across Live transports.** Use `Live::connection_limit` to share a semaphore across WebSocket and server-sent event sessions. Call it twice to enforce both a local limit and one shared by multiple servers. Live connections remain unlimited by default. _Packages:_ 🟠 _leptoskit_rpc_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1995](https://github.com/leptoskit/leptoskit/pull/1995)
+- **Limit concurrent Live frame uploads.** Use `Live::frame_limit` to bound how many `POST /live/frames` requests a server handles at once, separately from open sessions. Call it twice to enforce both a local limit and one shared by multiple servers. Extra requests get HTTP 429 with `Retry-After: 1` before their body is read, and a limited body has 30 seconds to arrive. Frame uploads remain unlimited by default. _Packages:_ 🟠 _leptoskit_rpc_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2003](https://github.com/leptoskit/leptoskit/pull/2003)
+
+#### Describe your brand once and get finished emails
+
+_Packages:_ 🟠 _leptoskit_email_, 🟠 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1820](https://github.com/leptoskit/leptoskit/pull/1820)
+
+`Brand::new("Harbor", Color::hex(0x1f5f8b))` is enough for an email that looks like your app: light and dark colors, text that is readable on any button color, a line round a button too pale to show on the card, a header with your name or logo, and a footer. `brand.email("Your export is ready")` lays out your own content in it, with parts such as `brand.heading`, `brand.button` and `brand.details`.
+
+What people typed is escaped and stays on one line, and a web address in it isn't made into a link. Email addresses are left whole for people to copy, so a mail app may still link those, or a phone number. `WebUrl` takes only `http` and `https`. `Message::problems` says when Gmail would cut an email short.
+
+`ThemedImg` shows one picture on a light page and another on a dark one.
+
+- **See every email in your brand on one page.** `leptoskit::email::gallery(&brand)` returns a web page with every template in your brand, light and dark, and with pictures off. The new guide, "Send emails that look like your app", starts from an app without any. _Packages:_ 🟠 _leptoskit_email_, 🟠 _leptoskit_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1823](https://github.com/leptoskit/leptoskit/pull/1823)
+- **Emails every app sends, ready to use.** `leptoskit::email::templates` has a one-time code, a link to sign in or confirm an address, a welcome, an invitation, a security notice, a reminder, and a receipt or invoice with its lines. Fill in a small struct, call `.render(&brand)`, and send the subject, HTML and plain text it returns. `.words(&brand)` has the English words, to replace any of them or translate them all. _Packages:_ 🟠 _leptoskit_email_, 🟠 _leptoskit_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1821](https://github.com/leptoskit/leptoskit/pull/1821)
+
+#### Sign-in emails in your app's look
+
+_Packages:_ 🟠 _leptoskit_auth_, 🟠 _leptoskit_, 🟢 _leptoskit_cloud_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1822](https://github.com/leptoskit/leptoskit/pull/1822)
+
+`.email_brand(brand)` on the `AuthBuilder` puts your name, colors, logo and footer on every email that sign-in sends. Without it they have the same layout in black and white. An app with its own `email_renderer` keeps the emails it writes.
+
+The sign-in code is no longer in the subject or in the line an inbox shows after it, because a locked phone shows both. If your tests read the code from the end of the subject, use the new `mail.code()`, which finds it wherever it is. A custom `EmailRenderer` gets the new look for the emails it leaves to their defaults: `confirm_email_code`, `new_device_code`, `domain_code`, `organization_invitation` and `setup_link`. The first three no longer have their code in the subject.
+
+LeptosKit Cloud's notice of a new sign-in now sets its advice apart, as its other notices do.
+
+#### Logos for projects and organisations, and profile pictures
+
+_Packages:_ 🟠 _leptoskit_auth_ui_, 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_app_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1791](https://github.com/leptoskit/leptoskit/pull/1791)
+
+A project and an organisation can each have a logo in the LeptosKit Cloud console, and a person can have a profile picture. They show beside the name in the side rail, the list of organisations, the project cards, the members list, and the account button; without one, the first letter of the name shows instead, as before.
+
+An organisation's owners change its logo under **Settings → General**, and a project's owners, admins, and developers change its logo on the project's settings page. Each person changes their own picture on their account page. Pick a PNG, JPEG, WebP, or SVG file: the console turns it into a square PNG 256 pixels across before it sends it, showing a logo whole and a photo's middle square.
+
+The control plane keeps the pictures itself and refuses anything but a square PNG from 32 to 512 pixels a side and at most 256 KiB. `set_organization_picture`, `remove_organization_picture`, `set_project_picture`, and `remove_project_picture` change them, and `OrganizationSummary`, `ProjectSummary`, and `Member` carry a `picture` address when there is one. A person's picture belongs to their personal organisation, so it goes when that organisation stops being personal.
+
+`OrganizationProfile` in `leptoskit_auth_ui` takes `logo(mark, field)` and `member_mark(mark)`, so an app that keeps logos itself can show its own mark in the header and the members list and its own field in place of the logo address.
+
+#### MCP tools check their arguments, and `server` builds less
+
+_Packages:_ 🟠 _leptoskit_mcp_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1966](https://github.com/leptoskit/leptoskit/pull/1966) · _Closed issues:_ [#1431](https://github.com/leptoskit/leptoskit/issues/1431), [#1433](https://github.com/leptoskit/leptoskit/issues/1433)
+
+**Arguments are checked before a `DynamicTool` runs.** Its handler used to get whatever the agent sent, whatever its input schema said. Now the types, required and additional properties, `enum` and `const` values, numeric ranges, and lengths are checked first, before anyone is asked to confirm the call. `pattern`, `format`, `anyOf`, and other keywords are still for the handler to check.
+
+**Agents can read what was wrong.** Arguments a tool can't use now come back as a tool error, such as ``Invalid arguments: `amount` must be of type number, not string.``, as the MCP specification asks since `2025-11-25` ([SEP-1303](https://modelcontextprotocol.io/seps/1303-input-validation-errors-as-tool-execution-errors)). This also covers `#[mcp::tool]` functions and handlers that return `McpError::InvalidParams`, which used to answer with JSON-RPC error `-32602`. That code remains for a malformed `tools/call` and an unknown tool.
+
+**The `server` feature no longer builds the identity provider.** An MCP server with `auth = "bearer"` or `"none"` and no database leaves out `leptoskit_idp` and the HTTP and TLS clients behind it: 174 crates instead of 237. They build with `sqlite` or `postgres`, which are the features that use them. `Caller::rpc_identity` needs one of the two as well.
+
+#### One Apple push key for all your apps
+
+_Packages:_ 🟢 _leptoskit_notifications_, 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1989](https://github.com/leptoskit/leptoskit/pull/1989)
+
+An organization on LeptosKit Cloud can store its Apple push key once:
+
+```sh
+lk cloud notifications apple-key set --team-id DEF4567890 --key-id ABC1234567 < AuthKey_ABC1234567.p8
+```
+
+Each of its apps that sets `LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC` and no key of its own is then pushed with it. An app that names another Apple team isn't, and no other organization ever is. The key is encrypted and can't be read back. Only an owner or an admin can set it. A script needs an API token with the new `shared_keys` scope, which does nothing else.
+
+The notifications service now also accepts an APNs key that lost its line breaks, as a one-line secret field leaves it.
+
+#### Web push needs no keys on LeptosKit Cloud
+
+_Packages:_ 🟠 _leptoskit_notifications_, 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_notifications_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1957](https://github.com/leptoskit/leptoskit/pull/1957)
+
+Each environment with hosted notifications now gets a Web Push key pair of its own when it deploys. You no longer generate one or set any `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_*` variables, and a pair you already set is still used.
+
+- `browser::EnrollOptions::from_service()` asks the notifications service which public key to subscribe with, wherever the service runs. The new `web_push_key` query answers the same to your server.
+- On LeptosKit Cloud, a push provider that is only half set up turns off that provider alone. The inbox and the other providers keep working, and `lk cloud notifications` says what is missing. Before, the whole service stopped for that environment.
+- A service you run yourself still refuses to start when a provider is half set up. Its message about `LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT` no longer repeats the value.
+- `PushConfig::each_from_vars` and `PushRuntime::build_each` read each provider on its own, for a host that serves many apps.
+
+#### Give each environment its own managed analytics tenant
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟢 _leptoskit_cloud_worker_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2013](https://github.com/leptoskit/leptoskit/pull/2013)
+
+The control plane can now assign environments to a shared analytics collector on their cluster. Each environment gets its own database name, password and token, sealed for its organisation. The collector pairs as a worker with the new `analytics` role. It asks `analytics_tenants` what changed, and reports each tenant's state and event count with `report_analytics`.
+
+The owner's collection choices, verified domains, replaced credentials and project transfers reach the collector without a deployment. A tenant stays assigned after its app drops the service, so stored events still expire. Event counts are never charged for.
+
+No cluster runs the collector yet, so apps keep the analytics service they have today.
+
+- **Add CMS token scopes, hosted CMS contract, and RBAC.** Add `Permission::{CmsRead, CmsDraft, CmsPublish, CmsManage}`, least-privilege API token scopes (`cms_read`, `cms_draft`, `cms_publish`), `HostedService::Cms`, and `leptoskit_cloud::cms` (`EditorialRole::{Editor, Author}`, spend-cap write-pause quotas, `_leptoskit-zone.<apex>` subdomain verification, and pinned `Source::Template` resolution). Also authorize `publish_native_release` callers before validating the release manifest payload. _Packages:_ 🟠 _leptoskit_cloud_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1934](https://github.com/leptoskit/leptoskit/pull/1934)
+
+#### A project's logo from the app's own icon
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1843](https://github.com/leptoskit/leptoskit/pull/1843)
+
+When `lk cloud deploy` or `lk cloud launch` ships a project that has no logo, the CLI now uses the app's icon as its logo once the deployment is accepted, and says so on one line: `Used assets/icon.svg as the project's logo. Change it in the project's settings.` It looks at `app.icon` or `[app.icons]`, then `[app.icons.web].favicon`, then `icon.svg`, `logo.svg`, `favicon.svg`, `apple-touch-icon.png`, `icon.png`, `logo.png` and `favicon.png` in the app's folder and its assets and public folders. A PNG from 32 pixels or an SVG of any shape is drawn whole on a clear 256-pixel square.
+
+It never replaces a logo, and after someone removes a project's logo deploys don't bring it back until someone sets one again. An icon outside the project, over 10 MB, or one that can't be drawn is skipped, with one line saying why when it's the one `leptoskit.toml` names; an SVG never reads other files while it's drawn. Nothing about the logo fails, slows or changes a deploy, and `--json` output is the same as before.
+
+The control plane has a new mutation, `suggest_project_picture`, which needs the `Deploy` permission (so a `deploy` token may call it) and answers `SuggestedPicture { used, project }`, and projects remember when their logo was removed. An SVG app icon that isn't square is now centred in the generated icons instead of drawn from the top-left corner.
+
+#### Send yourself a test notification
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1977](https://github.com/leptoskit/leptoskit/pull/1977)
+
+`lk cloud notifications test` sends a test notification to your own devices in an app on LeptosKit Cloud. If none of them gets it, the command stops at the step that failed and says what to do:
+
+```text
+ok      LeptosKit Cloud serves this app's notifications
+ok      You have an account in the app
+ok      The notifications service took the test
+failed  You have a device with notifications on
+        you have no device with notifications on in this app: open it on the device, sign in, turn notifications on there, and run this again
+```
+
+It finds your account in the app by an address you have confirmed on LeptosKit Cloud and in the app, and can't send to anyone else. The text is fixed and shows nothing from your app. An API token can't send one.
+
+#### Let apps on LeptosKit Cloud check their Postgres server
+
+_Packages:_ 🟠 _leptoskit_cloud_runtime_, 🟠 _leptoskit_cloud_platform_, 🟠 _leptoskit_cloud_worker_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1753](https://github.com/leptoskit/leptoskit/pull/1753)
+
+An app that uses `leptoskit_db` now connects to the managed Postgres of a LeptosKit Cloud cluster. It checks the server's certificate, which CloudNativePG signs with an authority of the cluster's own. Nothing told the app of that authority, so it stopped at startup with `InvalidCertificate(UnknownIssuer)`.
+
+For a process with `DATABASE_URL`, `PGSSLROOTCERT` names the authority's certificate file. The default is `/etc/leptoskit/postgres-ca/ca.crt`. If an app already mounts a volume there or above it, the worker uses a free directory instead. `leptoskit_db` and libpq read it by themselves. A process that sets `PGSSLROOTCERT` itself keeps its own.
+
+CloudNativePG renews the authority about a week before its 90 days are over. For a dedicated database, running apps get the new file by themselves. For the shared one, operators bring it in: `leptoskit-cloud-platform update` copies it to the cluster's worker, which gives it to running apps without a deployment. A cluster that isn't updated in that week needs `Secret/cluster-worker-postgres-ca` copied from `Secret/shared-ca` again. Otherwise clients that check the authority's own dates, such as libpq, refuse to connect once the old one ends.
+
+The certificate of a server behind a pooler is now good for the pooler's name too. Operators apply the platform's addons once to add it. CloudNativePG issues the new certificate without a restart.
+
+#### Keep hand-added Postgres authorities, and name conflicts
+
+_Packages:_ 🟠 _leptoskit_cloud_runtime_, 🟢 _leptoskit_cloud_worker_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1828](https://github.com/leptoskit/leptoskit/pull/1828)
+
+LeptosKit Cloud now gives apps the certificate authority of their Postgres server. If someone had already added `PGSSLROOTCERT` to an app's running Deployment, every deployment after that was refused with "the environment already holds a different release". The app now keeps the authority it was given on the cluster, and the deployment's log says who set it and that LeptosKit will not update it when the server's authority changes. Nothing set by hand is overwritten.
+
+Any other change made on the cluster that a release would undo still refuses the release. The error now names the object, the fields, and what set them, and never what is in them:
+
+```text
+Deployment/app is in conflict: something else has set fields that this release sets too. Contact LeptosKit Cloud support with this message: `.spec.replicas` belongs to `kubectl-edit`
+```
+
+`RuntimeError::Conflict` now carries the `object` and the `reason`, and `Applied` lists what a release left as it was in `kept`.
+
+#### Give the cluster worker the permissions its releases need
+
+_Packages:_ 🟠 _leptoskit_cloud_runtime_, 🟢 _leptoskit_cloud_platform_, 🟢 _leptoskit_cloud_worker_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1943](https://github.com/leptoskit/leptoskit/pull/1943)
+
+LeptosKit Cloud's cluster worker reads a Deployment before it releases over a Postgres authority that was added by hand, and before it starts a suspended app again. Its role in the cluster didn't allow that read, so those deployments failed with "the credentials do not allow it". The role also didn't allow the worker to create objects, which Kubernetes asks for when a release has an object the environment doesn't have yet. It now allows both. Update the platform to apply the role.
+
+A call the cluster refuses now says which permission is missing:
+
+```text
+the runtime refused the call: the worker's role does not allow it to get `deployments` in `apps`. Contact LeptosKit Cloud support with this message
+```
+
+`RuntimeError::Forbidden` now carries the `reason`.
+
+#### Check the cluster worker's permissions during an update
+
+_Packages:_ 🟠 _leptoskit_cloud_platform_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1944](https://github.com/leptoskit/leptoskit/pull/1944)
+
+A platform update now asks the cluster whether the cluster worker may do everything its role says, after it applies the role and before it changes the charts, the database or anything that runs. If a permission is missing, the update stops and names it, instead of leaving the first deployment to find out:
+
+```text
+the cluster doesn't let the worker get `deployments` in `apps`, which its role allows; the worker was left as it was
+```
+
+An update that only checks says which permissions the release would add.
+
+- **Isolate analytics databases by environment.** The Cloud worker can provision and remove a private analytics database for each environment. Rotating its login ends previous sessions. Application jobs cannot back up, restore, or change quotas on these databases. _Packages:_ 🟠 _leptoskit_cloud_worker_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1986](https://github.com/leptoskit/leptoskit/pull/1986)
+- **Add lk cms CLI, MCP tools, and slot inventory.** Adds the `lk cms` command group (`init`, `audit`, `list`, `get`, `set`, `publish`, `rollback`, `export`, `import`), six developer MCP tools (`cms_audit`, `cms_list`, `cms_get`, `cms_set_draft`, `cms_publish`, `cms_rollback`) in `lk mcp`, and `leptoskit_lint::discover_cms_slots` for pre-deploy typed-slot audits and orphaned store-key detection. _Packages:_ 🟠 _leptoskit_cli_, 🟠 _leptoskit_lint_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1924](https://github.com/leptoskit/leptoskit/pull/1924)
+- **Add CMS releases, self-host Cloud, and infra init/up CLI.** Expand `lk cms` with `add`, `create`, `update`, `unpublish`, `history`, `diff`, `preview`, `release`, `redirect`, `media`, `promote`, `schema`, and `studio`, and add six matching `lk mcp` CMS tools (`cms_search`, `cms_diff`, `cms_history`, `cms_create_preview_url`, `cms_release_publish`, `cms_redirect_add`). Add Phase 6 deployment ergonomics: `lk cloud self-host init|up`, `lk cloud launch --template`, `lk cloud eject`, `lk infra init|up`, and `lk new --template`. _Packages:_ 🟠 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1935](https://github.com/leptoskit/leptoskit/pull/1935)
+- **Plan a release from a reviewed Git tree.** Use `lk release plan --request-sha256` with `--merged-commit` to plan from a request approved before the merge commit existed. The planner checks the request bytes, checked-out commit and Git tree before comparing the candidate with the shipped build. _Packages:_ 🟠 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1518](https://github.com/leptoskit/leptoskit/pull/1518)
+- **Stage a signed guest update for one native build.** Use `lk release deliver` with an approved request digest and a rollout policy to stage the verified guest in a local release store. An identical retry resumes an interrupted delivery. The command never uploads files. _Packages:_ 🟠 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1518](https://github.com/leptoskit/leptoskit/pull/1518)
+
+#### Turn push on at Apple from the command line
+
+_Packages:_ 🟠 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1991](https://github.com/leptoskit/leptoskit/pull/1991)
+
+An iPhone app that signs by hand had to get the Push Notifications capability in Apple's developer account by hand. Turning it on there makes the app's provisioning profile invalid, so the next release could fail to sign.
+
+`lk publish apple-push` now does both steps: it turns the capability on for the app's bundle ID and creates the profile that replaces the old one.
+
+```sh
+lk publish apple-push --out ~/keys/demo-push.mobileprovision          # lists the changes
+lk publish apple-push --out ~/keys/demo-push.mobileprovision --apply  # makes them
+```
+
+- Without `--apply` it only reads from Apple, and lists each change and every profile that becomes invalid.
+- It deletes nothing at Apple and never overwrites a file. The new profile's file is refused inside the project's repository.
+- A second run finds push on and the new profile active, and changes nothing.
+
+The push setup guide, under "Turn push on at Apple", has the order that keeps releases working while the profile is replaced.
+
+#### Audit a project with `lk verify audit`
+
+_Packages:_ 🟠 _leptoskit_cli_, 🟠 _leptoskit_lint_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1796](https://github.com/leptoskit/leptoskit/pull/1796)
+
+Add anti-obfuscation lint rules, project safety auditor (`lk verify audit`), verification MCP tools, and agent auditing skill reference:
+
+- `leptoskit_lint`: implements six opt-in anti-obfuscation rules (`no_dynamic_eval`, `no_opaque_inline_js`, `no_unpinned_external_assets`, `no_raw_env_secret`, `no_response_cloaking`, `no_opaque_build_script`) wired to `[lint].auditability`, plus the explicit `AuditMachine` project auditor (`audit_project`) that cross-checks `Cargo.lock` telemetry crates against `[verify.capabilities].tracking`.
+- `leptoskit_cli`: adds `lk verify audit`, adds four verification MCP tools (`verify_live_site`, `verify_deployment_policy`, `audit_project_safety`, `verify_receipt`), and embeds the new `verification-and-auditing` reference in `lk skill`.
+
+### Fixes
+
+- **Accents stay with their letters in your own fonts.** Many fonts store `ñ` as an `n` and a tilde. Text drawn on a `Canvas` with such a font had the accent far from its letter at most sizes. It is now over the letter at every size. _Packages:_ 🟢 _leptoskit_canvas_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+#### A jaw mirrors the neck behind it, not the sky
+
+_Packages:_ 🟢 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+With an outdoor sky, a thin pale line ran along the edge of a jaw in the shade. Skin mirrors most where you see it from the side, and there it showed the open sky, though the neck is in the way. With `PostProcessConfig::contact_shadows` set, everything shiny now mirrors the sky only where nothing close hides it: skin, wet stone beside a wall, metal things that touch each other.
+
+Smooth things that nothing is close to keep all of their reflections. They lost up to a tenth before, so eyes, water, and metal get a little brighter.
+
+There is nothing to turn on beyond contact shadows. They take 0.12 ms a frame longer at 2560×1440 on an M4, and 11 MB more of the GPU's memory. Without them, every picture stays as it was.
+
+#### Bumps in 3D scenes are the right way up
+
+_Packages:_ 🟢 _leptoskit_3d_, 🟢 _leptoskit_game_, 🟢 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+Normal maps were read upside down on models whose files have no tangents, which is how Blender exports them unless you ask for tangents. Pores looked like pimples in light from above or below, and wrinkles bent the wrong way. Models with tangents were right, and don't change.
+
+The same models turn their brushed grain (`KHR_materials_anisotropy`) the way glTF says, instead of the opposite way.
+
+If you turned a normal map's green channel over to work around this, turn it back.
+
+- **Reflections in creases cost less.** Working out how much of a reflection a crease hides was slow. In a scene that fills the screen with detailed models at 2560×1440, an Apple M2 Max now draws a frame in 9.1 ms instead of 11.1 ms, and no pixel changes by more than 1 of 255. _Packages:_ 🟢 _leptoskit_3d_, 🟢 _leptoskit_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+- **Let boats and posts shade the water.** Water now reads the scene’s sun shadows. A low sun reflects more of its light before it reaches the silt. Wind softens distant reflections, posts disturb the surface, and small bubbles collect at the edges. Setting the first tide below world zero leaves the ground above the water dry. _Packages:_ 🟢 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+- **Follow the canoe’s wake.** Paddle strokes no longer raise the water level as their swirls die away. The creek example tracks the canoe in a new `wake` view and shows a yellow leaf turning with the current. _Packages:_ 🟢 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+- **A face with every shape at work is quick to draw.** The GPU used to work out each morph target for each vertex of a face, and again for its shadow. A model with four or more of them at work is now added up once a frame instead, and the GPU draws it as if it had one. On an Apple M4, a recorded face of 57 shapes on a head of 4,600 vertices took more than 300 µs of GPU time. Now it takes 4 µs, and about 80 µs on the CPU. The pictures are the same. _Packages:_ 🟢 _leptoskit_3d_, 🟢 _leptoskit_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+- **Light no holes in leaves.** With `PostProcessConfig::contact_shadows`, the holes in foliage and other cut-out materials are no longer lit and then thrown away, and water's planar reflections no longer light what others hide. A frame full of leaves takes 0.25 ms less on an M4 at 2560×1440, or 0.6 to 0.8 ms less with water. The picture stays the same. _Packages:_ 🟢 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+#### Light gets in under a body again
+
+_Packages:_ 🟢 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+With contact shadows, the ground under an animal's belly could lose more than a third of the light that it should keep. The body and the ground behind it were taken for one thing, solid all the way back. Now light comes in from behind and from the sides, and the ground gets its share of the sky to within 0.10 of what ray tracing finds.
+
+Three more things are closer to the truth:
+
+- **Bare ground** keeps all of its light, however flat you see it. It used to lose up to 8%.
+- **Corners, folds, and hands that hold something** get a little darker, since they were too bright.
+- **Thin things before a wall**, such as twigs and bars, darken it less.
+
+`ContactShadows` has the same settings as before, and costs the same.
+
+- **The mesh shader is made of modules.** The shader that draws 3D models is now joined from separate WGSL modules for each way of drawing: plain, with shadow maps and many lights, and for both eyes of a headset at once. Before, the last two were made by replacing text in the first, so a small edit could break them without a word. Pictures look the same, and `forward_plus_shader_source` and `multiview_shader_source` still return the whole shader. _Packages:_ 🟢 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+#### The sun no longer shines through a face
+
+_Packages:_ 🟢 _leptoskit_3d_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+With the sun behind a head, thin bright lines and specks showed on its shaded side: along the nose, in the nostrils, and at the corners of the mouth. They are gone. The same happened to anything round in front of something thick, wherever the sun just grazed it, and most of all in a coarse shadow map.
+
+There is nothing to turn on, and flat things look as they did.
+
+Braids and other thin things can still let specks of sun through when the shadow map is coarser than they are. For a close shot of a face, bring the first map to it:
+
+```rust
+// The face is 5 m from the camera, whose near plane is at 0.1 m.
+let shadows = ShadowConfig::default().with_first_map_to(5.5, 0.1);
+```
+
+#### 3D scenes draw in two thirds of the time
+
+_Packages:_ 🟢 _leptoskit_3d_, 🟢 _leptoskit_game_, 🟢 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+Every surface was drawn with one shader that could do everything: clear coat, sheen, glass, skin, toon, and print. Code like that slows a GPU down even where it never runs. Now each surface gets the smallest shader that has what its material uses. On an Apple M2 Max at 2560×1440, an outdoor scene that took 11.4 ms draws in 7.8 ms, and no pixel changes by more than 1 of 255. There is nothing to set.
+
+A frame also no longer waits when something new comes into a scene that is already on screen. Ground used to hold one frame for up to a second while its shader was compiled. That now happens in the background: a surface with a clear coat is drawn without it until its own shader is ready, and ground appears a moment late. In a browser, where there are no threads, such a frame still waits.
+
+An app's first frame is ready sooner on a desktop. With WebGL2, a page is about 0.1 s slower to start.
+
+- **Leave a trail of bubbles behind a paddle.** A submerged blade fades with depth. The bright line against a hull softens with distance, and foam curls around a paddle in clusters of bubbles. Call `Water::drip` at the wet edge of a moving object to shed a drop that falls under gravity and makes a ring on landing. _Packages:_ 🟢 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+- **Bake light probes from pictures that can be read again.** `LightProbes::bake` works with models from `Asset::from_slice_with_reloadable_images`. If the GPU has the only copy of a picture, its file is read again for the bake and let go afterwards. _Packages:_ 🟢 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+#### Rays hit the seam between triangles
+
+_Packages:_ 🟢 _leptoskit_3d_, 🟢 _leptoskit_game_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A ray aimed at the middle of a box could pass through the diagonal where two triangles meet. Both triangles now test their shared edge the same way.
+
+Seated characters keep their legs exactly where the motion puts them while they breathe. Idle motion used to bend the legs again even when there was no weight to shift.
+
+- **Draw no shadows for what a reflection can't show.** With water's planar reflection or a second eye, each shadow map drew everything that could fall on any part of it, far behind the camera too. It now draws only what can shade something that one of the views sees. In a scene with many trees beside water that halves the triangles in the shadow maps, and a frame takes 0.7 to 1 ms less on an M4 at 2560×1440. The picture stays the same. _Packages:_ 🟢 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+#### Eyes in shade no longer shine too much
+
+_Packages:_ 🟢 _leptoskit_3d_, 🟢 _leptoskit_game_, 🟢 _leptoskit_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+3D scenes now read `specularTexture` in `KHR_materials_specular`: its alpha says how strongly each part of a surface reflects, times `specularFactor`. Eyes that carry the shade of brow and lid there no longer mirror sky that the lids hide.
+
+It has to show the same picture as the material's occlusion or metallic-roughness texture, with the same texture coordinates. Another one is left out, as before, and the log now says so. Materials without it draw exactly as before.
+
+- **Keep banks dark in water and let wet ground catch the sun.** A solid bank blocks the sky in rough water. Reflections of captured scenery follow changes in camera exposure. Use `ProceduralMaterial::tidal(true)` on a bank to let the falling tide leave a darker, smoother strip. Footprints can still hold pools. _Packages:_ 🟢 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+- **Reflect the scene’s sky in water.** A creek now reflects the same clouds you see overhead. The scene’s skylight and haze reach the water, including on devices without compute shaders. Scenes without a sky keep using the panorama supplied to the water. _Packages:_ 🟢 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+- **Darken submerged objects as they go deeper.** Light from a submerged post or blade now loses colour along its path through the water. Reflections of nearby objects stay visible when a ripple bends a ray past the edge of the picture. _Packages:_ 🟢 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+- **Keep thin twigs dark while the camera moves.** With `AntiAliasing::OverTime`, dark twigs about a pixel wide in front of a bright sky turned pale and broke up while the camera moved, and came back when it stopped. They now keep about four fifths of what is dark of them at rest, where they lost half of it, and edges are smoother in motion everywhere. It costs about 0.13 ms a frame at 2560×1440 on an M4. _Packages:_ 🟢 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+- **Show where water meets a hull.** Small ripples break up a boat's reflection as it stretches away from the hull. A narrow line of reflected sky follows the tide up posts and other steep surfaces. _Packages:_ 🟢 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+- **Keep stirred mud close to the bed.** Footsteps lift a faint cloud of silt that fades through the water above it. Bubbles in a wake and against a hull now catch the sun on one side and soften into small dots with distance. _Packages:_ 🟢 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+- **Keep reflected trees in view up to the edge of the picture.** Shallow water softens steps in reflections. Where a refracted ray leaves the picture, the bed shows through without stretching. A splash throws eight small translucent drops. _Packages:_ 🟢 _leptoskit_3d_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+- **Walking and ray casts stay quick among many colliders.** `move_character`, `physics_raycast`, and `physics_sphere_cast` used to look at every collider in the world, and `move_character` copied them all for each person who walked. They now look only at what is near, with the same record of where colliders are that a character's feet use. In a town of five thousand colliders, moving a person takes under a microsecond instead of over four hundred. They find exactly what they found before, and you call them as before. A ray that goes on forever still looks at every collider, so give it the distance that matters. _Packages:_ 🟢 _leptoskit_game_, 🟢 _leptoskit_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+- **Feet find the ground quickly in a world full of colliders.** A `Character` that holds its feet to the ground used to look at every collider in the world on every fixed step. The game now remembers where the colliders are and takes in only the ones that moved, changed, came, or went, so a town of five thousand costs about as much as a yard with fifty. Feet stand exactly where they did before. _Packages:_ 🟢 _leptoskit_game_, 🟢 _leptoskit_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+- **Keep what a remembered value is made from.** A `Memo`, a signal or an effect created inside the closure of `remember` or `remember_keyed` now lives exactly as long as the remembered value. In the browser it was disposed the next time the screen was built, so an app that kept the handle stopped with a use-after-dispose error. In a native app it was never disposed, and an effect kept running after its screen was gone. _Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_reactive_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1830](https://github.com/leptoskit/leptoskit/pull/1830)
+- **Find a heading that its page or section is named after.** `lk device tap "Making tea"` said that two elements matched when a web page had the same title as its heading, and `"Done"` did when a section was named after the heading in it. The heading counts now, and a second one beside it is still a question. _Packages:_ 🟢 _leptoskit_testing_, 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+#### A Mac app stays open between commands
+
+_Packages:_ 🟢 _leptoskit_testing_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1778](https://github.com/leptoskit/leptoskit/pull/1778)
+
+Every `lk device` command with `--kind macos` started the app anew and quit it afterwards, and what wasn't saved went with it. Now a command works with the app as it is, and leaves it open.
+
+On a Mac whose screen is locked, a command says so after ten seconds. It had tried for a minute and then said that the driver's process had probably crashed.
+
+#### Read and use web pages in the newest Chrome on Android
+
+_Packages:_ 🟢 _leptoskit_testing_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+Since version 158, Chrome on Android keeps what is on a web page from every program but a screen reader. `lk device snapshot` showed only its toolbar there, and no step found a button or an input on the page. LeptosKit now asks the page itself, over the connection that `chrome://inspect` uses: it reads headings, texts, buttons, inputs, drop-downs, boxes, and sliders, and types into the page in any language. A page's own question, such as "Delete this project?", stays open meanwhile, and what a form says about a wrong input is there to read as well.
+
+Before version 158, a page that was opened five seconds after the first look could show its title and nothing else. It is read the same way now, without a trip to the home screen. Where an app's web view has no such connection, LeptosKit still makes that trip, and it no longer fails on Android 10 to 13.
+
+In the Chrome of 2021 that the emulators of Android 11 and 12 come with, an input went missing from the snapshot once it was tapped, and text such as "Zoë" could not be typed into one. Both work now, there and in the versions since.
+
+- **Any character can be typed into a Mac app.** `lk device enter-text` and `type-text` with `--kind macos` got most characters outside of ASCII wrong: "Zoë" could become "Zoe" in Safari, and "→", Russian, Japanese, and emoji became other characters in every app. A line with such characters is now pasted. What you had copied before is on the clipboard again as soon as the app has taken the text. _Packages:_ 🟢 _leptoskit_testing_, 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1781](https://github.com/leptoskit/leptoskit/pull/1781)
+
+#### Faster apksim control, view trees, and emulator fallback
+
+_Packages:_ 🟢 _leptoskit_testing_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2008](https://github.com/leptoskit/leptoskit/pull/2008)
+
+Driving an Android app on `apksim` now reads the same labels, controls, popups, and scroll bounds as the Android Emulator, runs significantly faster, and falls back cleanly to the Android Emulator if automatic startup fails.
+
+- `apksim` snapshots now read droidsim's `desc` content descriptions, normalize LeptosKit Android widget classes (`NativeLabel`, `PressButton`, `PressFrame`, `NativeTextArea`, `NativeNumberField`, `NativeCheckBox`, `NativeSlider`, `NativeScrollView`, `NativeSelectSpinner`), emit display dimensions on `<hierarchy>`, show only focused popup/dialog windows with clickable `ListView` rows, and clip `ScrollView` descendants to the visible viewport so partially scrolled fields do not tap behind bottom bars.
+- Multi-step `lk device` journeys cache the resolved `apksim` instance and display size seeded from snapshots, combine `CTRL+A` + `DEL` into a single clear call (skipping clearing when a field is already empty), support multiline `\n` text entry, preserve Unicode/emoji on headless Linux hosts with non-UTF-8 locales, clean up ephemeral `lk-*` sandboxes on shutdown, and return a clear message pointing to `lk device open` when no app is running yet.
+- Automatic Android launches (`lk dev` and `lk device boot` without `--android-runtime`) now fall back to the default Android Emulator if `apksim` fails to boot, `ANDROID_HOME` no longer shadows `ANDROID_SDK_ROOT` or `PATH` when stale, and `lk doctor` reports emulator fallback status when the Android CLI or `apksim` is unavailable.
+
+- **Notice when a command fails on a Mac behind Tailscale SSH.** Tailscale's own SSH server on a Mac reports that every command succeeded. On such a remote, `lk device` took a failure for an empty answer: an Android device's first snapshot ended with "accessibility tree XML was empty", because LeptosKit never learnt that its helper wasn't there yet. The exit code now comes back in words as well, so failures on every `ssh://` remote are noticed and explained. _Packages:_ 🟢 _leptoskit_testing_, 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+- **An interactive snapshot says that there are texts.** `lk device snapshot --interactive` prints only what can be acted on. It now ends with a line that says so when there are texts as well, and its hash changes when one of them does. Before, a page that answered a tap with a text looked unchanged, and an agent tapped a second time. _Packages:_ 🟢 _leptoskit_testing_, 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+#### Fields under an iPhone's keyboard stay reachable
+
+_Packages:_ 🟢 _leptoskit_testing_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+A tap on a field that the keyboard hides could press the page's own "Done" instead, which saved a new contact half filled in. It happened while the keyboard was still below the screen, sliding in or with a hardware keyboard attached: a bar as large as the page then counted as the bar on top of the keys. LeptosKit now ignores such a keyboard and such a bar, and closes the keyboard only with a "Done" that belongs to it.
+
+`lk device snapshot` also left out what the keyboard hides on a page that lies over another one. It shows it again, marked `under-keyboard`.
+
+#### Text typed into a Mac app keeps all its letters
+
+_Packages:_ 🟢 _leptoskit_testing_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1811](https://github.com/leptoskit/leptoskit/pull/1811)
+
+Programs that listen to the keyboard, such as launchers and dictation tools, can swallow a letter while LeptosKit types: "Dear Ada" arrived as "DearAda". `lk device enter-text` now compares what the input shows with the text, and types it again if letters are missing. If the input leaves them out itself, as one for numbers does with spaces, the answer says what it shows.
+
+`--device host`, as `lk device list` calls the computer, and no `--device` at all now share their refs. The error of a command that names no app says to add `--app`.
+
+- **Mac apps are found by name on another Mac too.** `--app TextEdit` and `lk device open TextEdit` now also work on a Mac that you reach with `--remote`, where only the bundle id did. `lk device apps --kind macos` lists the apps of a Mac. A name that no app has is an error that lists the choices. Before, macOS asked the person at the Mac to pick an app, and the command waited for that. _Packages:_ 🟢 _leptoskit_testing_, 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1782](https://github.com/leptoskit/leptoskit/pull/1782)
+
+#### Control a Mac's apps the way a person does
+
+_Packages:_ 🟢 _leptoskit_testing_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1778](https://github.com/leptoskit/leptoskit/pull/1778)
+
+`lk device` and the MCP server now work with Apple's own Mac apps, such as TextEdit, Finder, Preview, Calculator, and System Settings:
+
+- A snapshot shows what a person sees: windows from front to back, rows by their names, inputs by the words in front of them, and a menu only while it is open. It used to list every item of every closed menu, and most controls had no name.
+- `hold` is a right click, `enter-text` picks from pop-up menus and moves sliders, `scroll` turns the wheel, `back` presses `cmd+[`, and `delete` deletes backwards, as the key on a Mac does.
+- An error about an item of a closed menu says which menu it is in, and a menu that is longer than the screen scrolls to the item you tap.
+- `lk device open-url` opens links on a Mac, with `--app Safari` in the app you name.
+- A screenshot shows only the app that you named. The rest of the screen is grey, so other windows stay private.
+
+The guide has a section on [Mac apps](https://leptoskit.dev/docs/controlling-devices#mac-apps).
+
+- **See whether a box on an Android page is ticked.** Chrome on Android tells only a screen reader whether a checkbox, a radio button, or a switch on a web page is on, and how far a slider goes. `lk device snapshot` therefore showed a ticked box as an empty one, and an agent ticked it again and again. LeptosKit now asks the page itself. Where that isn't possible, as in the web view of most apps, the box says `state unknown`. _Packages:_ 🟢 _leptoskit_testing_, 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+- **Press anywhere in a field on Linux.** A click in the space around the text of a `TextInput`, `PasswordInput` or `NumberInput` now focuses the field and puts the caret at the nearest letter, and a drag that starts there selects. GTK answered only a press on the line of text itself, so most of a field with padding ignored clicks. Screen readers and testing tools are now told the field's own frame, which had been the smaller one of its text. _Packages:_ 🟢 _leptoskit_gtk_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1837](https://github.com/leptoskit/leptoskit/pull/1837)
+- **Run on Linux desktops without an accessibility bus.** An app that announces something, such as an `Alert`, no longer crashes on a Linux session that has no accessibility bus. GTK falls back to a stand-in there that cannot announce, and ends the process when asked to. The app now keeps running and says nothing, because no screen reader can be listening. Where there is a bus, announcements reach screen readers as before. _Packages:_ 🟢 _leptoskit_gtk_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1912](https://github.com/leptoskit/leptoskit/pull/1912)
+- **Show what is behind a text on Windows.** A text without a background of its own now shows whatever is drawn behind it, including a `Vector`, an image or a view that is not its parent. Before, it stood on a box in the page's color, which covered the drawing. _Packages:_ 🟢 _leptoskit_windows_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1829](https://github.com/leptoskit/leptoskit/pull/1829)
+- **Keep Windows forms open when validation messages appear.** Adding a message such as “Enter your password.” could close the app during redraw. Windows now builds each group's clipping region from its children's shapes before handing them to the system. _Packages:_ 🟢 _leptoskit_windows_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1984](https://github.com/leptoskit/leptoskit/pull/1984)
+
+#### Analytics charts work on Postgres
+
+_Packages:_ 🟢 _leptoskit_analytics_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2011](https://github.com/leptoskit/leptoskit/pull/2011)
+
+An analytics service on Postgres stored events but answered most questions about them with "the database couldn't run a query": trends, funnels, retention, the web overview, the next page of events, and the people behind a chart. They now answer as they do on SQLite, and so do filters on properties and sessions.
+
+Three mistakes are fixed on SQLite too. The web overview can be filtered by an event's property. The events list shows a person's id as a UUID, and its next page no longer skips events that share an instant with the last one.
+
+- **Limit event traffic per Cloud analytics collector.** Each collector instance for an environment accepts 200 events per second with a burst of 2,000 by default. Client and server events share this budget across JSON and binary requests. Replicas have independent budgets. Responses count dropped events in `rate_limited`. The managed writer caps its queue budget at 4 MiB and respects smaller limits. _Packages:_ 🟢 _leptoskit_analytics_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1990](https://github.com/leptoskit/leptoskit/pull/1990)
+- **Limit concurrent HTTP requests to managed analytics.** Managed collectors now ask clients to retry when a collector or its host process is busy. Crash reports keep their own capacity even during large batch or function-name uploads. Request bodies have 30 seconds to arrive once reading starts. Self-hosted collectors are unchanged. _Packages:_ 🟢 _leptoskit_analytics_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1994](https://github.com/leptoskit/leptoskit/pull/1994)
+- **Limit live frame uploads in managed analytics.** Managed collectors now handle up to two concurrent frame uploads to server-sent event sessions per collector and eight per process. Extra uploads receive HTTP 429 with a one-second retry delay, and each upload has 30 seconds to arrive. These slots are separate from live sessions and other requests. Self-hosted collectors are unchanged. _Packages:_ 🟢 _leptoskit_analytics_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2003](https://github.com/leptoskit/leptoskit/pull/2003)
+- **Limit live sessions in managed analytics.** Managed collectors now allow up to four concurrent dashboard sessions per collector and 32 per process across WebSockets and server-sent events. Additional connections receive HTTP 429 with a one-second retry delay. Existing sessions can still send frames. Self-hosted collectors are unchanged. _Packages:_ 🟢 _leptoskit_analytics_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1995](https://github.com/leptoskit/leptoskit/pull/1995)
+- **Bound queued and live events across Cloud collectors.** Managed collectors in one process share 64 MiB for queued and in-flight event batches and 32 MiB for live event history. Each collector can use up to 4 MiB for each purpose, with smaller configured queue limits respected. A full queue asks clients to retry. A full live tail can omit events from the stream without affecting stored events. _Packages:_ 🟢 _leptoskit_analytics_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1992](https://github.com/leptoskit/leptoskit/pull/1992)
+- **Limit managed analytics storage per project.** Managed analytics defaults to 256 MiB of usage data per project. A write that exceeds the allowance returns HTTP 429. Crash reports, function names and retention cleanup remain available. Managed queued acknowledgements now wait for the storage check. Self-hosted services stay unlimited. _Packages:_ 🟢 _leptoskit_analytics_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2009](https://github.com/leptoskit/leptoskit/pull/2009)
+
+#### The admin's buttons, search, and theme work again
+
+_Packages:_ 🟢 _leptoskit_admin_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1974](https://github.com/leptoskit/leptoskit/pull/1974)
+
+In 0.5.0, 0.5.1, and 0.5.2 the admin's pages opened but didn't respond. The theme switch, the account menu, search, and every button did nothing. The browser half of the pages imports small JavaScript files from `pkg/snippets/`, and the admin didn't have them.
+
+- **`leptoskit-admin` and `.embedded_client()`** left those files out without saying so. They're now built in.
+- **`--client-dir` and `.client_dir(…)`** refused a client that has them, with "is not a regular file". They now accept it.
+
+A client that lacks a file its JavaScript imports is now an error that names the file, when `leptoskit_admin` is built or when the admin starts.
+
+- **Allow `[cms.sites.docs]` and other site slugs in `[cms]`.** Validate `[cms.sites.<name>]` table keys as clean kebab-case content site slugs instead of Cloud Console org/project slugs so official site names such as `[cms.sites.docs]` pass configuration validation. _Packages:_ 🟢 _leptoskit_config_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1931](https://github.com/leptoskit/leptoskit/pull/1931)
+- **Check the installed app before opening mobile updates.** Generated iOS and Android hosts now compare an enabled release track with the installed package identifier, version, build number and platform. If they differ or the host cannot read the identity, the app runs its bundled guest without checking for updates or activating a staged release. Rollout checks report that the service is unavailable so the app cannot mistake an identity failure for disabled protection. _Packages:_ 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1520](https://github.com/leptoskit/leptoskit/pull/1520)
+
+#### HTTP/2, AsyncHost deadlock fix, and native host hot paths
+
+_Packages:_ 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_plugin_filesystem_, 🟢 _leptoskit_plugin_http_, 🟢 _leptoskit_plugin_sqlite_, 🟢 _leptoskit_plugin_websocket_, 🟢 _leptoskit_wasm_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1896](https://github.com/leptoskit/leptoskit/pull/1896)
+
+Eliminates native HTTP/1.1 connection stalls, AsyncHost reply-semaphore deadlocks behind idle WebSockets, quadratic filesystem writes, SQLite transaction overhead, and redundant host/bridge allocations:
+
+- **`leptoskit_plugin_http`**: Enables `reqwest` `http2` multiplexing, advertises `Accept-Encoding: br, gzip, deflate`, caps and preallocates body buffers from `Content-Length`, preallocates bridge frame encoders, and yields cooperatively during large compressed chunk decoding.
+- **`leptoskit_plugin_websocket`**: Shares a single `OnceLock<Arc<rustls::ClientConfig>>` across TLS connections, replaces `.write_buffer_size(0)` with a bounded 64 KiB write buffer, removes double-copying in `protocol::send`, preallocates frame encoders, and avoids per-tick `CancellationToken` allocations.
+- **`leptoskit_plugin_filesystem`**: Caches per-root usage `(bytes, entries)` so writes and `mkdir` avoid `O(N)` full-directory walks unless a quota check triggers a rescan, skips `fsync` on evictable `StorageRoot::Cache`, removes double-stating in `read_in`, and fixes `encode_guest_write` buffer preallocation.
+- **`leptoskit_plugin_sqlite`**: Raises `STEPS_PER_CHECK` from `100` to `1_000` (preserving the 1M-step limit), expands `prepare_cached` capacity to `128`, runs standalone `execute()` directly without unprepared `BEGIN IMMEDIATE`/`COMMIT` while preserving `ON CONFLICT FAIL` rollback semantics, and preallocates query/transaction encoders.
+- **`leptoskit_bridge_ffi` and `leptoskit_wasm`**: Replaces pessimistic `2 * reply_limit` upfront semaphore reservations in `AsyncHost` with 1-byte headroom + exact completed-reply accounting (preventing idle WebSockets from deadlocking HTTP), batches consecutive `Complete`/`CompleteWorker` wakeups in `guest.rs`, eliminates full `NativeProps` deep-cloning in `binary::encode_rest`, and skips full-tree `resync_map()` walks on `Hover`.
+
+- **The HTTP plugin always applies its own limits.** The plugin decodes compressed responses itself, within `max_body_bytes` and a limit on the compressed bytes. In an app where another crate turned on `reqwest`'s own decoding, such as one with `leptoskit_rpc`'s service client, that decoding came first: the limit on the compressed bytes was skipped, and a response to a request with its own `Accept-Encoding` came back decoded. The plugin now turns `reqwest`'s decoding off. _Packages:_ 🟢 _leptoskit_plugin_http_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1903](https://github.com/leptoskit/leptoskit/pull/1903)
+- **Read local code push releases from canonical Windows paths.** `FileTransport` can now read indexes and bundles from a local Windows store whose path comes from `canonicalize()`. _Packages:_ 🟢 _leptoskit_codepush_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1518](https://github.com/leptoskit/leptoskit/pull/1518)
+- **Keep work available when a cached rollout expires.** Native hosts can record and settle work offline after an authenticated rollout expires. Updates wait for renewal. An overdue security minimum still restricts new sensitive operations for admitted installations below that minimum. _Packages:_ 🟢 _leptoskit_codepush_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1520](https://github.com/leptoskit/leptoskit/pull/1520)
+- **Speed up verification auditing, crypto, and live checks.** Fuses parallel directory walking with per-file auditing in `leptoskit_lint`, adds an ASCII SIMD pre-filter with localized escape decoding, and introduces a zero-allocation Rust lexical `unsafe` counter that skips full `syn` parsing on `unsafe`-only files with automatic fallback. Eliminates intermediate heap allocations across `leptoskit_codepush` Merkle proof verification, manifest digesting, and HTTP receipts, uses zero-copy `HeaderValue` transfer in `leptoskit_axum` and zero-allocation `HashMap` origin lookups in `leptoskit_cloud`, collapses `lk verify live` into two network RTTs, and overlaps local workspace auditing with remote live probes in `lk verify score`. _Packages:_ 🟢 _leptoskit_codepush_, 🟢 _leptoskit_axum_, 🟢 _leptoskit_cloud_, 🟢 _leptoskit_cli_, 🟢 _leptoskit_lint_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1893](https://github.com/leptoskit/leptoskit/pull/1893)
+- **Speed up audit pre-filtering and receipt verification.** Replaces multi-pass `RegexSet` pre-filtering in `leptoskit_lint` with a single-pass Teddy SIMD scanner and in-place call-site guards for `build.rs`, `RawHtml::trusted`, `.attr`, `env::var`, and doc-comment lines, cutting full-workspace release auditing by another ~1.5x with exact `syn` AST parity. Adds zero-clone `ReceiptMachine::into_report` and direct byte-slice RFC 9421 signature formatting in `leptoskit_codepush`. _Packages:_ 🟢 _leptoskit_codepush_, 🟢 _leptoskit_lint_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1897](https://github.com/leptoskit/leptoskit/pull/1897)
+- **Speed up full-stack verification and auditing.** `MerkleLog` now maintains an aligned power-of-two subtree cache so root hashes, inclusion proofs, and consistency proofs run in O(log N) time with wire-identical serialization. `leptoskit_lint::audit_project` and `audit_project_with_signals` parallelize Rust file scanning with Rayon, combine anti-obfuscation and `unsafe` walks, and use a sound pre-filter with single-pass Trust Score signal collection. `leptoskit_axum` and `leptoskit_cloud` serve verification endpoints as pre-serialized zero-copy `Bytes`, and `lk verify live`, `lk verify score`, and bundle hashing parallelize independent HTTP fetches and SHA-256/SHA-384 hashing. _Packages:_ 🟢 _leptoskit_codepush_, 🟢 _leptoskit_axum_, 🟢 _leptoskit_cloud_, 🟢 _leptoskit_cli_, 🟢 _leptoskit_lint_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1885](https://github.com/leptoskit/leptoskit/pull/1885)
+
+#### A panic no longer stops a job worker or a connection
+
+_Packages:_ 🟢 _leptoskit_axum_, 🟢 _leptoskit_rpc_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1933](https://github.com/leptoskit/leptoskit/pull/1933)
+
+A background job that panicked ended the worker that ran it, for good. With the default four workers, four such jobs stopped all background work until the server restarted, and the jobs themselves said "running" forever. Now a job that panics fails like any other: it is retried, runs its `on_failure` when it gives up, and its worker takes the next job. A panic in an `on_failure` no longer stops a worker either, and is tried again.
+
+A route that panicked closed the connection without an answer, which a proxy turned into a 502. `serve`, `serve_router`, `serve_listener`, and the variants that take a `GracefulShutdown` now answer `500 Internal Server Error`, and the connection stays open. Performance monitoring counts it as an error.
+
+A panic's message can quote the data being handled, so neither the job's error nor the response repeats it. It is in the server's log, as before.
+
+- **Add fast PR performance benchmarks and regression reports.** Add deterministic `verify_bench` (`leptoskit_axum`) and `reactive_query_bench` (`leptoskit_query`) benchmark runners to lock in verification audit/crypto/receipt latency, reactive graph speed, and wire/cache byte budgets on every pull request. Optimize `.github/workflows/performance.yml` with zero-checkout PR classification, shallow base worktrees, shared single-compile Cargo target directories, `main` cache warming, and two-phase progressive sticky PR reporting that surfaces advisory performance and bandwidth regressions unmistakably while preserving mergeability. _Packages:_ 🟢 _leptoskit_axum_, 🟢 _leptoskit_query_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1899](https://github.com/leptoskit/leptoskit/pull/1899)
+
+#### Close connections that never ask for anything
+
+_Packages:_ 🟢 _leptoskit_axum_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1792](https://github.com/leptoskit/leptoskit/pull/1792)
+
+A LeptosKit server now closes a connection that hasn't sent the headers of its first request within 30 seconds. The limit only worked for a request that had begun over HTTP/1. A client that connected and sent nothing, or that opened an HTTP/2 connection and never made a request, stayed connected for as long as it liked, and each one kept a socket and a file descriptor of the server. Such an HTTP/2 connection could also keep a server without a grace period from ever stopping.
+
+Slow answers, uploads, WebSockets, and event streams aren't cut off, and an HTTP/2 connection can still be idle after its first request.
+
+#### Reconnecting live queries never miss an update
+
+_Packages:_ 🟢 _leptoskit_rpc_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1972](https://github.com/leptoskit/leptoskit/pull/1972)
+
+A live query that reconnected at the moment another write landed could miss that write, and keep showing the old result until the next change to the same rows. The server had read the new result, saw nothing to report yet, and then took it for something the client already had.
+
+The server now checks what has been committed since before it assumes a reconnecting client is up to date, and sends the whole result when it can't be sure. A client that missed nothing still gets the next change as a small patch.
+
+- **Ask once when invalidated data can't be read again.** A screen that shows a query's data or error is built again by each answer. When its data had been invalidated and the refetch failed, for example because the server was down or refused it, every rebuild fetched again, and the screen kept asking for as long as it stayed open. The two seconds in which a new mount reuses the last fetch now count from a failed refetch, too, if it began after the invalidation and asked for all of the data. Invalidating the query again still fetches at once. _Packages:_ 🟢 _leptoskit_query_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1780](https://github.com/leptoskit/leptoskit/pull/1780)
+
+#### Zero-clone query predicates and glitch-free reactive fan-out
+
+_Packages:_ 🟢 _leptoskit_query_, 🟢 _leptoskit_reactive_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1895](https://github.com/leptoskit/leptoskit/pull/1895)
+
+Eliminates deep payload clones during query status checks, fixes mid-fan-out reactive glitches, reuses steady-state effect edges, and removes quadratic cache and hydration scans:
+
+- **`leptoskit_reactive`**: Brackets subscriber fan-out in RAII `BatchGuard` with `mark_dirty_from_memo` so diamond `RenderEffect`s run once without stale-memo glitches, reuses unchanged upstream edges in `EffectInner` with unwind-safe cleanup, batches `Owner::cleanup_at` arena disposal under a single write lock, and promotes `TriggerBatch` dedup past 16 entries from linear scan to indexed `HashSet`.
+- **`leptoskit_query`**: Eliminates `T`/`E` clones in `Observer::{status, is_pending, is_loading, is_success, is_error, is_placeholder_data}` and `QueryHandle::{select, select_memo}`, reads `Observer::current` once in `get()`, batches signal transitions in `begin_fetch`/`write_data`/`set_error`/`reset`, honors `data_eq` in `write_data`, adds `O(1)` bucket lookups in `CacheInner::find_all`, replaces `O(M^2)` hydration eviction with a `BTreeSet` expiry index + bulk `hydrate_many`, and avoids deep cloning and redundant disk writes in `persist`.
+
+#### Show styled text runs under a strict style policy
+
+_Packages:_ 🟢 _leptoskit_web_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1863](https://github.com/leptoskit/leptoskit/pull/1863)
+
+Runs of a paragraph, `Text("").spans([…])`, looked plain in a browser when the site's policy has `style-src-attr 'none'`, because they carried a `style` attribute and that policy ignores those. A styled run now has a class with a rule in the page's stylesheet, as every other element does, and runs that look the same share one rule. Links in a run and the check of their addresses are as they were.
+
+A stylesheet of your own that is more specific than one class, such as `.article a { color: … }`, now wins over the colour of a run, as it does for any other element.
+
+- **Let a password manager answer "Confirm it's you".** While a step-up passkey ceremony runs, the "Confirm it's you" modal closes without dropping the waiting change so browser-extension passkey managers (such as 1Password) are no longer blocked behind the modal `<dialog>` backdrop and inert page. If the passkey fails or is cancelled, the dialog returns with any problem shown; on success, the waiting change runs as before. _Packages:_ 🟢 _leptoskit_auth_ui_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1785](https://github.com/leptoskit/leptoskit/pull/1785)
+- **Keep what is typed in auth fields on the web.** Text fields in the drop-in auth screens, the auth pages and notes app written by `leptoskit new` and `leptoskit generate auth`, and the MCP personal access token form snapped back to their last drawn value on the web, one keystroke at a time. They keep what is typed now. _Packages:_ 🟢 _leptoskit_auth_ui_, 🟢 _leptoskit_mcp_ui_, 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1789](https://github.com/leptoskit/leptoskit/pull/1789)
+
+#### A new web push address gets a minute to start working
+
+_Packages:_ 🟢 _leptoskit_notifications_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1975](https://github.com/leptoskit/leptoskit/pull/1975)
+
+A push service sometimes answers 404 or 410 for an address it gave out seconds ago, to a browser or to an Android phone that gets its pushes without Firebase. The notifications service took that as final, so the device got nothing until it turned notifications on again.
+
+A push to such an address is now tried again after about 2, 4, 8, 16, and 30 seconds. An address that is still unknown after a minute is gone, and one that has already taken a push is gone at the first such answer, as before.
+
+- **An example that sends one push through Apple.** `cargo run -p leptoskit_notifications --features service --example send_apple_push -- apple …` sends one push to one iPhone, with the same code the notifications service uses, and prints Apple's status and `apns-id`. It reads the key, its ID, and the team ID from files, and never prints them. _Packages:_ 🟢 _leptoskit_notifications_, 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1959](https://github.com/leptoskit/leptoskit/pull/1959)
+
+#### Show optional setup for Cloud users and organisations
+
+_Packages:_ 🟢 _leptoskit_cloud_, 🟢 _leptoskit_cloud_app_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1783](https://github.com/leptoskit/leptoskit/pull/1783)
+
+The Cloud console's App users and App orgs pages and the overview's App users card now explain how to turn on `[auth]` and `leptoskit`'s `auth-platform` feature when a hosted app's live release doesn't take the cloud's calls, instead of showing a red load error. The app keeps running normally, and the pages show no user or organisation controls until the feature is enabled.
+
+Genuine authorization failures, outages and empty lists stay visible, and the control plane keeps them distinct from `platform_unavailable`.
+
+- **The Cloud worker may read pass-through routes.** Every release on LeptosKit Cloud now also looks for `IngressRouteTCP` routes it no longer needs, but the worker's role didn't include that kind. On a cluster that serves web assets from object storage, each release would have been refused. The role now covers every kind the worker manages. _Packages:_ 🟢 _leptoskit_cloud_runtime_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1806](https://github.com/leptoskit/leptoskit/pull/1806)
+
+#### Harden cloud worker RBAC and control-plane isolation
+
+_Packages:_ 🟢 _leptoskit_cloud_runtime_, 🟢 _leptoskit_cloud_platform_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2016](https://github.com/leptoskit/leptoskit/pull/2016)
+
+Removes cluster-wide Kubernetes `Secret` read (`list`/`get`/`watch`) permissions from the cluster worker and isolates the control-plane namespace with scoped ingress and worker egress network policies.
+
+- Splits `"secrets"` in `leptoskit_cloud_runtime::kubernetes::worker_rbac` into a write-only rule (`create`, `patch`, `delete`) with no `get`, `list`, or `watch` verbs, and rewrites `Cluster::prune` to delete stale `<process>-secrets` and unused fixed secrets (`db-credentials`, `postgres-ca`, `image-pull`) deterministically without listing Secrets.
+- Adds `100.64.0.0/10` and `0.0.0.0/8` (and the remaining non-public IPv4 ranges checked by `is_public_cidr`) to `ClusterProfile::platform_defaults().blocked_egress_cidrs`.
+- Removes `leptoskit-cloud-control` from the shared `platform-ingress` mutual-ingress peer group in `leptoskit_cloud_platform`, replacing it with `default-deny-ingress`, scoped `control-ingress` (TCP 8080), `relay-ingress` (TCP 8080), `control-db-ingress` (CNPG Postgres TCP 5432/8000/9127), `kube-system/control-dns`, and an explicit `kube-system/cluster-worker-egress` `NetworkPolicy`.
+- Updates `leptoskit-cloud-platform verify` to enforce write-only `secrets` verbs on `ClusterRole/leptoskit-cloud-runtime` and check the new control-plane and worker network policies.
+
+#### Apps without a Dockerfile go live on Cloud again
+
+_Packages:_ 🟢 _leptoskit_cloud_runtime_, 🟢 _leptoskit_cloud_worker_, 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1786](https://github.com/leptoskit/leptoskit/pull/1786)
+
+With `lk` 0.5.2, an app without a Dockerfile of its own was built on LeptosKit Cloud but never started. The generated Dockerfile ended with `USER app`, and Kubernetes can't tell from a name that a container doesn't run as root. It ends with the user's number now. Cloud also writes that number for you when a Dockerfile creates its user with one, so a Dockerfile you generated earlier works as it is.
+
+An image that runs as root, or names a user Cloud can't look up, fails its deployment at once and says what to change. It had waited ten minutes first.
+
+`lk cloud deploy` prints each line of the build log once. While a release rolled out, it printed the last page again every two seconds.
+
+#### Remove the network rule the control plane's own replaced
+
+_Packages:_ 🟢 _leptoskit_cloud_platform_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2018](https://github.com/leptoskit/leptoskit/pull/2018)
+
+The control plane's namespace has its own network rules now, but rules add up, and the one they replaced stayed on every cluster that already had it. Any platform pod could still reach the control plane's database there. `up` and `update` now delete `leptoskit-cloud-control/platform-ingress` once the new rules are applied, and `verify` fails while it is still there.
+
+`update` also adds the addresses Kubernetes really answers on to what the cluster worker may reach. A server that was set up by hand can answer on another address than the declared one, and the new outbound rule would have cut the worker off from its cluster.
+
+- **The database pooler follows its server's certificate.** When the certificate of a LeptosKit Cloud cluster's Postgres server got the pooler's name, PgBouncer kept answering with the old one for up to ten hours. Apps that check the name were refused until then. `leptoskit-cloud-platform up` and `update` now wait for the new certificate and have the pooler load it, without a restart. _Packages:_ 🟢 _leptoskit_cloud_platform_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1788](https://github.com/leptoskit/leptoskit/pull/1788)
+
+#### Set a node up while a build worker runs on it
+
+_Packages:_ 🟢 _leptoskit_cloud_platform_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1777](https://github.com/leptoskit/leptoskit/pull/1777)
+
+`leptoskit-cloud-platform update` changes how many ids a build worker gets, and Kubernetes didn't start again on a node where one with the old number was running. The update now keeps new pods off a node while it sets it up, and stops that build worker first; it comes back with the new number when the node opens again. The setup script itself stops before it touches Kubernetes when such a pod is still there.
+
+A setup that fails also undoes itself completely now: the `kubelet` user it made and the copy k3s keeps of the kubelet's settings go too, and without that Kubernetes stayed down.
+
+- **Call your own account personal, not an organisation.** Every person has a personal organisation, and the console's settings page for it spoke as if it were a team's: "Organisation settings", "Organisation profile", "Slug". Your own account's page now says "Personal account settings", its profile card is "Personal account" ("Your username, name and logo. People you invite see them."), its address field is "Username", and the rail's group is "Personal account". The leave and delete sections still explain why neither is possible, without the word organisation. Real organisations keep their words. _Packages:_ 🟢 _leptoskit_cloud_app_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1790](https://github.com/leptoskit/leptoskit/pull/1790)
+
+#### Clarify linked LeptosKit Cloud shipping guidance in the embedded `lk skill` and Cloud docs:
+
+_Packages:_ 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1889](https://github.com/leptoskit/leptoskit/pull/1889)
+
+- Distinguish `lk cloud link` (writes `[cloud]` in `leptoskit.toml` only) from automatic deployment; linked repos ship through their configured branch/merge flow and release CI when present, otherwise through an explicit `lk cloud deploy` from the merged checkout (Cloud does not deploy from Git pushes yet).
+- Document checking `lk cloud --help` and subcommand help, supported deploy/status/deployments/logs/rollback commands, verifying the newest deployment is live and checking `lk cloud status` readiness before any health claim, preserving a prior live release, and rolling back only for an unhealthy or wrong live release when a prior live deployment exists.
+- State that app agents must not request Kubernetes access, patch cluster resources, or administer managed Postgres directly; store secret values in Cloud secrets (never the repo or `leptoskit.toml`), document managed Postgres `PGSSLROOTCERT` handling, and escalate unresolved platform issues through Cloud with safe deployment evidence.
+- Add reusable blind-agent eval scenarios with scoring and failure criteria in `docs/agents/cloud-agent-evals.md` (normal merge, failed rollout, misleading proposed infra fix, managed database CA, app bug, unconfigured CI).
+
+- **Name a project's logo file the same way on Windows.** `lk cloud deploy` and `lk cloud launch` say which file they used as a project's logo, and why an icon you configured can't be one. On Windows they wrote that file as `assets\icon.svg`. They now write `assets/icon.svg`, as `leptoskit.toml` does and as they do on macOS and Linux. _Packages:_ 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1892](https://github.com/leptoskit/leptoskit/pull/1892)
+- **Explain managed Cloud rollout conflicts.** When a release fails rolling out with a Cloud-managed rollout conflict, `lk cloud deploy` now reports it as a rollout conflict rather than an app startup failure. It keeps the previous live status accurate, points to `lk cloud status` and `lk cloud deployments` with the same target flags, and refers persistent conflicts to LeptosKit Cloud support with the deployment number, without advising an app fix, a redeploy, or a rollback. _Packages:_ 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1887](https://github.com/leptoskit/leptoskit/pull/1887)
+- **Update embedded CMS skill and deployment guides.** Updated the offline-embedded `lk skill` references (`SKILL.md`, `cms-and-content.md`, and `cloud-and-infra.md`) and public guides so coding agents and developers have exact documentation for all 21 `lk cms` subcommands, all 12 CMS MCP tools, `#[derive(cms::Block)]` / `cms::Zone`, snake_case Cloud CMS scopes (`cms_read`, `cms_draft`, `cms_publish`), `lk cloud self-host init|up`, `lk cloud launch --template`, `lk cloud eject`, `lk infra init|up`, and production edge cases. _Packages:_ 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1937](https://github.com/leptoskit/leptoskit/pull/1937)
+
+#### `lk db` finds the tables of an app with a dash
+
+_Packages:_ 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1798](https://github.com/leptoskit/leptoskit/pull/1798)
+
+`lk new my-app --db` makes the crate `my-app_db`, but `lk db migration create` and the other database commands asked cargo for `my_app_db` and stopped with "cannot specify features for packages outside of workspace". They now use the crate that's there. Setting `crate = "my-app_db"` under `[db]` is no longer needed.
+
+#### Sign an iPhone release by hand with Swift packages
+
+_Packages:_ 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1953](https://github.com/leptoskit/leptoskit/pull/1953)
+
+`leptoskit build --release --platform ios` with manual signing failed when a plugin's Swift package carried resources, as RevenueCat's does:
+
+```text
+error: RevenueCat_RevenueCat does not support provisioning profiles, but provisioning profile Notes App Store has been manually specified.
+```
+
+The team, identity and profile went to every target in the build. Now only the app's own target gets them. Automatic signing works as before, and an app whose plugins use CocoaPods still needs it.
+
+- **Verify native app identity in release evidence.** `lk release evidence` verifies the generated iOS bundle identifier and version placeholders. Android builds can use the literal `.kitdebug` suffix in the debug build type while keeping the approved release application ID. _Packages:_ 🟢 _leptoskit_cli_ _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1520](https://github.com/leptoskit/leptoskit/pull/1520)
+
+#### Overhaul full-stack verification documentation and the embedded `lk skill` references based on blind agent evaluations:
+
+_Packages:_ 🟢 _leptoskit_cli_
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1869](https://github.com/leptoskit/leptoskit/pull/1869)
+
+- Align every `lk verify` CLI command (`init`, `build`, `reproduce`, `sign` Policy v3, `live`, `audit`, `guest-build`), `TrackingPolicy` enum values (`snake_case`), and all 13 lint rules across `docs/src/guide/` and `skills/leptoskit/` (synced into `crates/leptoskit_cli/skill/`).
+- Document `[cloud.verify]` in `41-leptoskit-cloud.md`, `03-configuration.md`, `30-verifying-releases.md`, `SKILL.md`, and `cloud-and-infra.md` as the expected and recommended production setup on LeptosKit Cloud (opt-in, `enabled = false` by default).
+- Document compiling Axum `verification_router`, `strict_csp_layer`, `ReceiptSigner`, `ShellOptions::integrity_map`, Policy v3 JSON, desktop provenance/`PluginPolicy` enforcement, browser extension origin verification, and exact `lk mcp` verification tool schemas.
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 Grouped release for `release`.

@@ -4,6 +4,137 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+### Breaking changes
+
+#### Run local Android apps with apksim
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2007](https://github.com/leptoskit/leptoskit/pull/2007)
+
+With Google’s Android CLI on an Apple Silicon Mac or x86-64 Linux, `lk dev --platform android` and `lk device boot` can start one APK without a VM. Screenshots, input, snapshots, hot reload and DevTools use the running instance. Use `--android-runtime emulator` for a full Android virtual device.
+
+You can switch projects without shutting down apksim. Starting a different app stops the previous one. Debug Android builds for arm64 on Apple Silicon Macs use mio’s pipe waker so DevTools can finish a hot reload.
+
+`lk test run` runs self-terminating test APKs in apksim. Standalone test programs still need a device or emulator with a shell.
+
+**Breaking Rust API change.** Add `android_runtime: None` to `cli::Command::Dev`, `dev::Options`, `testing::RunArgs`, `device::DeviceCommand::Boot` and `control::Step::StartEmulator`. Wrap an existing boot ID in `Some`, or use `None` for local Android. Handle `inventory::DeviceKind::AndroidApksim` in exhaustive matches.
+
+#### Record a mobile screen on demand
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1983](https://github.com/leptoskit/leptoskit/pull/1983)
+
+Run `lk device record clip.mp4 --device emulator-5554 --seconds 5` to capture a local Android phone or emulator. For an iOS simulator, use its UDID and a `.mov` path. Both work without a window. The `device_record` step saves the clip as an artifact in JSON and MCP control runs.
+
+**Breaking Rust API change.** If you match these enums exhaustively, add an arm for `leptoskit_cli::device::DeviceCommand::Record { target, path, seconds }` or `leptoskit_testing::control::Step::DeviceRecord { seconds }` in the corresponding match.
+
+### Features
+
+#### Commands on a Mac go to the app you used last
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1811](https://github.com/leptoskit/leptoskit/pull/1811)
+
+Every command on a Mac had to name its app, and `lk device open TextEdit --kind macos --show` failed because it didn't. Now `open` is enough: the commands after it, from the same directory, are for that app. `--app` turns to another one. Documents and the MCP tools do the same after an `open_app` step.
+
+- `lk device enter-text "Save As" "/Users/ada/Notes/list"` saves a file under a full path. It goes to the folder and then types the name. Before, macOS opened its field for a folder in the middle of the path, and the file got a name such as "Users/ada/Notes/list".
+- `lk device press-key shift+right --times 6` presses a key several times, and so does `"times": 6` in a `press_key` step.
+- A screenshot shows only the app's windows, and no longer the whole screen with everything else in grey. On a large screen, or with two of them, an app was too small in it to read. It has one pixel for each point and says what to add to a place in it to click there. The one with all of a Retina screen's pixels is beside it, with `-2x` in its name.
+- `tap "Save As…"` holds `option` for menu items that show only then. Before, the click hit "Duplicate", which is in the same place.
+- `tap --at -201,-730` clicks on a screen to the left of the first one, or above it. The command line took such a place for an option.
+- A snapshot after a click on a Mac says when nothing changed, and that the app may list the element in the wrong place. Apple's Chess does that with its squares.
+- A snapshot keeps the line breaks of a text, as `\n`. Before, all its lines ran together.
+- `tap "closed"` on a word inside a text says which input has it, and how to select it there with `cmd+f`.
+- A command for an Android device no longer waits until Xcode's tools have listed their simulators and iPhones. On one Mac that took 23 seconds each time.
+- `lk device list` says that commands on a computer need an app.
+- `tap "Three"` finds the calculator's key "3", because a snapshot shows its id: `button "3" id=Three`.
+
+- **Agents can double-click.** `lk device double-tap "Report"`, or `double-click`, taps an element twice in a row: on a Mac it opens a file in Finder or selects a word in a text, on a phone it zooms in on a map or a photo, and a web page gets a `dblclick`. `--at 120,300` does it at a place. In documents and for the MCP tools the steps are `double_tap` and `double_tap_point`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1811](https://github.com/leptoskit/leptoskit/pull/1811)
+
+#### Start mobile devices in the background
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1983](https://github.com/leptoskit/leptoskit/pull/1983)
+
+`leptoskit dev` and `leptoskit device boot` now start Android emulators and iOS simulators without opening a window. Screenshots still work. Pass `--headful` to see a new device, or set `target.headless` to `false` in a control document. On SSH the window opens on the remote host.
+
+`dev` prints the device ID and the command to shut it down. Running devices stay as they are. Android tests also skip the boot animation when they start an emulator.
+
+On Apple Silicon Macs, new local headless Android emulators use the host GPU at 30 Hz. Set `LEPTOSKIT_EMULATOR_PROFILE=full` to keep the usual renderer and refresh rate without opening a window.
+
+**Breaking Rust API change.** When constructing `leptoskit_cli`'s `dev::Options`, `cli::Command::Dev` or `device::DeviceCommand::Boot`, add `headful: false` for the new default. Use `headful: true` to keep the previous visible `dev` launches. In exhaustive patterns, bind `headful` or use `..` to ignore it.
+
+- **Drag an icon or a row somewhere else.** `lk device drag "@e3" 200,640` picks something up and puts it down elsewhere: an app's icon, a row of a list, or a card on a website. Each end is a ref, visible text, or a point, and `--before` or `--after` puts a row between two others in its list. `swipe` can't do that, because it moves at once and the page scrolls instead. On a website the pointer moves in small steps, so pages that follow it themselves notice the drag too. Agents have the same step as `drag` in `lk mcp serve`. On Android the finger keeps still long enough at the end for the newest Chrome to drop a card. A slow `swipe` through a driver, as on an iPhone, no longer takes twice the time it was given. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+### Fixes
+
+- **Find a heading that its page or section is named after.** `lk device tap "Making tea"` said that two elements matched when a web page had the same title as its heading, and `"Done"` did when a section was named after the heading in it. The heading counts now, and a second one beside it is still a question. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+#### A Mac app stays open between commands
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1778](https://github.com/leptoskit/leptoskit/pull/1778)
+
+Every `lk device` command with `--kind macos` started the app anew and quit it afterwards, and what wasn't saved went with it. Now a command works with the app as it is, and leaves it open.
+
+On a Mac whose screen is locked, a command says so after ten seconds. It had tried for a minute and then said that the driver's process had probably crashed.
+
+#### Read and use web pages in the newest Chrome on Android
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+Since version 158, Chrome on Android keeps what is on a web page from every program but a screen reader. `lk device snapshot` showed only its toolbar there, and no step found a button or an input on the page. LeptosKit now asks the page itself, over the connection that `chrome://inspect` uses: it reads headings, texts, buttons, inputs, drop-downs, boxes, and sliders, and types into the page in any language. A page's own question, such as "Delete this project?", stays open meanwhile, and what a form says about a wrong input is there to read as well.
+
+Before version 158, a page that was opened five seconds after the first look could show its title and nothing else. It is read the same way now, without a trip to the home screen. Where an app's web view has no such connection, LeptosKit still makes that trip, and it no longer fails on Android 10 to 13.
+
+In the Chrome of 2021 that the emulators of Android 11 and 12 come with, an input went missing from the snapshot once it was tapped, and text such as "Zoë" could not be typed into one. Both work now, there and in the versions since.
+
+- **Any character can be typed into a Mac app.** `lk device enter-text` and `type-text` with `--kind macos` got most characters outside of ASCII wrong: "Zoë" could become "Zoe" in Safari, and "→", Russian, Japanese, and emoji became other characters in every app. A line with such characters is now pasted. What you had copied before is on the clipboard again as soon as the app has taken the text. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1781](https://github.com/leptoskit/leptoskit/pull/1781)
+
+#### Faster apksim control, view trees, and emulator fallback
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2008](https://github.com/leptoskit/leptoskit/pull/2008)
+
+Driving an Android app on `apksim` now reads the same labels, controls, popups, and scroll bounds as the Android Emulator, runs significantly faster, and falls back cleanly to the Android Emulator if automatic startup fails.
+
+- `apksim` snapshots now read droidsim's `desc` content descriptions, normalize LeptosKit Android widget classes (`NativeLabel`, `PressButton`, `PressFrame`, `NativeTextArea`, `NativeNumberField`, `NativeCheckBox`, `NativeSlider`, `NativeScrollView`, `NativeSelectSpinner`), emit display dimensions on `<hierarchy>`, show only focused popup/dialog windows with clickable `ListView` rows, and clip `ScrollView` descendants to the visible viewport so partially scrolled fields do not tap behind bottom bars.
+- Multi-step `lk device` journeys cache the resolved `apksim` instance and display size seeded from snapshots, combine `CTRL+A` + `DEL` into a single clear call (skipping clearing when a field is already empty), support multiline `\n` text entry, preserve Unicode/emoji on headless Linux hosts with non-UTF-8 locales, clean up ephemeral `lk-*` sandboxes on shutdown, and return a clear message pointing to `lk device open` when no app is running yet.
+- Automatic Android launches (`lk dev` and `lk device boot` without `--android-runtime`) now fall back to the default Android Emulator if `apksim` fails to boot, `ANDROID_HOME` no longer shadows `ANDROID_SDK_ROOT` or `PATH` when stale, and `lk doctor` reports emulator fallback status when the Android CLI or `apksim` is unavailable.
+
+- **Notice when a command fails on a Mac behind Tailscale SSH.** Tailscale's own SSH server on a Mac reports that every command succeeded. On such a remote, `lk device` took a failure for an empty answer: an Android device's first snapshot ended with "accessibility tree XML was empty", because LeptosKit never learnt that its helper wasn't there yet. The exit code now comes back in words as well, so failures on every `ssh://` remote are noticed and explained. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+- **An interactive snapshot says that there are texts.** `lk device snapshot --interactive` prints only what can be acted on. It now ends with a line that says so when there are texts as well, and its hash changes when one of them does. Before, a page that answered a tap with a text looked unchanged, and an agent tapped a second time. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+#### Fields under an iPhone's keyboard stay reachable
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+A tap on a field that the keyboard hides could press the page's own "Done" instead, which saved a new contact half filled in. It happened while the keyboard was still below the screen, sliding in or with a hardware keyboard attached: a bar as large as the page then counted as the bar on top of the keys. LeptosKit now ignores such a keyboard and such a bar, and closes the keyboard only with a "Done" that belongs to it.
+
+`lk device snapshot` also left out what the keyboard hides on a page that lies over another one. It shows it again, marked `under-keyboard`.
+
+#### Text typed into a Mac app keeps all its letters
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1811](https://github.com/leptoskit/leptoskit/pull/1811)
+
+Programs that listen to the keyboard, such as launchers and dictation tools, can swallow a letter while LeptosKit types: "Dear Ada" arrived as "DearAda". `lk device enter-text` now compares what the input shows with the text, and types it again if letters are missing. If the input leaves them out itself, as one for numbers does with spaces, the answer says what it shows.
+
+`--device host`, as `lk device list` calls the computer, and no `--device` at all now share their refs. The error of a command that names no app says to add `--app`.
+
+- **Mac apps are found by name on another Mac too.** `--app TextEdit` and `lk device open TextEdit` now also work on a Mac that you reach with `--remote`, where only the bundle id did. `lk device apps --kind macos` lists the apps of a Mac. A name that no app has is an error that lists the choices. Before, macOS asked the person at the Mac to pick an app, and the command waited for that. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1782](https://github.com/leptoskit/leptoskit/pull/1782)
+
+#### Control a Mac's apps the way a person does
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1778](https://github.com/leptoskit/leptoskit/pull/1778)
+
+`lk device` and the MCP server now work with Apple's own Mac apps, such as TextEdit, Finder, Preview, Calculator, and System Settings:
+
+- A snapshot shows what a person sees: windows from front to back, rows by their names, inputs by the words in front of them, and a menu only while it is open. It used to list every item of every closed menu, and most controls had no name.
+- `hold` is a right click, `enter-text` picks from pop-up menus and moves sliders, `scroll` turns the wheel, `back` presses `cmd+[`, and `delete` deletes backwards, as the key on a Mac does.
+- An error about an item of a closed menu says which menu it is in, and a menu that is longer than the screen scrolls to the item you tap.
+- `lk device open-url` opens links on a Mac, with `--app Safari` in the app you name.
+- A screenshot shows only the app that you named. The rest of the screen is grey, so other windows stay private.
+
+The guide has a section on [Mac apps](https://leptoskit.dev/docs/controlling-devices#mac-apps).
+
+- **See whether a box on an Android page is ticked.** Chrome on Android tells only a screen reader whether a checkbox, a radio button, or a switch on a web page is on, and how far a slider goes. `lk device snapshot` therefore showed a ticked box as an empty one, and an agent ticked it again and again. LeptosKit now asks the page itself. Where that isn't possible, as in the web view of most apps, the box says `state unknown`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 ### Features

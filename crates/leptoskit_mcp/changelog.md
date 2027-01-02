@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+### Features
+
+#### MCP tools check their arguments, and `server` builds less
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1966](https://github.com/leptoskit/leptoskit/pull/1966) · _Closed issues:_ [#1431](https://github.com/leptoskit/leptoskit/issues/1431), [#1433](https://github.com/leptoskit/leptoskit/issues/1433)
+
+**Arguments are checked before a `DynamicTool` runs.** Its handler used to get whatever the agent sent, whatever its input schema said. Now the types, required and additional properties, `enum` and `const` values, numeric ranges, and lengths are checked first, before anyone is asked to confirm the call. `pattern`, `format`, `anyOf`, and other keywords are still for the handler to check.
+
+**Agents can read what was wrong.** Arguments a tool can't use now come back as a tool error, such as ``Invalid arguments: `amount` must be of type number, not string.``, as the MCP specification asks since `2025-11-25` ([SEP-1303](https://modelcontextprotocol.io/seps/1303-input-validation-errors-as-tool-execution-errors)). This also covers `#[mcp::tool]` functions and handlers that return `McpError::InvalidParams`, which used to answer with JSON-RPC error `-32602`. That code remains for a malformed `tools/call` and an unknown tool.
+
+**The `server` feature no longer builds the identity provider.** An MCP server with `auth = "bearer"` or `"none"` and no database leaves out `leptoskit_idp` and the HTTP and TLS clients behind it: 174 crates instead of 237. They build with `sqlite` or `postgres`, which are the features that use them. `Caller::rpc_identity` needs one of the two as well.
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 ### Features

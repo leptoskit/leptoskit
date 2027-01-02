@@ -4,6 +4,42 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+### Features
+
+#### An Android app can get pushes without a Firebase project
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1950](https://github.com/leptoskit/leptoskit/pull/1950)
+
+The notifications plugin can now ask Google Play services for a Web Push address, as Chrome does, and show what arrives while the app is closed. A tap opens the app with the notification's link. Ask with `register_web_push` and your server's VAPID public key; the answer is the new `RemoteState::WebPush`, or a code that says why this phone can't: `play-services-missing` or `play-services-refused`.
+
+The phone needs Google Play services, Google documents this for browsers only, and delivery isn't guaranteed, so keep an inbox and tell people when their phone can't get pushes. The push setup guide has the manifest lines it needs.
+
+An app that ships `google-services.json` behaves as before. `RemoteState` has a new variant, so an exhaustive `match` on it needs another arm.
+
+### Fixes
+
+#### Android push needs no google-services.json
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1964](https://github.com/leptoskit/leptoskit/pull/1964)
+
+An Android app that takes push had to carry a `google-services.json` from the Firebase console. The three values it needs can now go in `leptoskit.toml`:
+
+```toml
+[native.android]
+push = true
+
+[native.android.firebase]
+project-id = "my-app-1a2b3"
+app-id = "1:123456789012:android:0a1b2c3d4e5f"
+api-key = "<your project's Android API key>"
+```
+
+None of them is a secret, and a flavor with its own package ID can set its own `app-id`. A value that Firebase never issues, such as an iOS app's id, stops the build and says which one it is.
+
+An app that has the file keeps working without a change. With both the file and the table, the build stops and asks you to keep one.
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 ### Changed

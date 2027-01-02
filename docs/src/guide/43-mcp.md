@@ -14,10 +14,10 @@ Enable `mcp` and `mcp-ui` alongside `rpc`, `query`, `auth`, `auth-ui`, `idp`, yo
 
 ```toml
 [dependencies]
-leptoskit = { version = "0.5.2", features = ["auth", "auth-ui", "db-sqlite", "idp", "mcp", "mcp-ui", "query", "rpc", "server"] }
+leptoskit = { version = "0.6.0", features = ["auth", "auth-ui", "db-sqlite", "idp", "mcp", "mcp-ui", "query", "rpc", "server"] }
 # Optional: add `leptoskit_mcp` directly if you want to omit `crate = "leptoskit::mcp"`
 # on `#[mcp::tool]` / `#[mcp::resource]` / `#[mcp::prompt]` / `#[mcp::app]` / `#[mcp::event]`.
-leptoskit_mcp = { version = "0.5.2", features = ["server"] }
+leptoskit_mcp = { version = "0.6.0", features = ["server"] }
 ```
 
 > [!IMPORTANT] **Proc-macro crate path:** `#[mcp::tool]`, `#[mcp::hidden]`, `#[mcp::resource]`, `#[mcp::prompt]`, `#[mcp::app]`, and `#[mcp::event]` resolve generated paths through `::leptoskit_mcp` by default. Either add `leptoskit_mcp` as a direct dependency (as above) or pass `crate = "leptoskit::mcp"` on each attribute (for example `#[leptoskit::mcp::tool(crate = "leptoskit::mcp", read_only)]`). Declarative `leptoskit::mcp::levels!` works without a direct `leptoskit_mcp` dependency.

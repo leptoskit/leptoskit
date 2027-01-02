@@ -31,7 +31,7 @@ Declaring events as Rust structs with `#[derive(Event)]` catches misspelled or m
 
 ```toml
 [dependencies]
-leptoskit_analytics = { version = "0.5.2", features = ["web", "derive"] }
+leptoskit_analytics = { version = "0.6.0", features = ["web", "derive"] }
 ```
 
 Initialize the browser client once after your consent decision and capture typed events:
@@ -77,7 +77,7 @@ Add the server client to your backend crate:
 
 ```toml
 [dependencies]
-leptoskit_analytics = { version = "0.5.2", features = ["server-client"] }
+leptoskit_analytics = { version = "0.6.0", features = ["server-client"] }
 ```
 
 Record events asynchronously without blocking request handlers:
@@ -124,7 +124,7 @@ Enable the `ops` feature on your server crate to run compile-time-checked querie
 
 ```toml
 [dependencies]
-leptoskit_analytics = { version = "0.5.2", features = ["ops"] }
+leptoskit_analytics = { version = "0.6.0", features = ["ops"] }
 ```
 
 ```rust

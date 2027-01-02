@@ -4,6 +4,39 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+### Features
+
+#### See and resolve crashes in the admin and with `lk crashes`
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1970](https://github.com/leptoskit/leptoskit/pull/1970)
+
+The admin's Analytics area has a Crashes page. It lists the crashes your app reported, grouped by cause, the latest first. A crash's page shows its stack, its versions, and its newest reports, and there you can resolve, ignore, or delete it.
+
+`lk crashes` shows the same in the terminal while `leptoskit dev` runs in your project:
+
+```sh
+lk crashes
+lk crashes show <id>
+lk crashes resolve <id> --version 1.4.1
+```
+
+`lk mcp` has a `crashes` tool, so your coding agent can read them. It can't change them.
+
+### Fixes
+
+#### The admin's buttons, search, and theme work again
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1974](https://github.com/leptoskit/leptoskit/pull/1974)
+
+In 0.5.0, 0.5.1, and 0.5.2 the admin's pages opened but didn't respond. The theme switch, the account menu, search, and every button did nothing. The browser half of the pages imports small JavaScript files from `pkg/snippets/`, and the admin didn't have them.
+
+- **`leptoskit-admin` and `.embedded_client()`** left those files out without saying so. They're now built in.
+- **`--client-dir` and `.client_dir(…)`** refused a client that has them, with "is not a regular file". They now accept it.
+
+A client that lacks a file its JavaScript imports is now an error that names the file, when `leptoskit_admin` is built or when the admin starts.
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 ### Fixes

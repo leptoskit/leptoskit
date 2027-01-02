@@ -103,7 +103,7 @@ Enable the `web` feature (or `csr`, `hydrate`, `ssr`, `islands`):
 
 ```toml
 [dependencies]
-leptoskit = { version = "0.5.2", features = ["web"] }
+leptoskit = { version = "0.6.0", features = ["web"] }
 ```
 
 In the browser, mount your reactive screen with `leptoskit::web::mount_element_to_body`:

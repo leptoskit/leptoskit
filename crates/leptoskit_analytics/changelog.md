@@ -4,6 +4,109 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+### Features
+
+- **Choose crash reporting and usage analytics per Cloud project.** Organisation owners can approve or stop each stream in project settings or apply `[cloud.analytics]` and `[cloud.crashes]` with `lk cloud project collection`. New projects suggest both choices and wait for confirmation. Existing projects stay off. Usage events expire after 90 days by default. The managed collector counts events without charging, and crash reporting stays free on every plan. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1985](https://github.com/leptoskit/leptoskit/pull/1985)
+
+#### Crash reports name the functions of a release build
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1961](https://github.com/leptoskit/leptoskit/pull/1961)
+
+A release web build has no function names in it, so a crash report from a browser said `wasm-function[812]`. With this setting, the build writes the names to `dist/function-names`:
+
+```toml
+[bundle]
+function_names = true
+```
+
+Your server sends the file to the analytics service when it starts, with `analytics.send_function_names(&site_root)`. Crash reports then name the functions, and a crash in one function is one issue in every version.
+
+Browsers can't download the names: `leptoskit_axum::static_files` refuses the file. The client grows by about 30 bytes, which say which build it is.
+
+#### The analytics service stores and groups crash reports
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1938](https://github.com/leptoskit/leptoskit/pull/1938)
+
+The analytics service takes crash reports at `POST v1/crashes`, groups the ones with the same cause, and deletes each 90 days after it happened. `LEPTOSKIT_ANALYTICS_CRASH_DAYS` changes how long, and `0` turns crash reports off.
+
+A report can't carry a crash's message, which often quotes what someone was doing. It has no field for free text, and the service refuses a report with a field it doesn't know. An event named `$exception` is refused too, because other libraries put the message in it.
+
+The app's server reads and manages crashes with `crash_issues`, `crash_issue`, `set_crash_status`, and `delete_crash`. Resolving one takes the version with the fix, and it opens again when that version or a newer one crashes the same way.
+
+The service adds two tables, `crash_issues` and `crash_reports`, when it starts.
+
+#### Browsers and servers report their crashes
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1940](https://github.com/leptoskit/leptoskit/pull/1940)
+
+`client::crashes` reports a web app's crashes to the analytics service: panics, errors nothing caught, and failed promises. Nothing is sent until the person agrees. The app decides when to ask, and passes the answer to `set_consent`, which remembers it:
+
+```rust
+crashes::init(crashes::Options {
+	version: env!("CARGO_PKG_VERSION"),
+	route: leptoskit_router::page_pattern::<Route>,
+	..crashes::Options::default()
+});
+```
+
+On a server, `Analytics::report_panics` reports panics in routes and background jobs.
+
+A report says where a crash was and what kind it is, and never its message. The browser sends it without cookies and without the page's address.
+
+#### Page views no longer store the page's address
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1936](https://github.com/leptoskit/leptoskit/pull/1936)
+
+Product analytics kept the full address of every page view, with its query, its title, and the full address of the page someone came from. Those can hold ids, names, and what someone searched for. Now a view says which route was shown, such as `/notes/:note`, and nothing about which note.
+
+Name the route when the client starts:
+
+```rust
+web::init(web::Options {
+	route: leptoskit_router::page_pattern::<Route>,
+	..web::Options::default()
+});
+```
+
+Until an app does that, its views are counted without a page. The service also drops addresses that arrive from older clients and scripts, so updating the service is enough to stop storing them. A script that records pages sends the route's pattern as `$lk_route`. It is stored as `$pathname`, so saved insights and filters keep working.
+
+**Addresses that are already stored stay as they are.** To remove them, run this on the analytics database. It can't be undone, and top pages from before then are lost. On SQLite:
+
+```sql
+UPDATE events SET properties = json_remove(properties, '$."$current_url"', '$."$pathname"', '$."$title"', '$."$referrer"');
+UPDATE sessions SET entry_url = '', exit_url = '', entry_pathname = '', exit_pathname = '';
+```
+
+On Postgres:
+
+```sql
+UPDATE events SET properties = (properties::jsonb - '{$current_url,$pathname,$title,$referrer}'::text[])::text;
+UPDATE sessions SET entry_url = '', exit_url = '', entry_pathname = '', exit_pathname = '';
+```
+
+One load of a page also counted as two views in an app that uses `leptoskit_router`, because the router rewrites the page's history entry when it starts. A view now counts when the path changes, so changing only the query is no longer a view either. Expect page view counts to fall by about half for such apps, and bounce rates to rise to what they really are.
+
+`Href::pattern` and `leptoskit_router::page_pattern` name a route without its parameters.
+
+### Fixes
+
+#### Analytics charts work on Postgres
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2011](https://github.com/leptoskit/leptoskit/pull/2011)
+
+An analytics service on Postgres stored events but answered most questions about them with "the database couldn't run a query": trends, funnels, retention, the web overview, the next page of events, and the people behind a chart. They now answer as they do on SQLite, and so do filters on properties and sessions.
+
+Three mistakes are fixed on SQLite too. The web overview can be filtered by an event's property. The events list shows a person's id as a UUID, and its next page no longer skips events that share an instant with the last one.
+
+- **Limit event traffic per Cloud analytics collector.** Each collector instance for an environment accepts 200 events per second with a burst of 2,000 by default. Client and server events share this budget across JSON and binary requests. Replicas have independent budgets. Responses count dropped events in `rate_limited`. The managed writer caps its queue budget at 4 MiB and respects smaller limits. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1990](https://github.com/leptoskit/leptoskit/pull/1990)
+- **Limit concurrent HTTP requests to managed analytics.** Managed collectors now ask clients to retry when a collector or its host process is busy. Crash reports keep their own capacity even during large batch or function-name uploads. Request bodies have 30 seconds to arrive once reading starts. Self-hosted collectors are unchanged. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1994](https://github.com/leptoskit/leptoskit/pull/1994)
+- **Limit live frame uploads in managed analytics.** Managed collectors now handle up to two concurrent frame uploads to server-sent event sessions per collector and eight per process. Extra uploads receive HTTP 429 with a one-second retry delay, and each upload has 30 seconds to arrive. These slots are separate from live sessions and other requests. Self-hosted collectors are unchanged. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2003](https://github.com/leptoskit/leptoskit/pull/2003)
+- **Limit live sessions in managed analytics.** Managed collectors now allow up to four concurrent dashboard sessions per collector and 32 per process across WebSockets and server-sent events. Additional connections receive HTTP 429 with a one-second retry delay. Existing sessions can still send frames. Self-hosted collectors are unchanged. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1995](https://github.com/leptoskit/leptoskit/pull/1995)
+- **Bound queued and live events across Cloud collectors.** Managed collectors in one process share 64 MiB for queued and in-flight event batches and 32 MiB for live event history. Each collector can use up to 4 MiB for each purpose, with smaller configured queue limits respected. A full queue asks clients to retry. A full live tail can omit events from the stream without affecting stored events. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1992](https://github.com/leptoskit/leptoskit/pull/1992)
+- **Limit managed analytics storage per project.** Managed analytics defaults to 256 MiB of usage data per project. A write that exceeds the allowance returns HTTP 429. Crash reports, function names and retention cleanup remain available. Managed queued acknowledgements now wait for the storage check. Self-hosted services stay unlimited. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2009](https://github.com/leptoskit/leptoskit/pull/2009)
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 ### Changed

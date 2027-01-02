@@ -2541,7 +2541,7 @@ checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
 name = "leptoskit"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_3d",
  "leptoskit_android",
@@ -2584,7 +2584,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_3d"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "bytemuck",
  "flate2",
@@ -2611,7 +2611,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_android"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "jni",
  "leptoskit_native",
@@ -2622,14 +2622,14 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_animation"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "leptoskit_apm"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "axum",
  "getrandom 0.4.3",
@@ -2647,7 +2647,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_appkit"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_native",
  "leptoskit_yoga",
@@ -2663,7 +2663,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_aria"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_native",
  "leptoskit_yoga",
@@ -2671,7 +2671,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_auth"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "aes-gcm-siv",
  "axum",
@@ -2713,7 +2713,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_axum"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "axum",
  "hyper",
@@ -2731,7 +2731,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_bridge"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "bytes",
  "futures",
@@ -2744,7 +2744,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_bridge_ffi"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_appkit",
  "leptoskit_bridge",
@@ -2761,11 +2761,11 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_build"
-version = "0.5.2"
+version = "0.6.0"
 
 [[package]]
 name = "leptoskit_canvas"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "bytemuck",
  "leptoskit_gpu",
@@ -2778,7 +2778,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_codepush"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2802,7 +2802,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_config"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "semver",
  "serde",
@@ -2814,7 +2814,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_db"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "inventory",
@@ -2833,7 +2833,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_db_macros"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "convert_case",
  "proc-macro-crate",
@@ -2847,7 +2847,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_db_schema"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2857,7 +2857,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_devtools"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "gloo-net",
  "gloo-timers",
@@ -2877,7 +2877,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_devtools_protocol"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2886,14 +2886,14 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_email"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "markdown",
 ]
 
 [[package]]
 name = "leptoskit_extension"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "futures",
  "js-sys",
@@ -2911,7 +2911,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_form"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_aria",
  "leptoskit_native",
@@ -2920,7 +2920,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_game"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "glam",
  "js-sys",
@@ -2940,7 +2940,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_gpu"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_log",
  "log",
@@ -2951,7 +2951,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_gtk"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "gtk4",
  "leptoskit_codepush",
@@ -2963,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_idp"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2992,7 +2992,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_l10n"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "js-sys",
  "leptoskit_plugin_localization",
@@ -3005,7 +3005,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_log"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "cc",
  "leptoskit_reactive",
@@ -3016,7 +3016,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_macros"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3025,7 +3025,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_mcp"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3058,7 +3058,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_mcp_macros"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3067,7 +3067,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_native"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "futures",
  "leptoskit_3d",
@@ -3086,7 +3086,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_config",
  "serde",
@@ -3097,21 +3097,21 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_android_intent"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_bridge",
 ]
 
 [[package]]
 name = "leptoskit_plugin_app_shortcuts"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_bridge",
 ]
 
 [[package]]
 name = "leptoskit_plugin_crypto"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "getrandom 0.4.3",
  "leptoskit_bridge",
@@ -3120,7 +3120,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_devtools"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_bridge",
  "leptoskit_devtools_protocol",
@@ -3130,7 +3130,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_filesystem"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "cap-std",
  "fs4",
@@ -3145,14 +3145,14 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_home_widgets"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_bridge",
 ]
 
 [[package]]
 name = "leptoskit_plugin_http"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "brotli 8.0.4",
  "flate2",
@@ -3165,7 +3165,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_linking"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_bridge",
  "objc2-app-kit",
@@ -3177,14 +3177,14 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_live_activities"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_bridge",
 ]
 
 [[package]]
 name = "leptoskit_plugin_localization"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "iana-time-zone",
  "js-sys",
@@ -3197,7 +3197,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_network"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "futures",
  "gloo-events",
@@ -3210,7 +3210,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_passkeys"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_bridge",
  "serde",
@@ -3219,7 +3219,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_posture"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "futures",
  "gloo-events",
@@ -3231,7 +3231,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_secure_store"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "dirs",
  "fs4",
@@ -3242,7 +3242,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_store"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "cap-std",
  "leptoskit_bridge",
@@ -3255,7 +3255,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_updater"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -3273,7 +3273,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_web_auth"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_bridge",
  "open",
@@ -3282,7 +3282,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_plugin_websocket"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "futures",
  "gloo-timers",
@@ -3300,7 +3300,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_query"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "futures",
  "leptoskit_bridge",
@@ -3319,7 +3319,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_reactive"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "parking_lot",
  "tokio",
@@ -3328,7 +3328,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_rive"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "cc",
@@ -3344,7 +3344,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_rive_runtime"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "cc",
  "flate2",
@@ -3354,7 +3354,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_router"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_native",
  "leptoskit_reactive",
@@ -3367,7 +3367,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_router_macros"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3376,7 +3376,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_rpc"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3421,7 +3421,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_rpc_codegen"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "indexmap",
  "serde",
@@ -3431,7 +3431,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_rpc_macros"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "convert_case",
  "proc-macro2",
@@ -3442,7 +3442,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_testing"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_native",
  "leptoskit_yoga",
@@ -3452,7 +3452,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_trace"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -3465,7 +3465,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_uikit"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_native",
  "leptoskit_yoga",
@@ -3480,7 +3480,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_use"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "futures",
  "js-sys",
@@ -3495,7 +3495,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_wasm"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "leptoskit_bridge",
  "leptoskit_log",
@@ -3514,7 +3514,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_web"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "axum",
  "js-sys",
@@ -3536,7 +3536,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_wire"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "flate2",
  "serde",
@@ -3546,7 +3546,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_yoga"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "serde",
 ]
