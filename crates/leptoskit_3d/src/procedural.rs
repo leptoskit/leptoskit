@@ -19,7 +19,6 @@ use crate::asset::Aabb;
 use crate::asset::AlphaMode;
 use crate::asset::Asset;
 use crate::asset::AssetNode;
-use crate::asset::InkVertex;
 use crate::asset::MaskShadow;
 use crate::asset::Material;
 use crate::asset::Mesh;
@@ -28,6 +27,7 @@ use crate::asset::Scatter;
 use crate::asset::Thin;
 use crate::asset::Vertex;
 use crate::bvh::MeshBvh;
+use crate::morphs::Targets;
 use crate::tangent::generate_tangents;
 
 /// Builder for procedural physically-based materials (including glTF 2.0 PBR
@@ -293,7 +293,6 @@ impl Asset {
 
 		let mut bounds = Aabb::EMPTY;
 		let mut vertices = Vec::with_capacity(count);
-		let mut ink_vertices = Vec::with_capacity(count);
 
 		for i in 0..count {
 			let p = positions[i];
@@ -306,14 +305,6 @@ impl Asset {
 				uv: [uv.x, uv.y, uv.x, uv.y],
 				color: [255, 255, 255, 255],
 				tangent: tangents[i],
-			});
-			ink_vertices.push(InkVertex {
-				normal: [
-					(n.x.clamp(-1.0, 1.0) * 127.0).round() as i8,
-					(n.y.clamp(-1.0, 1.0) * 127.0).round() as i8,
-					(n.z.clamp(-1.0, 1.0) * 127.0).round() as i8,
-				],
-				weight: 0,
 			});
 		}
 
@@ -366,13 +357,14 @@ impl Asset {
 			vertices,
 			skin_vertices: Vec::new(),
 			skin_vertices_8: Vec::new(),
-			ink_vertices,
+			ink_vertices: Vec::new(),
 			knockout_vertices: Vec::new(),
 			indices: valid_indices,
-			morph_deltas: Vec::new(),
+			morphs: Targets::default(),
 			names,
 			units: vec![1.0],
 			seeds: vec![0x9e37_79b9],
+			elsewhere: None,
 		}
 	}
 

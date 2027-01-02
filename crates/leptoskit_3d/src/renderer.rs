@@ -12,14 +12,17 @@ use glam::Mat3;
 use glam::Mat4;
 use glam::Vec3;
 use glam::Vec4;
+use xxhash_rust::xxh3::xxh3_128;
 
 use crate::asset::Aabb;
 use crate::asset::AlphaMode;
+use crate::asset::MaskShadow;
 use crate::casters::Caster;
 use crate::casters::CasterList;
 use crate::casters::CasterRecord;
 use crate::casters::CasterVolumes;
 use crate::casters::FrameCasters;
+use crate::casters::Mark;
 use crate::contact_shadows::ContactShadows;
 use crate::gpu::Error;
 use crate::gpu::ForwardPlus;
@@ -327,10 +330,14 @@ pub struct FrameStats {
 	pub shadows: u32,
 	/// Ink outline draw calls, per view.
 	pub outlines: u32,
-	/// Draw calls in all of the shadow maps together.
+	/// Draw calls in all of the shadow maps together, whether or not this frame had to
+	/// draw them again: see [`shadow_maps`](Self::shadow_maps).
 	pub shadow_draws: u32,
 	/// Triangles drawn in all of the shadow maps together.
 	pub shadow_triangles: u64,
+	/// Shadow maps that this frame drew. The others still held what they should, so
+	/// it is none while the camera, the light, and all that casts stand still.
+	pub shadow_maps: u32,
 	/// Textures of the models in the scene that this GPU cannot read, such
 	/// as `BCn` blocks on a phone. Their materials draw without them, and the
 	/// log names them.
@@ -1150,6 +1157,8 @@ struct FrameScratch {
 	/// What casts shadows and was worked out in this frame. Never among `items`:
 	/// most of it is out of view.
 	casters: CasterList,
+	/// What each shadow map shows.
+	marks: Vec<Mark>,
 	/// What stays from frame to frame, in a scene whose look does not depend on
 	/// the view.
 	kept: Kept,
@@ -1526,6 +1535,7 @@ impl FrameScratch {
 		let record = CasterRecord::new(world, [part.joints, morph]);
 		self.casters.push(Caster {
 			morphs: source,
+			by_alpha: cutout.is_some() && material.mask_shadow == MaskShadow::ByAlpha,
 			..Caster::new(maps, part.slot, primitive, skinned, cutout, record)
 		});
 	}
@@ -1547,12 +1557,10 @@ impl FrameScratch {
 		let count = primitive.vertex_count;
 		let (base, targets) = primitive
 			.morph
-			.map_or((0, 0), |range| (range.base / 2, range.targets as usize));
+			.map_or((0, 0), |range| (range.texel, range.targets as usize));
 		let weights = &part.pose.weights[part.index];
 		let weights = &weights[..weights.len().min(targets)];
-		let sum = self
-			.morph_sums
-			.add(part.asset, &asset.moved, primitive, weights);
+		let sum = self.morph_sums.add(part.asset, primitive, weights);
 
 		if let Some(first) = sum {
 			let slopes = match primitive.slopes {
@@ -1780,13 +1788,16 @@ impl FrameScratch {
 	/// The casters of the frame's shadow `maps` go with them.
 	fn batch(&mut self, instances: &mut Growable, maps: usize, gpu: &Gpu) {
 		self.draws.clear();
-		self.casters.finish(maps, gpu);
+		self.casters.finish(maps, &self.assets, gpu);
 
 		if self.keeps {
 			self.kept.cast(maps, gpu);
+			self.mark_maps(maps);
 			self.batch_kept(instances, gpu);
 			return;
 		}
+
+		self.mark_maps(maps);
 
 		self.batch_items();
 		instances.upload(
@@ -1794,6 +1805,22 @@ impl FrameScratch {
 			gpu.queue(),
 			bytemuck::cast_slice(&self.records),
 		);
+	}
+
+	/// Marks each of `maps` shadow maps with what it shows.
+	fn mark_maps(&mut self, maps: usize) {
+		let mut marks = std::mem::take(&mut self.marks);
+		let (mut data, mut sums) = (None, None);
+		let [new, kept] = self.caster_lists();
+		let texels = bytemuck::cast_slice(&self.texels);
+		marks.clear();
+		marks.extend((0..maps).map(|map| {
+			new.mark_of(map).and(kept.mark_of(map)).in_pose(
+				|| *data.get_or_insert_with(|| xxh3_128(texels)),
+				|| *sums.get_or_insert_with(|| self.morph_sums.hash()),
+			)
+		}));
+		self.marks = marks;
 	}
 
 	/// Sorts the items and merges identical opaque ones into instanced draws
@@ -1868,6 +1895,62 @@ enum Timing {
 	Deferred,
 }
 
+/// Whether a frame is for a picture to read back, which must be complete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Still {
+	/// It is for a screen.
+	No,
+	/// It is the picture, unless frames are mixed over time. Then another one comes
+	/// after it, and nobody sees this one.
+	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "the web has none"))]
+	Unfinished,
+	/// It is the last.
+	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "the web has none"))]
+	Finished,
+}
+
+/// What a picture is drawn into, and what it is read back from.
+#[cfg(not(target_arch = "wasm32"))]
+struct Canvas {
+	texture: wgpu::Texture,
+	view: wgpu::TextureView,
+	bytes: wgpu::Buffer,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Canvas {
+	fn new(renderer: &Renderer, [width, height]: [u32; 2]) -> Result<Self, Error> {
+		let texture = renderer.offscreen(width, height)?;
+
+		Ok(Self {
+			view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+			bytes: readback_buffer(renderer.gpu.device(), &texture),
+			texture,
+		})
+	}
+
+	fn size(&self) -> [u32; 2] {
+		[self.texture.width(), self.texture.height()]
+	}
+}
+
+/// How many bytes apart the rows of `texture` are where they are read back.
+#[cfg(not(target_arch = "wasm32"))]
+fn readback_row(texture: &wgpu::Texture) -> u32 {
+	(texture.width() * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+}
+
+/// A buffer that the first layer of `texture` can be read back from.
+#[cfg(not(target_arch = "wasm32"))]
+fn readback_buffer(device: &wgpu::Device, texture: &wgpu::Texture) -> wgpu::Buffer {
+	device.create_buffer(&wgpu::BufferDescriptor {
+		label: Some("leptoskit_3d readback"),
+		size: u64::from(readback_row(texture)) * u64::from(texture.height()),
+		usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+		mapped_at_creation: false,
+	})
+}
+
 /// Draws a [`World`] with wgpu.
 ///
 /// It owns its scene: apply ops with [`Renderer::world_mut`], move time on
@@ -1919,9 +2002,14 @@ pub struct Renderer {
 	/// What draws shadow maps, on its way from the thread that compiles it.
 	#[cfg(not(target_arch = "wasm32"))]
 	pending_lighting: Option<std::thread::JoinHandle<Option<ModernLightingState>>>,
-	/// Whether the frame is a picture to read back, which must be complete. The
-	/// web has none.
-	still: bool,
+	/// Whether the frame is for a picture to read back. The web has none.
+	still: Still,
+	/// What the last of those pictures was drawn into.
+	#[cfg(not(target_arch = "wasm32"))]
+	canvas: Option<Canvas>,
+	/// Does everything in every frame, to compare with.
+	#[cfg(all(test, not(target_arch = "wasm32")))]
+	pub(crate) spares_nothing: bool,
 	/// The meshes that the last frame drew without their own pipelines, which a
 	/// thread was still on.
 	awaited: Vec<Variant>,
@@ -1996,7 +2084,11 @@ impl Renderer {
 			modern_lighting_checked: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			pending_lighting: None,
-			still: false,
+			still: Still::No,
+			#[cfg(not(target_arch = "wasm32"))]
+			canvas: None,
+			#[cfg(all(test, not(target_arch = "wasm32")))]
+			spares_nothing: false,
 			awaited: Vec::new(),
 			waiting: 0,
 			shadow_config: ShadowConfig::default(),
@@ -2100,6 +2192,20 @@ impl Renderer {
 	#[must_use]
 	pub fn frames(&self) -> u64 {
 		self.frames
+	}
+
+	/// Whether what the last frame left as this one needs it is used again.
+	#[cfg_attr(
+		not(all(test, not(target_arch = "wasm32"))),
+		expect(clippy::unused_self, reason = "only tests can turn it off")
+	)]
+	fn spares(&self) -> bool {
+		#[cfg(all(test, not(target_arch = "wasm32")))]
+		if self.spares_nothing {
+			return false;
+		}
+
+		true
 	}
 
 	fn time_with(&mut self, timing: Timing) {
@@ -2307,6 +2413,9 @@ impl Renderer {
 
 		let views = &view_buf[..count];
 		let smooths = use_hdr_post && self.can_smooth_over_time(target);
+		// The frames that a still is mixed from are never seen by themselves.
+		let spares = self.spares();
+		let is_seen = !smooths || self.still != Still::Unfinished || !spares;
 		self.scratch.moved.begin(smooths);
 		let scene_format = if use_hdr_post {
 			wgpu::TextureFormat::Rgba16Float
@@ -2590,6 +2699,8 @@ impl Renderer {
 				lists: self.scratch.caster_lists(),
 				assets: &self.scratch.assets,
 				morph_sums: self.scratch.morph_sums.group(&self.shared),
+				marks: &self.scratch.marks,
+				anew: !spares,
 			};
 			let profiler = if self.timing == Timing::Off {
 				None
@@ -2728,6 +2839,7 @@ impl Renderer {
 					morph_sums: self.scratch.morph_sums.group(&self.shared),
 					exposure,
 					is_new,
+					anew: !spares,
 				};
 
 				if let Some(surface) = &mut effect {
@@ -2809,23 +2921,40 @@ impl Renderer {
 
 				if let Some((compiled, slot_to_pool, _, bloom_res)) = hdr_graph_plan {
 					let post = self.hdr_post.as_mut().expect("hdr post initialized");
-					post.execute(
-						&self.gpu,
-						&mut encoder,
-						&self.rdg_pool,
-						&compiled,
-						&slot_to_pool,
-						picture,
-						&bloom_res,
-						[width, height],
-						view,
-						target.format,
-						exposure,
-						self.last_dt,
-						&self.world.settings.post_process,
-						metered.is_some(),
-						profiler,
-					);
+					let config = &self.world.settings.post_process;
+					let (size, dt) = ([width, height], self.last_dt);
+					let is_exposed = metered.is_some();
+
+					if is_seen {
+						post.execute(
+							&self.gpu,
+							&mut encoder,
+							&self.rdg_pool,
+							&compiled,
+							&slot_to_pool,
+							picture,
+							&bloom_res,
+							size,
+							view,
+							target.format,
+							exposure,
+							dt,
+							config,
+							is_exposed,
+							profiler,
+						);
+					} else {
+						post.meter(
+							&self.gpu,
+							&mut encoder,
+							picture,
+							size,
+							dt,
+							config,
+							is_exposed,
+							profiler,
+						);
+					}
 				}
 			}
 			TargetColor::Layers(layers) => {
@@ -2887,6 +3016,8 @@ impl Renderer {
 		let [(draws, triangles), (kept_draws, kept_triangles)] =
 			self.scratch.caster_lists().map(CasterList::totals);
 		let (shadow_draws, shadow_triangles) = (draws + kept_draws, triangles + kept_triangles);
+		let lighting = self.modern_lighting.as_ref().filter(|_| use_forward_plus);
+		let shadow_maps = lighting.map_or(0, ModernLightingState::maps_drawn);
 		let unfinished = if self.awaits_shadow_maps() {
 			instances
 		} else {
@@ -2908,6 +3039,7 @@ impl Renderer {
 			outlines: outline_count,
 			shadow_draws,
 			shadow_triangles,
+			shadow_maps,
 			unreadable_textures: self
 				.scratch
 				.assets
@@ -3671,24 +3803,35 @@ impl Renderer {
 		height: u32,
 		mut water: Option<&mut water::Water>,
 	) -> Result<Vec<u8>, Error> {
-		let texture = self.offscreen(width, height)?;
-		let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-		let target = RenderTarget::new(&view, wgpu::TextureFormat::Rgba8Unorm, width, height);
+		let size = [width, height];
+		let kept = self.canvas.take().filter(|canvas| canvas.size() == size);
+		let canvas = match kept {
+			Some(canvas) => canvas,
+			None => Canvas::new(self, size)?,
+		};
+		let format = wgpu::TextureFormat::Rgba8Unorm;
+		let target = RenderTarget::new(&canvas.view, format, width, height);
 		self.cut();
-		self.still = true;
+		self.still = Still::Unfinished;
 		let mut drawn = self.render_frame(&target, Output::with(&mut water));
 
-		for _ in 0..over_time::PLACES {
+		for left in (0..over_time::PLACES).rev() {
 			if drawn.is_err() || self.over_time.is_none() {
 				break;
+			}
+
+			if left == 0 {
+				self.still = Still::Finished;
 			}
 
 			drawn = self.render_frame(&target, Output::with(&mut water));
 		}
 
-		self.still = false;
+		self.still = Still::No;
 		drawn?;
-		self.read_back(&texture)
+		let pixels = self.read_back_from(&canvas.texture, &canvas.bytes)?;
+		self.canvas = Some(canvas);
+		Ok(pixels)
 	}
 
 	/// A texture to draw into and read back: `Rgba8Unorm`, `width` by
@@ -3725,6 +3868,16 @@ impl Renderer {
 	/// Reads an 8-bit RGBA or BGRA texture's first layer back as RGBA bytes.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn read_back(&self, texture: &wgpu::Texture) -> Result<Vec<u8>, Error> {
+		self.read_back_from(texture, &readback_buffer(self.gpu.device(), texture))
+	}
+
+	/// The same by way of `buffer`, which is of [`readback_buffer`]'s size.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn read_back_from(
+		&self,
+		texture: &wgpu::Texture,
+		buffer: &wgpu::Buffer,
+	) -> Result<Vec<u8>, Error> {
 		use wgpu::TextureFormat as F;
 
 		let swap = match texture.format() {
@@ -3736,23 +3889,17 @@ impl Renderer {
 		let (width, height) = (texture.width(), texture.height());
 		let device = self.gpu.device();
 		let row = width as usize * 4;
-		let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
-		let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-			label: Some("leptoskit_3d readback"),
-			size: (padded * height as usize) as u64,
-			usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-			mapped_at_creation: false,
-		});
+		let padded = readback_row(texture);
 		let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
 			label: Some("leptoskit_3d readback"),
 		});
 		encoder.copy_texture_to_buffer(
 			texture.as_image_copy(),
 			wgpu::TexelCopyBufferInfo {
-				buffer: &buffer,
+				buffer,
 				layout: wgpu::TexelCopyBufferLayout {
 					offset: 0,
-					bytes_per_row: Some(padded as u32),
+					bytes_per_row: Some(padded),
 					rows_per_image: None,
 				},
 			},
@@ -3780,7 +3927,7 @@ impl Renderer {
 			.map_err(|error| Error::Readback(error.to_string()))?;
 		let mut pixels = Vec::with_capacity(row * height as usize);
 
-		for line in mapped.chunks(padded) {
+		for line in mapped.chunks(padded as usize) {
 			pixels.extend_from_slice(&line[..row]);
 		}
 
@@ -3892,7 +4039,7 @@ impl Renderer {
 
 		let gpu = self.gpu.clone();
 		let stencil = uses_stencil(&self.world);
-		let waits = cfg!(target_arch = "wasm32") || self.frames == 0 || self.still;
+		let waits = cfg!(target_arch = "wasm32") || self.frames == 0 || self.still != Still::No;
 		// A frame that waits knows best which ones it draws with.
 		let meshes = if waits {
 			Vec::new()
@@ -4651,6 +4798,9 @@ fn draw_knockout_inner<'a>(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "../tests/support/fixture.rs"]
 pub(crate) mod fixture;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod spared_tests;
 
 #[cfg(test)]
 mod tests {

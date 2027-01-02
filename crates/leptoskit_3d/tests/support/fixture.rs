@@ -431,6 +431,87 @@ pub fn bumpy_sphere(bumps: usize, held: Option<&[f32]>) -> Vec<u8> {
 	builder.glb(&json)
 }
 
+/// The size of [`face`]: 20 301 vertices and 39 600 triangles.
+const FACE_SEGMENTS: usize = 200;
+
+/// A head standing in for a scanned one, with `shapes` morph targets, `shape0` and so on,
+/// each of which moves the skin around one place: a brow, a lip, a cheek. It is between
+/// 2% and 25% of the head, and nothing else moves, which is how such heads are made. With
+/// `shuffled`, the vertices are in no order, so that what moves is all over the buffer.
+pub fn face(shapes: usize, shuffled: bool) -> Vec<u8> {
+	let (positions, normals, indices) = sphere(FACE_SEGMENTS);
+	let count = positions.len() / 3;
+	// Where each vertex goes. 7919 is prime and no factor of the count, so each has a
+	// place of its own.
+	let place = |vertex: usize| {
+		if shuffled {
+			vertex * 7919 % count
+		} else {
+			vertex
+		}
+	};
+	let ordered = |values: &[f32]| {
+		let mut out = vec![0.0; values.len()];
+
+		for (vertex, value) in values.as_chunks::<3>().0.iter().enumerate() {
+			out[place(vertex) * 3..][..3].copy_from_slice(value);
+		}
+
+		out
+	};
+	let mut builder = Builder::default();
+	let position = builder.floats(&ordered(&positions), 3, true);
+	let normal = builder.floats(&ordered(&normals), 3, false);
+	let indices: Vec<u16> = indices
+		.iter()
+		.map(|index| place(usize::from(*index)) as u16)
+		.collect();
+	let index = builder.u16s(&indices, 1);
+	let mut targets = Vec::new();
+	let mut names = Vec::new();
+
+	for shape in 0..shapes {
+		// Places all over the front of the head, by the golden angle.
+		let height = 0.9 - 1.8 * (shape as f32 + 0.5) / shapes as f32;
+		let (sin, cos) = (shape as f32 * 2.4).sin_cos();
+		let width = (1.0 - height * height).sqrt();
+		let toward = [width * cos, height, width * sin];
+		// A cap of this share of the sphere ends where its normal faces this much.
+		let share = 0.02 + 0.23 * (shape as f32 * 0.37).fract();
+		let edge = 1.0 - 2.0 * share;
+		let pushes: Vec<f32> = normals
+			.as_chunks::<3>()
+			.0
+			.iter()
+			.map(|normal| {
+				let facing: f32 = toward.iter().zip(normal).map(|(a, b)| a * b).sum();
+				((facing - edge) / (1.0 - edge)).max(0.0).powi(2)
+			})
+			.collect();
+		let moved = |by: f32| {
+			let values: Vec<f32> = pushes
+				.iter()
+				.flat_map(|push| toward.map(|axis| axis * push * by))
+				.collect();
+			ordered(&values)
+		};
+		let position = builder.floats(&moved(0.03), 3, true);
+		let normal = builder.floats(&moved(0.2), 3, false);
+		targets.push(format!(r#"{{"POSITION":{position},"NORMAL":{normal}}}"#));
+		names.push(format!(r#""shape{shape}""#));
+	}
+
+	let (names, targets) = (names.join(","), targets.join(","));
+	let json = format!(
+		r#""asset":{{"version":"2.0"}},
+"scenes":[{{"nodes":[0]}}],
+"nodes":[{{"name":"face","mesh":0}}],
+"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal}}},"indices":{index},"material":0,"targets":[{targets}]}}],"extras":{{"targetNames":[{names}]}}}}],
+"materials":[{{"name":"skin","pbrMetallicRoughness":{{"baseColorFactor":[0.7,0.5,0.4,1],"metallicFactor":0,"roughnessFactor":0.6}}}}]"#
+	);
+	builder.glb(&json)
+}
+
 /// A skinned character standing in for a game's: a tube 2 m tall of
 /// `joints` rings of 64 vertices (with `joints = 40`, 10 240 vertices and
 /// 20 000 triangles), each ring bound to a chain of joints, two morph

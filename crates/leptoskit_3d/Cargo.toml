@@ -54,6 +54,16 @@ name = "frame"
 harness = false
 required-features = ["renderer"]
 
+[[bench]]
+name = "memory"
+harness = false
+required-features = ["renderer"]
+
+[[bench]]
+name = "still"
+harness = false
+required-features = ["renderer"]
+
 [features]
 default = ["renderer"]
 # The glTF loader, the retained scene, and the wgpu renderer. Without it the

@@ -83,6 +83,7 @@ impl MeshletMesh {
 	/// and builds up to `max_lods` hierarchical DAG LOD levels.
 	#[must_use]
 	pub fn from_asset(asset: &crate::Asset, max_lods: u32) -> Self {
+		let asset = asset.whole();
 		let positions: Vec<Vec3> = asset
 			.vertices
 			.iter()

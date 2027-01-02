@@ -169,6 +169,8 @@ pub(super) struct Drawn<'a> {
 	pub exposure: f32,
 	/// Whether anything in it differs from the last one.
 	pub is_new: bool,
+	/// Whether everything is drawn, also what is as the last frame left it.
+	pub anew: bool,
 }
 
 /// What decides how a frame looks besides its parts, and where it's seen from.
@@ -221,6 +223,8 @@ pub(super) struct OverTime {
 	resolve_uniform: wgpu::Buffer,
 	moved: Growable,
 	textures: Option<Textures>,
+	/// Whether the motion there is of a frame in which nothing moved.
+	rests: bool,
 	/// Which of the two pictures the last frame wrote.
 	latest: usize,
 	/// The last frame's view, unshifted, if its picture is still of use.
@@ -250,6 +254,7 @@ impl OverTime {
 			resolve_uniform: uniform("leptoskit_3d over time", size_of::<ResolveUniform>() as u64),
 			moved: Growable::new("leptoskit_3d moved parts", wgpu::BufferUsages::VERTEX),
 			textures: None,
+			rests: false,
 			latest: 0,
 			last: None,
 			look: Look::default(),
@@ -270,6 +275,7 @@ impl OverTime {
 
 		if self.textures.as_ref().is_none_or(|kept| kept.size != size) {
 			self.textures = Some(Textures::new(gpu, size));
+			self.rests = false;
 			self.last = None;
 		}
 
@@ -344,6 +350,10 @@ impl OverTime {
 	}
 
 	/// Draws where everything was in the last frame.
+	///
+	/// That is where it is now, while the view and the scene stand still. What is left
+	/// then is what rounding makes of no motion, and what reads it takes all of that for
+	/// none. So it stays as it is from one such frame to the next.
 	fn record_motion(
 		&mut self,
 		gpu: &Gpu,
@@ -353,6 +363,14 @@ impl OverTime {
 		depth: &wgpu::TextureView,
 		profiler: Option<&mut GpuTimestampProfiler>,
 	) {
+		let rests = drawn.water.is_none()
+			&& drawn.moved.draws.is_empty()
+			&& self.last.is_none_or(|last| last == frame.view);
+
+		if std::mem::replace(&mut self.rests, rests) && rests && !drawn.anew {
+			return;
+		}
+
 		let (device, queue) = (gpu.device(), gpu.queue());
 		let last = self
 			.last

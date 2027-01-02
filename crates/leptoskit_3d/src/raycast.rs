@@ -9,6 +9,7 @@ use glam::Vec3;
 
 use crate::asset::Aabb;
 use crate::asset::Asset;
+use crate::asset::MorphRange;
 use crate::asset::Primitive;
 use crate::protocol::Hit;
 use crate::protocol::NodeId;
@@ -69,11 +70,38 @@ pub(crate) fn ray_triangle(origin: Vec3, direction: Vec3, [a, b, c]: [Vec3; 3]) 
 /// Poses one vertex of a primitive: morph targets, then skin or the part's
 /// matrix.
 struct Poser<'a> {
-	asset: &'a Asset,
+	/// The model with the arrays of its meshes.
+	arrays: &'a Asset,
 	primitive: &'a Primitive,
 	model: Mat4,
 	joints: Option<&'a [Mat4]>,
-	weights: &'a [f32],
+	/// Where the morph targets put each vertex, if any are at work.
+	morphed: Option<Vec<Vec3>>,
+}
+
+/// Where the morph targets of `primitive` put its vertices by these `weights`.
+fn morphed(asset: &Asset, arrays: &Asset, primitive: &Primitive, weights: &[f32]) -> Vec<Vec3> {
+	let count = primitive.vertex_count as usize;
+	let vertices = &arrays.vertices[primitive.base_vertex as usize..][..count];
+	let mut places: Vec<Vec3> = vertices
+		.iter()
+		.map(|vertex| Vec3::from(vertex.position))
+		.collect();
+	let targets = primitive.morph.map_or(0..0, MorphRange::targets);
+
+	for (target, weight) in targets.zip(weights) {
+		if *weight == 0.0 {
+			continue;
+		}
+
+		asset.morphs.visit(target, 0..count, |first, deltas| {
+			for (place, [x, y, z, ..]) in places[first..].iter_mut().zip(deltas) {
+				*place += Vec3::new(*x, *y, *z) * *weight;
+			}
+		});
+	}
+
+	places
 }
 
 impl Poser<'_> {
@@ -81,23 +109,16 @@ impl Poser<'_> {
 	/// the GPU: morph targets first, then the skin. A raycast tests the
 	/// triangles the player sees, not the bind pose.
 	fn position(&self, index: u32) -> Vec3 {
-		let vertex = (self.primitive.base_vertex + index) as usize;
-		let mut position = Vec3::from(self.asset.vertices[vertex].position);
-
-		if let Some(morph) = self.primitive.morph {
-			for (target, weight) in self.weights.iter().enumerate().take(morph.targets as usize) {
-				if *weight != 0.0 {
-					let at = morph.base as usize
-						+ (target * self.primitive.vertex_count as usize + index as usize) * 2;
-					let delta = self.asset.morph_deltas[at];
-					position += Vec3::new(delta[0], delta[1], delta[2]) * *weight;
-				}
-			}
-		}
+		let position = if let Some(morphed) = &self.morphed {
+			morphed[index as usize]
+		} else {
+			let vertex = (self.primitive.base_vertex + index) as usize;
+			Vec3::from(self.arrays.vertices[vertex].position)
+		};
 
 		match (self.joints, self.primitive.skin_base) {
 			(Some(joints), Some(base)) => {
-				let influence = self.asset.skin_vertices[(base + index) as usize];
+				let influence = self.arrays.skin_vertices[(base + index) as usize];
 				let mut skinned = Vec3::ZERO;
 				for slot in 0..4 {
 					let weight = f32::from(influence.weights[slot]) / 65535.0;
@@ -176,9 +197,9 @@ pub(crate) fn skinned_bounds(asset: &Asset, instance: &Instance, node: usize) ->
 
 /// Tests a rigid (unskinned, unmorphed) primitive in its own local space via
 /// its prebuilt SAH-BVH (or direct local-space scan for tiny meshes), avoiding
-/// per-triangle matrix transforms.
+/// per-triangle matrix transforms. Both it and `arrays` have to be of a whole model.
 fn raycast_rigid_local(
-	asset: &Asset,
+	arrays: &Asset,
 	primitive: &Primitive,
 	model: &Mat4,
 	inv_model: &Mat4,
@@ -189,8 +210,8 @@ fn raycast_rigid_local(
 	let local_origin = inv_model.transform_point3(world_origin);
 	let local_dir = inv_model.transform_vector3(world_direction);
 
-	let vertices = &asset.vertices[primitive.base_vertex as usize..];
-	let indices = &asset.indices
+	let vertices = &arrays.vertices[primitive.base_vertex as usize..];
+	let indices = &arrays.indices
 		[primitive.first_index as usize..(primitive.first_index + primitive.index_count) as usize];
 
 	let local_hit = if primitive.bvh.is_empty() {
@@ -257,7 +278,7 @@ fn instance_hits(
 		let weights = &pose.weights[index];
 		let mut nearest: Option<(f32, [Vec3; 3])> = None;
 
-		for primitive in &asset.meshes[mesh].primitives {
+		for (place, primitive) in asset.meshes[mesh].primitives.iter().enumerate() {
 			let is_skinned = skinned.is_some() && primitive.skin_base.is_some();
 
 			let bounds = match (skinned, primitive.skin_base) {
@@ -271,6 +292,8 @@ fn instance_hits(
 				continue;
 			}
 
+			// It may have to load them first.
+			let arrays = asset.whole();
 			let has_active_morph = primitive.morph.is_some_and(|morph| {
 				weights
 					.iter()
@@ -282,8 +305,10 @@ fn instance_hits(
 				&& !has_active_morph
 				&& let Some(inv) = inv_model
 			{
+				let primitive = &arrays.meshes[mesh].primitives[place];
+
 				if let Some(hit) =
-					raycast_rigid_local(asset, primitive, &model, &inv, origin, direction, limit)
+					raycast_rigid_local(&arrays, primitive, &model, &inv, origin, direction, limit)
 				{
 					nearest = Some(hit);
 				}
@@ -291,13 +316,13 @@ fn instance_hits(
 			}
 
 			let poser = Poser {
-				asset,
+				arrays: &arrays,
 				primitive,
 				model,
 				joints: joints.as_deref(),
-				weights,
+				morphed: has_active_morph.then(|| morphed(asset, &arrays, primitive, weights)),
 			};
-			let indices = &asset.indices[primitive.first_index as usize
+			let indices = &arrays.indices[primitive.first_index as usize
 				..(primitive.first_index + primitive.index_count) as usize];
 
 			for triangle in indices.as_chunks::<3>().0 {

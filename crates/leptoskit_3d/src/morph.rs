@@ -3,14 +3,13 @@
 //! The game layer reads what a clip does to a face with [`Asset::clip_weights`],
 //! adds its own, and hands the result to [`World::shape_model`].
 
-use glam::Vec4;
+use glam::Vec3;
 
 use crate::animation::Pose;
 use crate::animation::sample_clip;
 use crate::asset::Asset;
 use crate::asset::ChannelPath;
 use crate::asset::Primitive;
-use crate::morph_sums::deltas;
 use crate::protocol::NodeId;
 use crate::world::World;
 
@@ -94,11 +93,12 @@ impl Asset {
 		let targets = range.targets as usize;
 
 		for (target, reach) in reach.iter_mut().take(targets).enumerate() {
-			let moved = deltas(self, range, count, target).iter();
-
-			for ([place, _], side) in moved.zip(&sides) {
-				reach[*side] += Vec4::from(*place).truncate().length();
-			}
+			let target = range.first as usize + target;
+			self.morphs.visit(target, 0..count, |first, deltas| {
+				for ([x, y, z, ..], side) in deltas.iter().zip(&sides[first..]) {
+					reach[*side] += Vec3::new(*x, *y, *z).length();
+				}
+			});
 		}
 	}
 

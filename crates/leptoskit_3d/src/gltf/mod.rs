@@ -629,6 +629,7 @@ pub(crate) fn load_model(
 	asset.units = rest_units(&asset);
 	smooth_outline_normals(&document, &mut asset, options);
 	build_knockout_vertices(&mut asset);
+	asset.trim();
 	Ok(asset)
 }
 
@@ -1337,13 +1338,6 @@ fn ink_weight_byte(red: f32) -> i8 {
 	};
 
 	((red * 2.0 - 1.0) * 127.0).round() as i8
-}
-
-/// A unit vector as signed normalized bytes.
-fn snorm(vector: Vec3) -> [i8; 3] {
-	vector
-		.to_array()
-		.map(|value| (value.clamp(-1.0, 1.0) * 127.0).round() as i8)
 }
 
 fn find_root(parent: &mut [usize], mut index: usize) -> usize {
@@ -2238,7 +2232,8 @@ fn load_primitive(
 
 /// Reads a primitive's joints and weights (`JOINTS_0`/`WEIGHTS_0`, plus optional
 /// `JOINTS_1`/`WEIGHTS_1` for up to 8 bones per vertex). Full 8-bone influences
-/// are jointly normalized and stored in `asset.skin_vertices_8`, while the
+/// are jointly normalized and stored in `asset.skin_vertices_8`, if any vertex has more
+/// than 4, while the
 /// strongest 4 influences are renormalized into `asset.skin_vertices` for
 /// WebGL2/Compat vertex shaders.
 fn load_skin(reader: &Attributes<'_, '_>, asset: &mut Asset) -> Result<Option<u32>, LoadError> {
@@ -2270,6 +2265,13 @@ fn load_skin(reader: &Attributes<'_, '_>, asset: &mut Asset) -> Result<Option<u3
 	};
 
 	let base = asset.skin_vertices.len() as u32;
+	// All eight are only kept if some vertex of the model follows more than four, and
+	// then for each.
+	let mut eight = Vec::with_capacity(if extra_skin.is_some() {
+		reader.count
+	} else {
+		0
+	});
 	let j0_chunks = joints0.as_chunks::<4>().0;
 	let w0_chunks = weights0.as_chunks::<4>().0;
 
@@ -2308,24 +2310,23 @@ fn load_skin(reader: &Attributes<'_, '_>, asset: &mut Asset) -> Result<Option<u3
 
 		let quant = |val: f32| (val.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16;
 
-		asset.skin_vertices_8.push(SkinVertex8 {
-			joints0: j0,
-			weights0: [
-				quant(all_w[0]),
-				quant(all_w[1]),
-				quant(all_w[2]),
-				quant(all_w[3]),
-			],
-			joints1: j1,
-			weights1: [
-				quant(all_w[4]),
-				quant(all_w[5]),
-				quant(all_w[6]),
-				quant(all_w[7]),
-			],
-		});
-
 		if extra_skin.is_some() {
+			eight.push(SkinVertex8 {
+				joints0: j0,
+				weights0: [
+					quant(all_w[0]),
+					quant(all_w[1]),
+					quant(all_w[2]),
+					quant(all_w[3]),
+				],
+				joints1: j1,
+				weights1: [
+					quant(all_w[4]),
+					quant(all_w[5]),
+					quant(all_w[6]),
+					quant(all_w[7]),
+				],
+			});
 			// Pick the 4 strongest influences for the 4-bone Compat vertex path.
 			let mut pairs = [
 				(j0[0], all_w[0]),
@@ -2349,6 +2350,15 @@ fn load_skin(reader: &Attributes<'_, '_>, asset: &mut Asset) -> Result<Option<u3
 				weights: skin_weights(&w0_raw),
 			});
 		}
+	}
+
+	let all = &mut asset.skin_vertices_8;
+
+	if !all.is_empty() || eight.iter().any(|vertex| vertex.weights1 != [0; 4]) {
+		let four = &asset.skin_vertices[all.len()..];
+		let known = four.len() - eight.len();
+		all.extend(four[..known].iter().map(SkinVertex8::from));
+		all.append(&mut eight);
 	}
 
 	Ok(Some(base))
@@ -2402,25 +2412,26 @@ fn load_morphs(
 		return Err(LoadError::TooLarge("a mesh has too many morph targets"));
 	}
 
-	let base = asset.morph_deltas.len();
-	let size = targets * count * 2;
+	let texel = asset.morphs.vertices();
 
-	if base + size > MAX_ASSET_VERTICES * 4 {
+	if texel + targets * count > MAX_ASSET_VERTICES * 2 {
 		return Err(LoadError::TooLarge("the morph targets are too large"));
 	}
 
-	asset.morph_deltas.resize(base + size, [0.0; 4]);
+	let first = asset.morphs.len() as u32;
+	let mut moves = vec![[0.0; 6]; count];
 
-	for (target, attributes) in primitive_targets.iter().enumerate() {
+	for attributes in primitive_targets {
+		moves.fill([0.0; 6]);
+
 		for (slot, name) in [(0, "POSITION"), (1, "NORMAL")] {
 			let Some(&index) = attributes.get(name) else {
 				continue;
 			};
 			let deltas = reader.read(index, 3)?;
 
-			for (vertex, delta) in deltas.as_chunks::<3>().0.iter().enumerate() {
-				let offset = base + (target * count + vertex) * 2 + slot;
-				asset.morph_deltas[offset] = [delta[0], delta[1], delta[2], 0.0];
+			for (moves, delta) in moves.iter_mut().zip(deltas.as_chunks::<3>().0) {
+				moves[slot * 3..][..3].copy_from_slice(delta);
 			}
 
 			if slot == 0 {
@@ -2430,11 +2441,14 @@ fn load_morphs(
 					.for_each(|(position, delta)| bounds.grow(*position + Vec3::from_slice(delta)));
 			}
 		}
+
+		asset.morphs.push(&moves);
 	}
 
 	Ok(Some(MorphRange {
-		base: base as u32,
+		first,
 		targets: targets as u32,
+		texel: texel as u32,
 	}))
 }
 
@@ -3559,5 +3573,91 @@ mod tests {
 				"a unit of {unit} m smooths across {cell} m"
 			);
 		}
+	}
+
+	#[test]
+	fn only_ink_that_the_vertices_do_not_say_is_kept() {
+		use crate::renderer::fixture;
+
+		// Each normal of a smooth sphere is already what the line needs, but for the
+		// copies at its seam, so look at one without any.
+		let asset = Asset::from_slice(&fixture::flat_quad([-1.0; 2], [1.0; 2], 0.0, "quad"));
+		let asset = asset.unwrap();
+		assert!(asset.ink_vertices.is_empty());
+		let expected = InkVertex {
+			normal: [0, 0, 127],
+			weight: 0,
+		};
+		assert_eq!(*asset.ink(), [expected; 4]);
+
+		let asset = split_cube_file(None).unwrap();
+		assert_eq!(*asset.ink(), asset.ink_vertices);
+		assert_ne!(asset.ink_vertices[0], InkVertex::of(&asset.vertices[0]));
+	}
+
+	/// Two parts of three vertices with a skin of six joints. With `extra`, the second
+	/// part's last vertex follows a fifth one that much.
+	fn two_skins(extra: Option<f32>) -> Asset {
+		let mut builder = crate::renderer::fixture::Builder::default();
+		let positions = [0., 0., 0., 1., 0., 0., 0., 1., 0.];
+		let position = builder.floats(&positions, 3, true);
+		let joints = builder.u16s(&[0, 1, 2, 3].repeat(3), 4);
+		let weights = builder.floats(&[0.4, 0.3, 0.2, 0.1].repeat(3), 4, false);
+		let first = format!(r#""POSITION":{position},"JOINTS_0":{joints},"WEIGHTS_0":{weights}"#);
+		let second = extra.map_or_else(
+			|| first.clone(),
+			|extra| {
+				let joints = builder.u16s(&[4, 5, 0, 0].repeat(3), 4);
+				let mut weights = [0.0; 12];
+				weights[8] = extra;
+				let weights = builder.floats(&weights, 4, false);
+				format!(r#"{first},"JOINTS_1":{joints},"WEIGHTS_1":{weights}"#)
+			},
+		);
+		let file = builder.glb(&format!(
+			r#""asset":{{"version":"2.0"}},
+"scenes":[{{"nodes":[0,1,2,3,4,5,6]}}],
+"nodes":[{{"mesh":0,"skin":0}},{{}},{{}},{{}},{{}},{{}},{{}}],
+"meshes":[{{"primitives":[{{"attributes":{{{first}}}}},{{"attributes":{{{second}}}}}]}}],
+"skins":[{{"joints":[1,2,3,4,5,6]}}]"#
+		));
+		Asset::from_slice(&file).unwrap()
+	}
+
+	#[test]
+	fn eight_bones_are_kept_only_where_a_vertex_follows_more_than_four() {
+		// A file may have room for eight and use none of the other four.
+		for extra in [None, Some(0.0)] {
+			let asset = two_skins(extra);
+			assert!(asset.skin_vertices_8.is_empty(), "{extra:?}");
+			assert!(!asset.has_eight_bone_skin());
+			let eight = asset.eight_bones();
+			assert_eq!(eight.len(), 6);
+
+			for (eight, four) in eight.iter().zip(&asset.skin_vertices) {
+				assert_eq!((eight.joints0, eight.weights0), (four.joints, four.weights));
+				assert_eq!(eight.weights1, [0; 4]);
+			}
+		}
+
+		let asset = two_skins(Some(0.25));
+		assert!(asset.has_eight_bone_skin());
+		let all = &asset.skin_vertices_8;
+		assert_eq!(*asset.eight_bones(), *all);
+		assert_eq!(all.len(), 6, "one for each vertex of each part");
+
+		for (index, eight) in all.iter().enumerate() {
+			let weights = [eight.weights0, eight.weights1];
+			let sum: u32 = weights.as_flattened().iter().map(|w| u32::from(*w)).sum();
+			assert!(sum.abs_diff(65_535) <= 4, "vertex {index}: {sum}");
+			assert_eq!(eight.joints0, [0, 1, 2, 3]);
+			assert_eq!(eight.weights1[0] > 0, index == 5, "vertex {index}");
+		}
+
+		assert_eq!(all[5].joints1[0], 4);
+		assert_eq!(
+			all[5].weights1[0], 13_107,
+			"a fifth, now that all add up to one"
+		);
 	}
 }

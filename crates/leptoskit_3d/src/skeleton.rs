@@ -244,7 +244,8 @@ impl Asset {
 			return;
 		};
 		let to_model = rest * skin.inverse_bind[joint];
-		let influences = &self.skin_vertices[base as usize..];
+		let arrays = self.whole();
+		let influences = &arrays.skin_vertices[base as usize..];
 		let moved = self.positions(primitive).zip(influences);
 		let own = moved.filter(|(_, influence)| influence.strongest() == joint);
 
@@ -259,14 +260,12 @@ impl Asset {
 		primitive: &Primitive,
 	) -> impl Iterator<Item = usize> {
 		let skin = self.nodes[index].skin.zip(primitive.skin_base);
-		let influences = skin.map(|(skin, base)| {
-			let joints = &self.skins[skin].joints;
-			(joints, &self.skin_vertices[base as usize..])
-		});
+		let skin = skin.map(|(skin, base)| (&self.skins[skin].joints, base as usize));
+		let arrays = self.whole();
 
 		(0..primitive.vertex_count as usize).map(move |vertex| {
-			influences.map_or(index, |(joints, influences)| {
-				joints[influences[vertex].strongest()]
+			skin.map_or(index, |(joints, base)| {
+				joints[arrays.skin_vertices[base + vertex].strongest()]
 			})
 		})
 	}
@@ -279,11 +278,10 @@ impl Asset {
 
 	fn positions(&self, primitive: &Primitive) -> impl Iterator<Item = Vec3> {
 		let first = primitive.base_vertex as usize;
-		let vertices = &self.vertices[first..][..primitive.vertex_count as usize];
+		let arrays = self.whole();
 
-		vertices
-			.iter()
-			.map(|vertex| Vec3::from_array(vertex.position))
+		(first..first + primitive.vertex_count as usize)
+			.map(move |vertex| Vec3::from_array(arrays.vertices[vertex].position))
 	}
 
 	fn clip(&self, name: &str) -> Option<&Clip> {

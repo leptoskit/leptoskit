@@ -13,6 +13,7 @@ use std::sync::Arc;
 use glam::Mat4;
 use glam::Vec3;
 use glam::Vec4;
+use xxhash_rust::xxh3::xxh3_128;
 
 use crate::asset::Aabb;
 use crate::asset::Primitive;
@@ -301,6 +302,9 @@ pub(crate) struct Caster {
 	pub asset: usize,
 	/// The material whose alpha cuts it out, or `None` where it is solid.
 	pub cutout: Option<usize>,
+	/// Whether its shadow is as thin as its alpha says, which a pattern does that
+	/// differs between frames.
+	pub by_alpha: bool,
 	pub first_index: u32,
 	pub index_count: u32,
 	pub vertex_offset: u64,
@@ -327,6 +331,7 @@ impl Caster {
 			maps,
 			asset,
 			cutout,
+			by_alpha: false,
 			first_index: primitive.first_index,
 			index_count: primitive.index_count,
 			vertex_offset: u64::from(primitive.base_vertex) * size_of::<Vertex>() as u64,
@@ -358,6 +363,76 @@ impl Caster {
 			)
 		};
 		key(self).cmp(&key(other))
+	}
+}
+
+/// What a shadow map shows, in so few bits that two frames can be compared. Two maps
+/// that look from the same place and have equal marks come out alike.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Mark {
+	/// The sum of every caster's own. So their order doesn't count, as it doesn't in a
+	/// map, which keeps what is nearest.
+	casters: u128,
+	/// Whether the frame's data says where some of them are, and not their records
+	/// alone.
+	posed: bool,
+	/// The same for the morph targets that the frame has added up.
+	summed: bool,
+	/// Whether some of them have a shadow that is thinned out by a pattern.
+	by_alpha: bool,
+}
+
+impl Mark {
+	/// What one `caster` adds, of the asset with this `id`.
+	pub fn of(caster: &Caster, id: u64) -> Self {
+		let [_, morph, ..] = caster.record.params;
+		let what = [
+			caster.cutout.map_or(u64::MAX, |material| material as u64),
+			caster.skin_offset.unwrap_or(u64::MAX),
+			caster.vertex_offset,
+			u64::from(caster.first_index) << 32 | u64::from(caster.index_count),
+			id,
+			caster.morphs as u64,
+		];
+		let mut bytes = [0; size_of::<CasterRecord>() + size_of::<[u64; 6]>()];
+		let (record, rest) = bytes.split_at_mut(size_of::<CasterRecord>());
+		record.copy_from_slice(bytemuck::bytes_of(&caster.record));
+		rest.copy_from_slice(bytemuck::bytes_of(&what));
+
+		Self {
+			casters: xxh3_128(&bytes),
+			posed: caster.skin_offset.is_some() || morph != NONE,
+			summed: caster.morphs == MorphSource::Sums,
+			by_alpha: caster.by_alpha,
+		}
+	}
+
+	/// The mark of a map with the casters of both.
+	pub fn and(self, other: Self) -> Self {
+		Self {
+			casters: self.casters.wrapping_add(other.casters),
+			posed: self.posed || other.posed,
+			summed: self.summed || other.summed,
+			by_alpha: self.by_alpha || other.by_alpha,
+		}
+	}
+
+	/// Whether its map differs between frames in which nothing moves.
+	pub fn is_by_alpha(self) -> bool {
+		self.by_alpha
+	}
+
+	/// The same with the poses that some of its casters have in this frame, if any do.
+	/// `data` and `sums` are only worked out where they count.
+	pub fn in_pose(mut self, data: impl FnOnce() -> u128, sums: impl FnOnce() -> u128) -> Self {
+		let poses = [self.posed.then(data), self.summed.then(sums)];
+
+		for pose in poses.into_iter().flatten() {
+			let both = [self.casters, pose];
+			self.casters = xxh3_128(bytemuck::bytes_of(&both));
+		}
+
+		self
 	}
 }
 
@@ -397,6 +472,8 @@ pub(crate) struct CasterList {
 	draws: Vec<CasterDraw>,
 	/// Which of `draws` belong to each map.
 	maps: Vec<Range<usize>>,
+	/// What each map shows of them.
+	marks: Vec<Mark>,
 	pub instances: Growable,
 }
 
@@ -407,6 +484,7 @@ impl Default for CasterList {
 			records: Vec::new(),
 			draws: Vec::new(),
 			maps: Vec::new(),
+			marks: Vec::new(),
 			instances: Growable::new("leptoskit_3d casters", wgpu::BufferUsages::VERTEX),
 		}
 	}
@@ -418,6 +496,7 @@ impl CasterList {
 		self.records.clear();
 		self.draws.clear();
 		self.maps.clear();
+		self.marks.clear();
 	}
 
 	pub fn push(&mut self, caster: Caster) {
@@ -425,9 +504,10 @@ impl CasterList {
 	}
 
 	/// Lists the casters of each of `maps` shadow maps, and sends their
-	/// instances to the GPU.
-	pub fn finish(&mut self, maps: usize, gpu: &Gpu) {
+	/// instances to the GPU. The casters count in `assets`.
+	pub fn finish(&mut self, maps: usize, assets: &[Arc<GpuAsset>], gpu: &Gpu) {
 		self.batch(maps);
+		self.mark(maps, |asset| assets[asset].id);
 		self.instances.upload(
 			gpu.device(),
 			gpu.queue(),
@@ -445,6 +525,35 @@ impl CasterList {
 			self.batch_map(1 << map, start);
 			self.maps.push(start..self.draws.len());
 		}
+	}
+
+	/// Marks each of `maps` shadow maps with what casts into it, where `id` tells
+	/// assets apart.
+	fn mark(&mut self, maps: usize, id: impl Fn(usize) -> u64) {
+		self.marks.clear();
+		self.marks.resize(maps, Mark::default());
+
+		for caster in self.casters.iter().filter(|caster| caster.maps != 0) {
+			let mark = Mark::of(caster, id(caster.asset));
+
+			for (map, marks) in self.marks.iter_mut().enumerate() {
+				if caster.maps & (1 << map) != 0 {
+					*marks = marks.and(mark);
+				}
+			}
+		}
+	}
+
+	/// What `map` shows of these casters.
+	pub fn mark_of(&self, map: usize) -> Mark {
+		self.marks.get(map).copied().unwrap_or_default()
+	}
+
+	/// Starts the marks of `maps` shadow maps, for whoever lays them out.
+	pub fn marks(&mut self, maps: usize) -> &mut [Mark] {
+		self.marks.clear();
+		self.marks.resize(maps, Mark::default());
+		&mut self.marks
 	}
 
 	/// Adds the draws of the map with this bit, the first of them at `start`.
@@ -569,6 +678,10 @@ pub(crate) struct FrameCasters<'a> {
 	pub assets: &'a [Arc<GpuAsset>],
 	/// The morph targets the frame has added up.
 	pub morph_sums: &'a wgpu::BindGroup,
+	/// What each map shows of both lists.
+	pub marks: &'a [Mark],
+	/// Whether every map is drawn, also one that is as the last frame left it.
+	pub anew: bool,
 }
 
 impl FrameCasters<'_> {
@@ -664,6 +777,7 @@ mod tests {
 			skin_offset: None,
 			morphs: MorphSource::None,
 			batchable: true,
+			by_alpha: false,
 			record: CasterRecord::new(&Mat4::from_translation(Vec3::X * x), [0, 0]),
 		}
 	}

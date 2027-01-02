@@ -201,6 +201,7 @@ impl MegaBufferPool {
 		queue: &wgpu::Queue,
 		asset: &crate::Asset,
 	) -> Option<(MegaAllocation, MegaAllocation)> {
+		let asset = asset.whole();
 		let v_count = u32::try_from(asset.vertices.len()).ok()?;
 		let i_count = u32::try_from(asset.indices.len()).ok()?;
 		let v_alloc = self.vertex_alloc.allocate(v_count)?;
