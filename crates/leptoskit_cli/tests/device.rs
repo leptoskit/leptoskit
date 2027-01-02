@@ -1765,6 +1765,7 @@ fn apksim_boot_control_and_shutdown_share_one_instance() {
 			{"action":"device_swipe","start":{"x":10,"y":52},"end":{"x":20,"y":81},"duration_ms":300},
 			{"action":"inject_pinch","x":350,"y":220,"start_span":140,"end_span":280,"duration_ms":300},
 			{"action":"device_key","key":"KEYCODE_ENTER"},
+			{"action":"type_text","text":"Hello world"},
 			{"action":"type_text","text":"Hello 世界"},
 			{"action":"set_appearance","mode":"dark"},
 			{"action":"rotate","orientation":"landscape"}
@@ -1794,13 +1795,19 @@ fn apksim_boot_control_and_shutdown_share_one_instance() {
 		"swipe 10 52 20 81 300",
 		"pinch 350 220 70 140 300",
 		"key ENTER",
-		"text Hello 世界",
+		"text Hello world",
 	] {
 		assert!(
 			calls.contains(&format!("input {instance} {action}")),
 			"missing {action} in {calls}"
 		);
 	}
+	assert!(
+		calls.contains(&format!(
+			r#"ctl {instance} input text "Hello \u4e16\u754c""#
+		)),
+		"missing escaped Unicode ctl input in {calls}"
+	);
 	assert!(
 		calls.contains(&format!("ctl {instance} night yes")),
 		"{calls}"
@@ -1875,6 +1882,7 @@ case "$1" in
 		case "$3" in
 			display) echo '{"width":1080,"height":2400}' ;;
 			dump-views) cat views.json ;;
+			input) exit 0 ;;
 			night) exit 0 ;;
 			*) exit 4 ;;
 		esac ;;
@@ -1973,4 +1981,104 @@ esac"#,
 			);
 		}
 	}
+}
+
+#[cfg(all(
+	unix,
+	any(
+		all(target_os = "macos", target_arch = "aarch64"),
+		all(target_os = "linux", target_arch = "x86_64")
+	)
+))]
+#[test]
+fn apksim_boot_failure_falls_back_to_android_emulator_in_auto_mode() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path();
+
+	assert!(
+		std::process::Command::new("mkfifo")
+			.arg(root.join("gate"))
+			.status()
+			.unwrap()
+			.success()
+	);
+
+	with_fake(
+		root,
+		"adb",
+		r#"
+case "$*" in
+	'devices -l')
+		echo 'List of devices attached'
+		if [ -f emu_booted ]; then
+			echo 'emulator-5554 device model:Pixel device:emu transport_id:1'
+		fi ;;
+	*'get-state')
+		if [ -f emu_booted ]; then echo device; else exit 1; fi ;;
+	*'emu avd name') printf 'Pixel_Fallback\nOK\n' ;;
+	*'getprop sys.boot_completed'*) echo 1 ;;
+	*) echo "unexpected adb call: $*" >&2; exit 1 ;;
+esac"#,
+	);
+	with_fake(
+		root,
+		"emulator",
+		r#"
+echo "$*" >> emu_calls
+if [ "$1" = "-list-avds" ]; then
+	echo Pixel_Fallback
+	exit 0
+fi
+echo $$ > emu.pid
+trap 'exit 0' TERM
+touch emu_booted
+exec 3<>gate
+read -r hold <&3"#,
+	);
+	let path = with_fake(
+		root,
+		"android",
+		r#"
+if [ "$ANDROID_CLI_APKSIM $*" = "1 --no-metrics --help" ]; then echo '  apksim  Run an APK'; exit 0; fi
+echo "broken apksim adbd" >&2
+exit 2"#,
+	);
+
+	let boot = |extra: &[&str]| {
+		std::process::Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+			.current_dir(root)
+			.env("HOME", root)
+			.env("XDG_CONFIG_HOME", root.join("xdg"))
+			.env("PATH", &path)
+			.env_remove("ANDROID_HOME")
+			.env_remove("ANDROID_SDK_ROOT")
+			.env_remove("LEPTOSKIT_ANDROID_RUNTIME")
+			.args(["device", "boot", "--local"])
+			.args(extra)
+			.output()
+			.unwrap()
+	};
+
+	let explicit = boot(&["--android-runtime", "apksim"]);
+	assert!(!explicit.status.success(), "{explicit:?}");
+	assert!(!root.join("emu_booted").exists());
+
+	let fallback = boot(&[]);
+
+	if let Ok(pid) = std::fs::read_to_string(root.join("emu.pid")) {
+		let _ = std::process::Command::new("kill")
+			.args(["-TERM", pid.trim()])
+			.status();
+	}
+
+	assert!(fallback.status.success(), "{fallback:?}");
+	let stderr = String::from_utf8_lossy(&fallback.stderr);
+	assert!(
+		stderr.contains("Using the Android Emulator because apksim failed to start"),
+		"{stderr}"
+	);
+	assert!(root.join("emu_booted").exists());
+	let emu_calls = std::fs::read_to_string(root.join("emu_calls")).unwrap();
+	assert!(emu_calls.contains("-avd Pixel_Fallback"), "{emu_calls}");
+	assert!(emu_calls.contains("-no-window"), "{emu_calls}");
 }

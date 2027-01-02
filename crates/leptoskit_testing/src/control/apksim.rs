@@ -184,11 +184,68 @@ pub fn command() -> Command {
 	command
 		.env("ANDROID_CLI_APKSIM", "1")
 		.args(["--no-metrics", "apksim", "--"]);
+	ensure_utf8_locale(&mut command);
 	command
 }
 
+/// Ensures `android-cli` (a `GraalVM` native-image wrapper) uses a UTF-8 locale
+/// on headless Linux/SSH hosts where `LANG`/`LC_CTYPE` default to `POSIX`,
+/// which otherwise corrupts non-ASCII arguments and JSON output into `?`.
+fn ensure_utf8_locale(command: &mut Command) {
+	let active = std::env::var("LC_ALL")
+		.ok()
+		.filter(|value| !value.is_empty())
+		.or_else(|| {
+			std::env::var("LC_CTYPE")
+				.ok()
+				.filter(|value| !value.is_empty())
+		})
+		.or_else(|| std::env::var("LANG").ok().filter(|value| !value.is_empty()));
+
+	if active.as_deref().is_some_and(is_utf8_locale) {
+		return;
+	}
+
+	command.env("LC_CTYPE", "C.UTF-8").env("LANG", "C.UTF-8");
+
+	if std::env::var_os("LC_ALL").is_some_and(|value| !value.is_empty()) {
+		command.env("LC_ALL", "C.UTF-8");
+	}
+}
+
+fn is_utf8_locale(locale: &str) -> bool {
+	let lowered = locale.to_ascii_lowercase();
+	lowered.contains("utf-8") || lowered.contains("utf8")
+}
+
 fn run(args: &[&str], timeout: Duration) -> Result<tools::ToolOutput, Error> {
-	tools::run_checked(None, "apksim", command().args(args), timeout)
+	let output = tools::run(command().args(args), timeout)?;
+
+	if output.success() {
+		return Ok(output);
+	}
+
+	let needs_running_app = args
+		.first()
+		.is_some_and(|sub| matches!(*sub, "ctl" | "input" | "screenshot" | "rotate"));
+
+	if output.code == Some(3) && needs_running_app {
+		return Err(no_running_app_error());
+	}
+
+	Err(Error::Tool {
+		name: "apksim".into(),
+		detail: output.failure(),
+	})
+}
+
+fn no_running_app_error() -> Error {
+	Error::Configuration(
+		"no app is running on apksim (apksim has no home screen); launch an installed app first \
+		 with `lk device open <package> --device <serial>` (run `lk device apps` to list installed \
+		 apps)"
+			.into(),
+	)
 }
 
 fn available(port: u16, devices: &str) -> bool {
@@ -462,7 +519,19 @@ pub(super) fn shutdown(serial: &str, instance: &str, timeout: Duration) -> Resul
 	}
 
 	fs::remove_file(path)?;
+	remove_sandbox(instance);
 	Ok(())
+}
+
+/// Ephemeral per-boot sandboxes hold unpacked APKs and caches in `~/.apksim/run/`.
+#[cfg(unix)]
+fn remove_sandbox(instance: &str) {
+	if let Some(home) = std::env::home_dir()
+		&& instance.starts_with("lk-")
+		&& !instance.contains(['/', '\\'])
+	{
+		let _ = fs::remove_dir_all(home.join(".apksim/run").join(instance));
+	}
 }
 
 #[cfg(not(unix))]
@@ -620,6 +689,91 @@ pub(super) fn input(instance: &str, words: &[&str], timeout: Duration) -> Result
 	let mut args = vec!["input", instance];
 	args.extend_from_slice(words);
 	run(&args, timeout).map(|_| ())
+}
+
+/// Clears the focused input in one apksim invocation.
+pub(super) fn clear_text(instance: &str, timeout: Duration) -> Result<(), Error> {
+	input(instance, &["key", "CTRL+A", "DEL"], timeout)
+}
+
+/// Types UTF-8 text into the focused apksim input, sending Enter for newlines.
+///
+/// Non-ASCII lines are sent through `ctl <instance> input text` as an
+/// ASCII-only JSON string (`\uXXXX` / surrogate pairs) so Unicode and emoji
+/// survive even on hosts without a UTF-8 locale installed.
+pub(super) fn input_text(instance: &str, text: &str, timeout: Duration) -> Result<(), Error> {
+	super::remote::validate_no_nul(text, "device text input")?;
+
+	if text.contains('\r') {
+		return Err(Error::Configuration(
+			"device text input cannot contain carriage return characters".to_owned(),
+		));
+	}
+
+	if text.is_empty() {
+		return Ok(());
+	}
+
+	let lines: Vec<&str> = text.split('\n').collect();
+
+	for (index, line) in lines.iter().enumerate() {
+		send_text_line(instance, line, timeout)?;
+
+		if index + 1 < lines.len() {
+			input(instance, &["key", "ENTER"], timeout)?;
+		}
+	}
+
+	Ok(())
+}
+
+fn send_text_line(instance: &str, line: &str, timeout: Duration) -> Result<(), Error> {
+	if line.is_empty() {
+		return Ok(());
+	}
+
+	if line.is_ascii() {
+		return input(instance, &["text", line], timeout);
+	}
+
+	let encoded = ascii_json_string(line);
+	let args = ["ctl", instance, "input", "text", &encoded];
+
+	run(&args, timeout).map(|_| ())
+}
+
+/// Encodes `text` as a pure-ASCII JSON string literal using UTF-16 `\uXXXX`
+/// escapes for every non-ASCII code unit.
+fn ascii_json_string(text: &str) -> String {
+	let mut out = String::with_capacity(text.len() + 2);
+	out.push('"');
+
+	for ch in text.chars() {
+		push_json_char(ch, &mut out);
+	}
+
+	out.push('"');
+	out
+}
+
+fn push_json_char(ch: char, out: &mut String) {
+	use std::fmt::Write as _;
+
+	match ch {
+		'"' => out.push_str(r#"\""#),
+		'\\' => out.push_str(r"\\"),
+		'\t' => out.push_str(r"\t"),
+		'\n' => out.push_str(r"\n"),
+		'\r' => out.push_str(r"\r"),
+		ascii if ascii.is_ascii() && !ascii.is_ascii_control() => out.push(ascii),
+		non_ascii => {
+			let mut units = [0u16; 2];
+
+			for unit in non_ascii.encode_utf16(&mut units) {
+				let _ = write!(out, "\\u{unit:04x}");
+			}
+		}
+	}
 }
 
 pub(super) fn display(instance: &str, timeout: Duration) -> Result<(i64, i64), Error> {

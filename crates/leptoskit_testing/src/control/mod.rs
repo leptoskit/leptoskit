@@ -1328,6 +1328,10 @@ struct ExecutionContext {
 	clicked: bool,
 	/// Where on it web pages were.
 	pages: Vec<snapshot::Bounds>,
+	/// Textfields whose raw text attribute was empty in the latest screen read.
+	empty_inputs: Vec<snapshot::Bounds>,
+	/// Cached Android transport metadata (apksim instance and display size).
+	android_cache: device::AndroidCache,
 }
 
 impl ExecutionContext {
@@ -1373,6 +1377,8 @@ impl ExecutionContext {
 			seen: None,
 			clicked: false,
 			pages: Vec::new(),
+			empty_inputs: Vec::new(),
+			android_cache: device::AndroidCache::default(),
 		})
 	}
 
@@ -1511,24 +1517,29 @@ impl ExecutionContext {
 					},
 				)
 			}
-			Step::SetAppearance { mode } => device::set_appearance(
+			Step::SetAppearance { mode } => device::set_appearance_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				*mode,
 				self.tool_timeout(),
+				&mut self.android_cache,
 			)
 			.map(|()| StepValue::default()),
 			Step::ListApps => self.list_apps(),
-			Step::ClearAppData { identifier } => device::clear_app_data(
-				&self.target,
-				self.remote.as_ref(),
-				&self.app_identifier(identifier)?,
-				self.tool_timeout(),
-			)
-			.map(|value| StepValue {
-				value: (!value.trim().is_empty()).then_some(Value::String(value)),
-				artifact: None,
-			}),
+			Step::ClearAppData { identifier } => {
+				let id = self.app_identifier(identifier)?;
+				device::clear_app_data_with_cache(
+					&self.target,
+					self.remote.as_ref(),
+					&id,
+					self.tool_timeout(),
+					&mut self.android_cache,
+				)
+				.map(|value| StepValue {
+					value: (!value.trim().is_empty()).then_some(Value::String(value)),
+					artifact: None,
+				})
+			}
 			Step::NativeCommand { script, arguments } => self
 				.driver()?
 				.execute(script, arguments)
@@ -1542,10 +1553,13 @@ impl ExecutionContext {
 				.map(|()| StepValue::default()),
 			Step::Boot => device::boot(&self.target, self.remote.as_ref(), self.tool_timeout())
 				.map(|()| StepValue::default()),
-			Step::Shutdown => {
-				device::shutdown(&self.target, self.remote.as_ref(), self.tool_timeout())
-					.map(|()| StepValue::default())
-			}
+			Step::Shutdown => device::shutdown_with_cache(
+				&self.target,
+				self.remote.as_ref(),
+				self.tool_timeout(),
+				&mut self.android_cache,
+			)
+			.map(|()| StepValue::default()),
 			Step::StartEmulator {
 				avd,
 				port,
@@ -1559,6 +1573,7 @@ impl ExecutionContext {
 				Duration::from_secs(self.target.startup_seconds),
 			)
 			.map(|serial| {
+				self.android_cache.clear();
 				self.target.device = Some(serial.clone());
 				StepValue::text(serial)
 			}),
@@ -1566,28 +1581,40 @@ impl ExecutionContext {
 				identifier,
 				arguments,
 				environment,
-			} => device::start_app(
-				&self.target,
-				self.remote.as_ref(),
-				&self.app_identifier(identifier)?,
-				arguments,
-				environment,
-				self.tool_timeout(),
-			)
-			.map(|value| StepValue {
-				value: Some(Value::String(value)),
-				artifact: None,
-			}),
-			Step::StopApp { identifier } => device::stop_app(
-				&self.target,
-				self.remote.as_ref(),
-				&self.app_identifier(identifier)?,
-				self.tool_timeout(),
-			)
-			.map(|()| StepValue::default()),
+			} => {
+				let id = self.app_identifier(identifier)?;
+				device::start_app_with_cache(
+					&self.target,
+					self.remote.as_ref(),
+					&id,
+					arguments,
+					environment,
+					self.tool_timeout(),
+					&mut self.android_cache,
+				)
+				.map(|value| StepValue {
+					value: Some(Value::String(value)),
+					artifact: None,
+				})
+			}
+			Step::StopApp { identifier } => {
+				let id = self.app_identifier(identifier)?;
+				device::stop_app_with_cache(
+					&self.target,
+					self.remote.as_ref(),
+					&id,
+					self.tool_timeout(),
+					&mut self.android_cache,
+				)
+				.map(|()| StepValue::default())
+			}
 			Step::DeviceScreenshot { label } => {
-				let bytes =
-					device::screenshot(&self.target, self.remote.as_ref(), self.tool_timeout())?;
+				let bytes = device::screenshot_with_cache(
+					&self.target,
+					self.remote.as_ref(),
+					self.tool_timeout(),
+					&mut self.android_cache,
+				)?;
 				let path = self.save_png(index, label, &bytes)?;
 				Ok(StepValue {
 					value: None,
@@ -1603,31 +1630,37 @@ impl ExecutionContext {
 					*seconds,
 				)?),
 			}),
-			Step::DeviceTap { x, y } => device::tap_point(
+			Step::DeviceTap { x, y } => device::tap_point_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				*x,
 				*y,
 				self.tool_timeout(),
+				&mut self.android_cache,
 			)
 			.map(|()| StepValue::default()),
 			Step::DeviceSwipe {
 				start,
 				end,
 				duration_ms,
-			} => device::swipe(
+			} => device::swipe_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				*start,
 				*end,
 				*duration_ms,
 				self.tool_timeout(),
+				&mut self.android_cache,
 			)
 			.map(|()| StepValue::default()),
-			Step::DeviceKey { key } => {
-				device::key(&self.target, self.remote.as_ref(), key, self.tool_timeout())
-					.map(|()| StepValue::default())
-			}
+			Step::DeviceKey { key } => device::key_with_cache(
+				&self.target,
+				self.remote.as_ref(),
+				key,
+				self.tool_timeout(),
+				&mut self.android_cache,
+			)
+			.map(|()| StepValue::default()),
 			Step::Logs { tail, minutes } => {
 				let text = device::logs(
 					&self.target,
@@ -1682,45 +1715,49 @@ impl ExecutionContext {
 					duration_ms.unwrap_or(gestures::MOVE_MS),
 				)
 				.map(|()| StepValue::default()),
-			Step::InstallApp { path } => device::install_app(
+			Step::InstallApp { path } => device::install_app_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				path,
 				self.tool_timeout(),
+				&mut self.android_cache,
 			)
 			.map(|value| StepValue {
 				value: Some(Value::String(value)),
 				artifact: None,
 			}),
 			Step::OpenApp { identifier } => self.open_app(identifier),
-			Step::InjectTap { x, y } => device::inject_tap(
+			Step::InjectTap { x, y } => device::inject_tap_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				*x,
 				*y,
 				self.tool_timeout(),
+				&mut self.android_cache,
 			)
 			.map(|()| StepValue::default()),
-			Step::InjectLongPress { x, y, duration_ms } => device::inject_long_press(
+			Step::InjectLongPress { x, y, duration_ms } => device::inject_long_press_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				*x,
 				*y,
 				duration_ms.unwrap_or(gestures::HOLD_MS),
 				self.tool_timeout(),
+				&mut self.android_cache,
 			)
 			.map(|()| StepValue::default()),
 			Step::InjectPan {
 				start,
 				end,
 				duration_ms,
-			} => device::inject_pan(
+			} => device::inject_pan_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				*start,
 				*end,
 				duration_ms.unwrap_or(gestures::MOVE_MS),
 				self.tool_timeout(),
+				&mut self.android_cache,
 			)
 			.map(|()| StepValue::default()),
 			Step::InjectPinch {
@@ -1729,7 +1766,7 @@ impl ExecutionContext {
 				start_span,
 				end_span,
 				duration_ms,
-			} => device::inject_pinch(
+			} => device::inject_pinch_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				*x,
@@ -1738,6 +1775,7 @@ impl ExecutionContext {
 				*end_span,
 				duration_ms.unwrap_or(gestures::MOVE_MS),
 				self.tool_timeout(),
+				&mut self.android_cache,
 			)
 			.map(|()| StepValue::default()),
 		}
@@ -1746,7 +1784,12 @@ impl ExecutionContext {
 	/// Saves the driver's source while keeping the returned text bounded.
 	fn capture_source(&mut self, index: usize) -> Result<StepValue, Error> {
 		let source = if self.target.kind == TargetKind::Android && self.driver.is_none() {
-			device::android_screen(&self.target, self.remote.as_ref(), self.tool_timeout())?
+			device::android_screen_with_cache(
+				&self.target,
+				self.remote.as_ref(),
+				self.tool_timeout(),
+				&mut self.android_cache,
+			)?
 		} else {
 			self.driver()?.source()?
 		};
@@ -1761,11 +1804,12 @@ impl ExecutionContext {
 	/// Types after what the focused input holds.
 	fn type_text(&mut self, text: &str) -> Result<(), Error> {
 		if self.target.kind == TargetKind::Android && self.driver.is_none() {
-			return device::input_text(
+			return device::input_text_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				text,
 				self.tool_timeout(),
+				&mut self.android_cache,
 			);
 		}
 
@@ -1783,11 +1827,12 @@ impl ExecutionContext {
 		let button = keys::hardware_button(kind, raw);
 
 		if let (TargetKind::Android, Some(button)) = (kind, button) {
-			return device::key(
+			return device::key_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				button,
 				self.tool_timeout(),
+				&mut self.android_cache,
 			);
 		}
 
@@ -1806,11 +1851,12 @@ impl ExecutionContext {
 		};
 
 		match kind {
-			TargetKind::Android => device::press(
+			TargetKind::Android => device::press_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				&press.android()?,
 				self.tool_timeout(),
+				&mut self.android_cache,
 			),
 			TargetKind::IosSimulator | TargetKind::IosDevice if press.has_modifiers() => {
 				Err(Error::Configuration(
@@ -1833,11 +1879,12 @@ impl ExecutionContext {
 
 	fn rotate(&mut self, orientation: Orientation) -> Result<(), Error> {
 		if self.target.kind == TargetKind::Android && self.driver.is_none() {
-			return device::rotate(
+			return device::rotate_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				orientation,
 				self.tool_timeout(),
+				&mut self.android_cache,
 			);
 		}
 

@@ -20,7 +20,13 @@ emulator -avd lk-evals -no-window &
 node setup/device-evals/run.mjs --suite android --surface mcp --device emulator-5554 --lk target/debug/lk
 ```
 
-Both can drive an app made with LeptosKit too: `app/make.sh` builds it and prints its path, and `--app <path>` adds its tasks.
+The `apksim` suite runs the LeptosKit Trail Maps app locally on Google's single-APK Android 17 simulator (booting a fresh headless instance automatically when `--device` is omitted):
+
+```sh
+node setup/device-evals/run.mjs --suite apksim --surface cli --agent agy --model gemini-helium-medium --app <path-to-debug.apk> --lk target/debug/lk
+```
+
+Both `ios` and `android` can drive an app made with LeptosKit too: `app/make.sh` builds it and prints its path, and `--app <path>` adds its tasks.
 
 A device can also be attached to another machine that `lk device remote` reaches with `ssh`. Pass its name with `--remote`, and with `--host` an address of this machine that the device can open.
 
@@ -40,7 +46,7 @@ It quits the apps it uses after every task, but only those it started. It skips 
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `--suite`            | A file in `tasks/`                                                                                                                     |
 | `--surface`          | `cli` gives the agent a shell with `lk` and its skill, `mcp` only the MCP tools, `unaided` the same as `cli` without a word about `lk` |
-| `--agent`            | `claude` (Claude Code) or `opencode`; either has to be signed in                                                                       |
+| `--agent`            | `claude` (Claude Code), `opencode`, or `agy` (Antigravity); the chosen CLI has to be signed in                                         |
 | `--model` `--effort` | `claude-haiku-5-5` and `low` unless given                                                                                              |
 | `--remote`           | The name of a machine from `lk device remote`, for a device that is attached there                                                     |
 | `--filter`           | Only the tasks whose id matches this pattern                                                                                           |

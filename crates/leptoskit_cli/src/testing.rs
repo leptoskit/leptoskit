@@ -481,21 +481,18 @@ pub(crate) fn android_tool(name: &str) -> PathBuf {
 	} else {
 		name.to_owned()
 	};
+	let subdir = if name == "adb" {
+		"platform-tools"
+	} else {
+		"emulator"
+	};
 
-	std::env::var_os("ANDROID_HOME")
-		.or_else(|| std::env::var_os("ANDROID_SDK_ROOT"))
-		.map_or_else(
-			|| PathBuf::from(&executable),
-			|sdk| {
-				PathBuf::from(sdk)
-					.join(if name == "adb" {
-						"platform-tools"
-					} else {
-						"emulator"
-					})
-					.join(&executable)
-			},
-		)
+	["ANDROID_HOME", "ANDROID_SDK_ROOT"]
+		.into_iter()
+		.filter_map(std::env::var_os)
+		.map(|sdk| PathBuf::from(sdk).join(subdir).join(&executable))
+		.find(|candidate| candidate.is_file())
+		.unwrap_or_else(|| PathBuf::from(&executable))
 }
 
 fn adb(id: &str) -> Command {

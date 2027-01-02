@@ -61,6 +61,9 @@ const OPENING: Duration = Duration::from_secs(8);
 /// at rest, and how long when nothing on it has changed yet.
 const REACTION: Duration = Duration::from_millis(400);
 const SLOW_REACTION: Duration = Duration::from_millis(1200);
+/// `apksim input` delivers events synchronously on the UI thread, so a screen
+/// that shows no change needs a shorter grace window than an emulator.
+const APKSIM_SLOW_REACTION: Duration = Duration::from_millis(350);
 
 /// Names an error lists when nothing matched.
 const MAX_LISTED_NAMES: usize = 20;
@@ -94,8 +97,8 @@ pub(super) struct Motion {
 
 impl Motion {
 	/// Whether the screen has changed since the action, or has had the time to.
-	fn has_shown(self, now: Option<&Seen>) -> bool {
-		now != self.before.as_ref() || self.since.elapsed() >= SLOW_REACTION
+	fn has_shown(self, now: Option<&Seen>, wait: Duration) -> bool {
+		now != self.before.as_ref() || self.since.elapsed() >= wait
 	}
 
 	/// Whether a screen that no longer changes has reacted to the action, or
@@ -283,7 +286,12 @@ impl ExecutionContext {
 	) -> Result<(SnapshotResult, SnapshotSource), Error> {
 		let (xml, source) = match self.target.kind {
 			TargetKind::Android if self.driver.is_none() && !use_driver => (
-				device::android_screen(&self.target, self.remote.as_ref(), self.tool_timeout())?,
+				device::android_screen_with_cache(
+					&self.target,
+					self.remote.as_ref(),
+					self.tool_timeout(),
+					&mut self.android_cache,
+				)?,
 				SnapshotSource::Adb,
 			),
 			TargetKind::IosSimulator | TargetKind::IosDevice => {
@@ -311,8 +319,18 @@ impl ExecutionContext {
 		};
 
 		self.seen = Some(Seen::new(&mac::without_game_center(&xml)));
-		let shown = snapshot::render_snapshot(&xml, options)?;
+		let (shown, hints) = snapshot::render_snapshot_with_hints(&xml, options)?;
 		self.pages.clone_from(&shown.pages);
+		self.empty_inputs = hints.empty_inputs;
+
+		if self.target.kind == TargetKind::Android
+			&& let Some(serial) = self.target.device.as_deref()
+			&& shown.width > 0
+			&& shown.height > 0
+		{
+			self.android_cache
+				.set_display_size(serial, (shown.width, shown.height));
+		}
 
 		Ok((shown, source))
 	}
@@ -336,11 +354,22 @@ impl ExecutionContext {
 		let mut seen = self.read_tree(options, use_driver)?;
 		let start = Instant::now();
 		let motion = self.motion.take();
+		let reaction_wait = if self.target.kind == TargetKind::Android
+			&& self
+				.target
+				.device
+				.as_deref()
+				.is_some_and(|serial| self.android_cache.is_apksim(serial))
+		{
+			APKSIM_SLOW_REACTION
+		} else {
+			SLOW_REACTION
+		};
 
 		// Android's reader waits until nothing moves, but what was done may not
 		// have shown by then.
 		while self.target.kind == TargetKind::Android
-			&& motion.is_some_and(|motion| !motion.has_shown(self.seen.as_ref()))
+			&& motion.is_some_and(|motion| !motion.has_shown(self.seen.as_ref(), reaction_wait))
 		{
 			std::thread::sleep(POLL);
 			seen = self.read_tree(options, use_driver)?;
@@ -549,11 +578,12 @@ impl ExecutionContext {
 		};
 
 		if self.target.kind == TargetKind::Android {
-			device::key(
+			device::key_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				"BACK",
 				self.tool_timeout(),
+				&mut self.android_cache,
 			)?;
 			self.acted();
 
@@ -781,12 +811,13 @@ impl ExecutionContext {
 		self.clicked = true;
 
 		match found.source {
-			SnapshotSource::Adb => device::tap_point(
+			SnapshotSource::Adb => device::tap_point_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				x,
 				found.y,
 				self.tool_timeout(),
+				&mut self.android_cache,
 			),
 			SnapshotSource::Driver
 				if self.target.kind == TargetKind::Macos
@@ -846,11 +877,12 @@ impl ExecutionContext {
 	/// Taps a point twice in a row.
 	pub(super) fn double_tap_at(&mut self, x: i64, y: i64) -> Result<(), Error> {
 		if self.target.kind == TargetKind::Android && self.driver.is_none() {
-			return device::double_tap_point(
+			return device::double_tap_point_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				Point { x, y },
 				self.tool_timeout(),
+				&mut self.android_cache,
 			);
 		}
 
@@ -876,13 +908,14 @@ impl ExecutionContext {
 		};
 
 		match found.source {
-			SnapshotSource::Adb => device::inject_long_press(
+			SnapshotSource::Adb => device::inject_long_press_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				found.x,
 				found.y,
 				duration,
 				self.tool_timeout() + Duration::from_millis(duration),
+				&mut self.android_cache,
 			)?,
 			SnapshotSource::Driver => self.driver()?.long_press_at(found.x, found.y, duration)?,
 		}
@@ -938,6 +971,7 @@ impl ExecutionContext {
 			return Ok(StepValue::text(named));
 		}
 
+		let already_empty = self.empty_inputs.contains(&found.bounds());
 		self.touch(&found)?;
 
 		if self.target.kind == TargetKind::Macos {
@@ -951,11 +985,13 @@ impl ExecutionContext {
 		}
 
 		match found.source {
-			SnapshotSource::Adb => device::replace_text(
+			SnapshotSource::Adb => device::replace_text_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				text,
+				already_empty,
 				self.tool_timeout(),
+				&mut self.android_cache,
 			)?,
 			SnapshotSource::Driver => self.driver()?.replace_focused_text(text)?,
 		}

@@ -613,12 +613,7 @@ impl Tools {
 				None => apksim::select(None, need)?,
 			};
 			serials.push(match runtime {
-				apksim::Runtime::Apksim => {
-					ui::tagged("android", format_args!("starting apksim"));
-					let serial = apksim::boot(None, !self.headful, EMULATOR_BOOT)?;
-					report_boot("android", &serial);
-					serial
-				}
+				apksim::Runtime::Apksim => self.start_apksim_or_emulator(preference)?,
 				apksim::Runtime::Emulator => self.start_emulator()?,
 			});
 		}
@@ -670,6 +665,29 @@ impl Tools {
 		}
 
 		Ok(matching)
+	}
+
+	fn start_apksim_or_emulator(&self, preference: Option<apksim::Runtime>) -> Result<String> {
+		ui::tagged("android", format_args!("starting apksim"));
+
+		match apksim::boot(None, !self.headful, EMULATOR_BOOT) {
+			Ok(serial) => {
+				report_boot("android", &serial);
+				Ok(serial)
+			}
+			Err(error) if preference.is_some() => Err(error.into()),
+			Err(error) => {
+				ui::tagged(
+					"android",
+					format_args!(
+						"apksim failed to start ({error}); falling back to the Android Emulator"
+					),
+				);
+				self.start_emulator().with_context(|| {
+					format!("apksim failed to start ({error}) and emulator fallback failed")
+				})
+			}
+		}
 	}
 
 	/// The attached Meta Quest headsets, by adb serial. There is no headset
