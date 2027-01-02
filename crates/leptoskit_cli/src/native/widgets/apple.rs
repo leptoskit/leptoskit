@@ -48,7 +48,7 @@ const IOS_FAMILIES: [(WidgetSize, &str); 7] = [
 	(WidgetSize::LockCircular, "accessoryCircular"),
 	(WidgetSize::LockRectangular, "accessoryRectangular"),
 ];
-const MACOS_SETTINGS: &str = "SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; ARCHS = arm64; \
+const MACOS_SETTINGS: &str = "SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; \
                               LD_RUNPATH_SEARCH_PATHS = \
                               (\"$(inherited)\",\"@executable_path/../Frameworks\",\"\
                               @executable_path/../../../../Frameworks\");";
@@ -359,25 +359,50 @@ pub fn generate_macos(root: &Path, config: &LeptoskitConfig, registry: &Registry
 	)
 }
 
+/// The architectures `executable` runs on, as `lipo` lists them: `arm64`,
+/// `x86_64`, or both with a space between.
+fn architectures(executable: &Path) -> Result<String> {
+	let output = Command::new("lipo")
+		.arg("-archs")
+		.arg(executable)
+		.output()
+		.context("could not execute lipo")?;
+	let architectures = String::from_utf8(output.stdout)?.trim().to_owned();
+	anyhow::ensure!(
+		output.status.success() && !architectures.is_empty(),
+		"could not read the architectures of {}: {}",
+		executable.display(),
+		String::from_utf8_lossy(&output.stderr).trim()
+	);
+	Ok(architectures)
+}
+
+/// Builds the extension in `dir` for `architectures`. The extension runs
+/// beside the app, so one built for another processor never starts.
+pub(super) fn macos_build(dir: &Path, architectures: &str) -> Command {
+	let products = dir.join("build");
+	let mut command = Command::new("xcodebuild");
+	command
+		.current_dir(dir)
+		.args(["-quiet", "-project", "Widgets.xcodeproj", "-target", NAME])
+		.args(["-configuration", "Release", "CODE_SIGNING_ALLOWED=NO"])
+		.arg(format!("ARCHS={architectures}"))
+		.arg(format!("SYMROOT={}", products.display()))
+		.arg(format!("OBJROOT={}", products.join("objects").display()))
+		.arg("build");
+	command
+}
+
 /// Builds the extension into the macOS app at `application`, and signs it,
-/// before the app itself is signed.
+/// before the app itself is signed. `executable` is the app's own, whose
+/// architectures the extension gets.
 ///
 /// # Errors
 ///
 /// When Xcode is missing, or building, copying, or signing fails.
-pub fn assemble_macos(root: &Path, application: &Path) -> Result<()> {
+pub fn assemble_macos(root: &Path, application: &Path, executable: &Path) -> Result<()> {
 	let dir = macos_dir(root);
-	let products = dir.join("build");
-	super::super::run_tool(
-		Command::new("xcodebuild")
-			.current_dir(&dir)
-			.args(["-quiet", "-project", "Widgets.xcodeproj", "-target", NAME])
-			.args(["-configuration", "Release", "CODE_SIGNING_ALLOWED=NO"])
-			.arg(format!("SYMROOT={}", products.display()))
-			.arg(format!("OBJROOT={}", products.join("objects").display()))
-			.arg("build"),
-	)
-	.context(
+	super::super::run_tool(&mut macos_build(&dir, &architectures(executable)?)).context(
 		"building the app's widgets, which needs Xcode itself: the command line tools alone can't \
 		 build them. Install it from the App Store, then run `sudo xcode-select --switch \
 		 /Applications/Xcode.app`",
@@ -390,7 +415,7 @@ pub fn assemble_macos(root: &Path, application: &Path) -> Result<()> {
 	}
 
 	super::super::safari::copy_tree(
-		&products.join("Release").join(format!("{NAME}.appex")),
+		&dir.join("build/Release").join(format!("{NAME}.appex")),
 		&appex,
 	)?;
 	super::super::run_tool(
