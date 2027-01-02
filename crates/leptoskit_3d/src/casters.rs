@@ -947,6 +947,7 @@ mod tests {
 			let end = if index < 4 { 0.0 } else { 1.0 };
 			from_map.transform_point3(Vec3::new(side(1), side(2), end))
 		});
+
 		let sun = CasterVolume::sun_on_slice(&corners, Vec3::Y, 0.0);
 		let spot = CasterVolume::spot(&map);
 		let far_up = at(0.0, 500.0, 0.0);
@@ -995,6 +996,7 @@ mod tests {
 		};
 		let low = Vec3::new(0.0, 0.1, -1.0).normalize();
 		let volume = CasterVolume::sun_on_slice(&corners, low, 0.0);
+
 		assert!(volume.holds(&at(0.0, 0.0, -15.0)), "what is in it");
 		assert!(
 			volume.holds(&at(0.0, 30.0, -250.0)),
@@ -1036,6 +1038,7 @@ mod tests {
 			let far = corners[4]
 				.lerp(corners[5], random(4))
 				.lerp(corners[6].lerp(corners[7], random(4)), random(5));
+
 			let caster = near.lerp(far, random(6)) + toward * random(0) * 300.0;
 			let bounds = Aabb {
 				min: caster - 0.01,

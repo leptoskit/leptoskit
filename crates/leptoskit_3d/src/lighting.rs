@@ -1221,13 +1221,47 @@ impl ModernLightingState {
 					light_view_projection: matrix.to_cols_array_2d(),
 					least_depth: [least, 0.0, 0.0, 0.0],
 					// Nothing else reads it, and it differs in every frame.
-					pattern: if casters.is_by_alpha() {
-						[origin.x, origin.y, phase, 0.0]
-					} else {
-						[0.0; 4]
-					},
+					pattern: shadow_pattern(*casters, origin, phase),
 				},
 			})
+	}
+
+	/// Uploads shadow-pass uniforms for `maps` and binds them alongside `data_view`.
+	fn prepare_shadow_pass_bg(
+		&self,
+		device: &wgpu::Device,
+		queue: &wgpu::Queue,
+		maps: &[DrawnMap],
+		data_view: &wgpu::TextureView,
+	) -> wgpu::BindGroup {
+		let stride = self.shadow_pass_stride as usize;
+		let mut staging = vec![0_u8; maps.len() * stride];
+
+		for (map, slot) in maps.iter().zip(staging.chunks_exact_mut(stride)) {
+			let bytes = bytemuck::bytes_of(&map.from);
+			slot[..bytes.len()].copy_from_slice(bytes);
+		}
+
+		queue.write_buffer(&self.shadow_pass_buf, 0, &staging);
+
+		device.create_bind_group(&wgpu::BindGroupDescriptor {
+			label: Some("leptoskit_3d shadow pass bg"),
+			layout: &self.shadow_pass_bgl,
+			entries: &[
+				wgpu::BindGroupEntry {
+					binding: 0,
+					resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+						buffer: &self.shadow_pass_buf,
+						offset: 0,
+						size: std::num::NonZeroU64::new(size_of::<ShadowPassUniform>() as u64),
+					}),
+				},
+				wgpu::BindGroupEntry {
+					binding: 1,
+					resource: wgpu::BindingResource::TextureView(data_view),
+				},
+			],
+		})
 	}
 
 	/// Draws the shadow maps that don't hold yet what they should.
@@ -1266,38 +1300,12 @@ impl ModernLightingState {
 			return;
 		}
 
+		let shadow_pass_bg =
+			self.prepare_shadow_pass_bg(device, queue, &maps[..plan.maps()], data_view);
 		let pipelines = self
 			.shadow_pipelines
 			.as_ref()
 			.expect("made when shadows are on");
-		let stride = self.shadow_pass_stride as usize;
-		let mut staging = vec![0_u8; plan.maps() * stride];
-
-		for (map, slot) in maps.iter().zip(staging.chunks_exact_mut(stride)) {
-			let bytes = bytemuck::bytes_of(&map.from);
-			slot[..bytes.len()].copy_from_slice(bytes);
-		}
-
-		queue.write_buffer(&self.shadow_pass_buf, 0, &staging);
-
-		let shadow_pass_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-			label: Some("leptoskit_3d shadow pass bg"),
-			layout: &self.shadow_pass_bgl,
-			entries: &[
-				wgpu::BindGroupEntry {
-					binding: 0,
-					resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-						buffer: &self.shadow_pass_buf,
-						offset: 0,
-						size: std::num::NonZeroU64::new(size_of::<ShadowPassUniform>() as u64),
-					}),
-				},
-				wgpu::BindGroupEntry {
-					binding: 1,
-					resource: wgpu::BindingResource::TextureView(data_view),
-				},
-			],
-		});
 
 		for (i, layer_view) in self.csm_layer_views.iter().take(count).enumerate() {
 			if !is_stale[i] {
@@ -1346,6 +1354,15 @@ impl ModernLightingState {
 			self.held.atlas.extend_from_slice(tiles);
 			self.maps_drawn += tiles.len() as u32;
 		}
+	}
+}
+
+/// Returns the alpha-dither pattern uniform for a shadow map, or zeros when unused.
+fn shadow_pattern(casters: Mark, origin: Vec2, phase: f32) -> [f32; 4] {
+	if casters.is_by_alpha() {
+		[origin.x, origin.y, phase, 0.0]
+	} else {
+		[0.0; 4]
 	}
 }
 

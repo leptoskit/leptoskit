@@ -421,10 +421,12 @@ mod tests {
 			Ok(gpu) => gpu,
 			Err(error) if error.is_unavailable() => {
 				println!("skipping: {error}");
+
 				return;
 			}
 			Err(error) => panic!("{error}"),
 		};
+
 		let (asset, times) = counted(person, &["skin"]);
 		let kept = Asset::from_slice(&person(0)).unwrap();
 		let kept = Arc::new(kept.with_surface_normals(["skin"]).unwrap());
@@ -433,6 +435,7 @@ mod tests {
 			stand(renderer.world_mut(), asset.clone());
 			renderer.render_to_rgba(48, 48).unwrap()
 		};
+
 		let expected = draw(&gpu, &kept);
 		assert!(expected.iter().any(|value| *value != expected[0]));
 		let is_the_same = |gpu| draw(gpu, &asset) == expected;
@@ -457,20 +460,21 @@ mod tests {
 
 	#[test]
 	fn another_model_in_its_place_is_not_drawn_or_hit() {
-		let changed = |times: usize| {
+		fn changed(times: usize) -> Vec<u8> {
 			if times == 0 {
 				fixture::character(6)
 			} else {
 				fixture::lit_cube()
 			}
-		};
-		let gone = |times: usize| {
+		}
+
+		fn gone(times: usize) -> Vec<u8> {
 			if times == 0 {
 				fixture::character(6)
 			} else {
 				Vec::new()
 			}
-		};
+		}
 
 		for file in [changed as fn(usize) -> Vec<u8>, gone] {
 			let (asset, times) = counted(file, &[]);

@@ -94,12 +94,17 @@ impl Asset {
 
 		for (target, reach) in reach.iter_mut().take(targets).enumerate() {
 			let target = range.first as usize + target;
-			self.morphs.visit(target, 0..count, |first, deltas| {
-				for ([x, y, z, ..], side) in deltas.iter().zip(&sides[first..]) {
-					reach[*side] += Vec3::new(*x, *y, *z).length();
-				}
-			});
+			self.add_target_reach(target, count, &sides, reach);
 		}
+	}
+
+	/// Adds one morph target's vertex displacements into `reach` by side.
+	fn add_target_reach(&self, target: usize, count: usize, sides: &[usize], reach: &mut [f32; 2]) {
+		self.morphs.visit(target, 0..count, |first, deltas| {
+			for ([x, y, z, ..], side) in deltas.iter().zip(&sides[first..]) {
+				reach[*side] += Vec3::new(*x, *y, *z).length();
+			}
+		});
 	}
 
 	/// The weight `clip` gives every morph target `time` seconds in, in the

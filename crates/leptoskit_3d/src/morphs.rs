@@ -64,30 +64,23 @@ impl<const N: usize> Targets<N> {
 		self.vertices += deltas.len();
 
 		for (vertex, delta) in (0..).zip(deltas) {
-			let is_moved = is_moved(delta);
-
-			if is_moved {
-				let values = delta[..lanes].iter();
-				let at = if is_halves {
-					self.halves
-						.extend(values.map(|value| f16::from_f32(*value)));
-					self.halves.len()
-				} else {
-					self.floats.extend(values);
-					self.floats.len()
-				};
-
-				match self.spans.last_mut().filter(|_| last_moved) {
-					Some(last) => last.count += 1,
-					None => self.spans.push(Span {
-						first: vertex,
-						count: 1,
-						at: (at - lanes) as u32,
-					}),
-				}
+			if !is_moved(delta) {
+				last_moved = false;
+				continue;
 			}
 
-			last_moved = is_moved;
+			let end = self.append_values(&delta[..lanes], is_halves);
+
+			match self.spans.last_mut().filter(|_| last_moved) {
+				Some(last) => last.count += 1,
+				None => self.spans.push(Span {
+					first: vertex,
+					count: 1,
+					at: (end - lanes) as u32,
+				}),
+			}
+
+			last_moved = true;
 		}
 
 		self.all.push(Target {
@@ -95,6 +88,19 @@ impl<const N: usize> Targets<N> {
 			lanes: lanes as u8,
 			is_halves,
 		});
+	}
+
+	/// Appends `values` into either the half-float or full-float pool and returns the new length.
+	fn append_values(&mut self, values: &[f32], is_halves: bool) -> usize {
+		if is_halves {
+			self.halves
+				.extend(values.iter().map(|value| f16::from_f32(*value)));
+
+			return self.halves.len();
+		}
+
+		self.floats.extend_from_slice(values);
+		self.floats.len()
 	}
 
 	/// How many targets there are.
@@ -131,8 +137,8 @@ impl<const N: usize> Targets<N> {
 				return;
 			}
 
-			let at = span.at as usize;
-			let numbers = at + (start - first) * lanes..at + (end - first) * lanes;
+			let offset = span.at as usize;
+			let numbers = offset + (start - first) * lanes..offset + (end - first) * lanes;
 
 			if !target.is_halves && lanes == N {
 				each(start, self.floats[numbers].as_chunks().0);
@@ -143,22 +149,23 @@ impl<const N: usize> Targets<N> {
 				.step_by(BLOCK * lanes)
 				.zip((start..end).step_by(BLOCK));
 
-			for (at, vertex) in blocks {
+			for (chunk_offset, vertex) in blocks {
 				let count = BLOCK.min(end - vertex);
 				let mut block = [[0.0; N]; BLOCK];
-				self.read(target, at, &mut block[..count]);
+				self.read(target, chunk_offset, &mut block[..count]);
 				each(vertex, &block[..count]);
 			}
 		}
 	}
 
-	/// Reads the numbers of some vertices in a row, which start at `at`.
-	fn read(&self, target: Target, at: usize, block: &mut [[f32; N]]) {
+	/// Reads the numbers of some vertices in a row, which start at `offset`.
+	fn read(&self, target: Target, offset: usize, block: &mut [[f32; N]]) {
 		let lanes = usize::from(target.lanes);
-		let numbers = at..at + block.len() * lanes;
+		let numbers = offset..offset + block.len() * lanes;
 
 		if lanes == N {
 			self.halves[numbers].convert_to_f32_slice(block.as_flattened_mut());
+
 			return;
 		}
 
@@ -227,6 +234,28 @@ mod tests {
 		values.map(|value| (value + 0.0).to_bits()).collect()
 	}
 
+	/// Checks that visiting `target` in chunks of `chunk_size` matches `deltas` bit for bit.
+	fn assert_chunks_match<const N: usize>(
+		targets: &Targets<N>,
+		index: usize,
+		deltas: &[[f32; N]],
+		chunk_size: usize,
+	) {
+		let mut parts = vec![[0.0; N]; deltas.len()];
+
+		for start in (0..deltas.len()).step_by(chunk_size) {
+			let among = start..(start + chunk_size).min(deltas.len());
+			let mut next = among.start;
+			targets.visit(index, among.clone(), |first, moved| {
+				assert!(first >= next && first + moved.len() <= among.end);
+				next = first + moved.len();
+				parts[first..next].copy_from_slice(moved);
+			});
+		}
+
+		assert_eq!(bits(&parts), bits(deltas), "target {index} by {chunk_size}");
+	}
+
 	/// What a target with these numbers, in spans of all lengths, comes back as.
 	fn assert_comes_back<const N: usize>(deltas: &[Vec<[f32; N]>]) -> Targets<N> {
 		let mut targets = Targets::<N>::default();
@@ -243,56 +272,62 @@ mod tests {
 
 			// The same in parts, which start and end within spans.
 			for size in [1, 7, 100] {
-				let mut parts = vec![[0.0; N]; deltas.len()];
-
-				for start in (0..deltas.len()).step_by(size) {
-					let among = start..(start + size).min(deltas.len());
-					let mut next = among.start;
-					targets.visit(index, among.clone(), |first, moved| {
-						assert!(first >= next && first + moved.len() <= among.end);
-						next = first + moved.len();
-						parts[first..next].copy_from_slice(moved);
-					});
-				}
-
-				assert_eq!(bits(&parts), bits(deltas), "target {index} by {size}");
+				assert_chunks_match(&targets, index, deltas, size);
 			}
 		}
 
 		targets
 	}
 
+	/// Returns one lane's delta for `sample_target`, using `-0.0` when inactive.
+	fn sample_lane(dice: &mut Dice, moves: bool, kind: usize, lane: usize, scale: f32) -> f32 {
+		const VALUE_RANGE: u32 = 2001;
+		let value = dice.roll(VALUE_RANGE) as f32 - 1000.0;
+		let is_there = moves && (kind.is_multiple_of(2) || lane < 3);
+
+		if is_there { value * scale } else { -0.0 }
+	}
+
+	/// Builds one synthetic morph target mixing half/float precision and 3/6 active lanes.
+	fn sample_target(dice: &mut Dice, kind: usize) -> Vec<[f32; 6]> {
+		const HALF_KINDS: usize = 6;
+		const FLOAT_SCALE: f32 = 0.001;
+		let toggle_period = [2, 9, 90][kind % 3];
+		let scale = if kind < HALF_KINDS {
+			1.0 / 1024.0
+		} else {
+			FLOAT_SCALE
+		};
+
+		let mut moves = false;
+
+		(0..500)
+			.map(|_| {
+				// Spans from one vertex to hundreds.
+				if dice.roll(toggle_period) == 0 {
+					moves = !moves;
+				}
+
+				std::array::from_fn(|lane| sample_lane(dice, moves, kind, lane, scale))
+			})
+			.collect()
+	}
+
+	/// Verifies round-trip fidelity across half/float, 3/6-lane, empty, and full targets.
 	#[test]
 	fn a_target_comes_back_as_it_was() {
+		const KIND_COUNT: usize = 12;
 		let mut dice = Dice::new(3);
-		let mut targets = Vec::new();
-
-		for kind in 0..12 {
-			let mut moves = false;
-			let deltas: Vec<[f32; 6]> = (0..500)
-				.map(|_| {
-					// Spans from one vertex to hundreds.
-					if dice.roll([2, 9, 90][kind % 3]) == 0 {
-						moves = !moves;
-					}
-
-					std::array::from_fn(|lane| {
-						let value = dice.roll(2001) as f32 - 1000.0;
-						let is_there = moves && (kind % 2 == 0 || lane < 3);
-						let scale = if kind < 6 { 1.0 / 1024.0 } else { 0.001 };
-						if is_there { value * scale } else { -0.0 }
-					})
-				})
-				.collect();
-			targets.push(deltas);
-		}
+		let mut targets: Vec<_> = (0..KIND_COUNT)
+			.map(|kind| sample_target(&mut dice, kind))
+			.collect();
 
 		// One that moves nothing, and one that moves it all.
 		targets.push(vec![[0.0; 6]; 500]);
 		targets.push(vec![[0.1; 6]; 500]);
 		let kept = assert_comes_back(&targets);
 
-		for (index, target) in kept.all.iter().enumerate().take(12) {
+		for (index, target) in kept.all.iter().enumerate().take(KIND_COUNT) {
 			assert_eq!(target.is_halves, index < 6, "target {index}");
 			assert_eq!(target.lanes, [6, 3][index % 2], "target {index}");
 		}
