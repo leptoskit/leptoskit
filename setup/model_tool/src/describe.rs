@@ -74,8 +74,9 @@ fn revolve() -> Value {
 		"limits": {
 			"trianglesPerLevel": MAX_TRIANGLES,
 			"visibilityTests": format!(
-				"{MAX_RAY_TESTS} for all levels of a recipe together. A level costs about \
-				 triangles squared times two; `check` gives the count and the seconds it means"
+				"{MAX_RAY_TESTS} for all levels of a recipe together. A level counts for about \
+				 triangles squared times two; `check` gives the count, and the seconds of one \
+				 core that the rays take"
 			),
 		},
 		"failures": [

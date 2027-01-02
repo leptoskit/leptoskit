@@ -1,6 +1,7 @@
 mod advice;
 mod bench;
 mod block;
+mod bvh;
 mod camera;
 mod cli;
 mod codec;

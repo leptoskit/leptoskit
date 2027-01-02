@@ -34,12 +34,13 @@ const RAMP: [usize; 2] = [kernel::RAMP_WIDTH; 2];
 const MAX_TEXTURE: usize = 4096;
 /// A recipe or lock file larger than this is not one that an agent wrote.
 const MAX_TEXT_BYTES: u64 = 4 << 20;
-/// Ray tests that one evaluation may ask of the visibility pass: about fourteen seconds
-/// of one core. A level at the triangle limit alone needs about half of this.
+/// Ray tests that one evaluation may ask of the visibility pass, counted as if each ray
+/// were held to every box. That is the most work there can be, whatever the shape. A level
+/// at the triangle limit alone needs about half of this.
 pub const MAX_RAY_TESTS: u64 = 2_000_000_000;
-/// A level of 21,840 triangles, counted as 954 million tests, took 6.7 to 6.8 seconds of
-/// one core of a 2.2 GHz Xeon that was busy with other work. An estimate is this rough.
-const RAY_TESTS_PER_SECOND: u64 = 140_000_000;
+/// What one core of a 2.3 GHz Xeon casts at 200,000 triangles, rounded down. Smaller levels
+/// go faster, so an estimate is rough and on the safe side.
+const RAYS_PER_SECOND: u64 = 3_000_000;
 /// Further failed checks that a failure carries along.
 const RELATED: usize = 2;
 /// The two kinds of step result that a store caches.
@@ -511,8 +512,8 @@ impl Project {
 		Err(Failure::new(
 			Code::LimitExceeded,
 			format!(
-				"the recipe asks for {total} visibility tests, about {} seconds of one core",
-				total / RAY_TESTS_PER_SECOND
+				"the recipe asks for {total} visibility tests, above the {MAX_RAY_TESTS} that one \
+				 evaluation may take"
 			),
 			next,
 		)
@@ -932,6 +933,8 @@ impl Plan<'_> {
 	pub fn estimate(&self) -> Result<Value> {
 		let loads = self.project.loads();
 		let tests: u64 = loads.iter().map(|load| load.tests).sum();
+		let points = loads.iter().map(|load| load.grid.points());
+		let rays = kernel::rays(points.sum());
 		let meshes: Vec<_> = loads
 			.iter()
 			.map(|load| {
@@ -962,7 +965,7 @@ impl Plan<'_> {
 			"work": {
 				"visibilityTests": tests,
 				"allowed": MAX_RAY_TESTS,
-				"estimatedSeconds": tests as f64 / RAY_TESTS_PER_SECOND as f64,
+				"estimatedSeconds": rays as f64 / RAYS_PER_SECOND as f64,
 			},
 		}))
 	}

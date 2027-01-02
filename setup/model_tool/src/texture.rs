@@ -101,35 +101,38 @@ impl Map {
 	/// reduction because the preceding average shortens them, and stay in signed float space
 	/// for the next. Any other map has its first level as it came: a byte that is decoded
 	/// and encoded again is the same byte.
-	pub fn levels(self, pixels: &[[u8; 3]], mut size: [usize; 2]) -> Vec<Level> {
+	pub fn levels(self, pixels: &[[u8; 3]], size: [usize; 2]) -> Vec<Level> {
 		let decoded: [f32; 256] = std::array::from_fn(|byte| self.decode(byte as u8));
-		let mut data: Vec<_> = pixels
-			.iter()
-			.map(|pixel| Vec3::from_array(pixel.map(|byte| decoded[usize::from(byte)])))
-			.collect();
-		let mut levels = Vec::new();
+		let decode = |pixel: &[u8; 3]| Vec3::from_array(pixel.map(|b| decoded[usize::from(b)]));
+		let mut data: Vec<_> = pixels.iter().map(decode).collect();
+		let mut levels = vec![if self == Self::Normal {
+			self.rounded(&mut data, size)
+		} else {
+			let pixels = pixels.iter().map(|&[r, g, b]| [r, g, b, 255]).collect();
+			Level { size, pixels }
+		}];
 
-		loop {
-			if self == Self::Normal {
-				for normal in &mut data {
-					*normal = normal.normalize();
-				}
-			}
-
-			let pixels = if levels.is_empty() && self != Self::Normal {
-				pixels.iter().map(|&[r, g, b]| [r, g, b, 255]).collect()
-			} else {
-				let each = data.par_iter().with_min_len(SHARE);
-				each.map(|&pixel| self.encode(pixel)).collect()
-			};
-			levels.push(Level { size, pixels });
-
-			if size[0] == 1 {
-				return levels;
-			}
-
+		while let Some(&Level { size, .. }) = levels.last().filter(|level| level.size[0] > 1) {
 			data = halve(&data, size[0]);
-			size = size.map(|side| (side / 2).max(1));
+			let size = size.map(|side| (side / 2).max(1));
+			levels.push(self.rounded(&mut data, size));
+		}
+
+		levels
+	}
+
+	fn rounded(self, data: &mut [Vec3], size: [usize; 2]) -> Level {
+		let each = data.par_iter_mut().with_min_len(SHARE);
+		let encode = |pixel: &mut Vec3| {
+			if self == Self::Normal {
+				*pixel = pixel.normalize();
+			}
+
+			self.encode(*pixel)
+		};
+		Level {
+			size,
+			pixels: each.map(encode).collect(),
 		}
 	}
 

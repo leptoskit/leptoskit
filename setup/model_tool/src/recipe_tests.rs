@@ -3314,6 +3314,7 @@ fn recipe_modules_name_no_asset() {
 		("block", include_str!("block.rs")),
 		("bc5", include_str!("block/bc5.rs")),
 		("bc7", include_str!("block/bc7.rs")),
+		("bvh", include_str!("bvh.rs")),
 		("camera", include_str!("camera.rs")),
 		("cli", include_str!("cli.rs")),
 		("codec", include_str!("codec.rs")),

@@ -10,6 +10,11 @@ use anyhow::{Context, Result, anyhow, ensure};
 use leptoskit_3d::Ktx2Image;
 use std::time::Instant;
 
+/// A byte that stands for a signed number is this many steps from none to one.
+const SIGNED: f64 = 127.5;
+/// What the channels that stay put hold in a block of two parts.
+const STILL: u8 = 30;
+
 /// Red, green and blue as a graphics card reads them, from 0 to 255 and not rounded.
 type Seen = Vec<[f64; 3]>;
 
@@ -69,7 +74,7 @@ fn seen_bc5(bytes: &[u8], [width, height]: [usize; 2]) -> Seen {
 	let at = |x: usize, y: usize| {
 		let [red, green] = &blocks[y / 4 * width.div_ceil(4) + x / 4];
 		let inside = y % 4 * 4 + x % 4;
-		let signed = [red[inside], green[inside]].map(|value| value / 127.5 - 1.);
+		let signed = [red[inside], green[inside]].map(|value| value / SIGNED - 1.);
 		let rest = 1. - signed[0] * signed[0] - signed[1] * signed[1];
 		[
 			red[inside],
@@ -98,7 +103,7 @@ fn decibels(squared: f64, count: usize) -> f64 {
 // mean of its square, in degrees.
 fn degrees(seen: &Seen, pixels: &[[u8; 4]]) -> f64 {
 	let unit = |vector: [f64; 3]| {
-		let signed = vector.map(|value| value / 127.5 - 1.);
+		let signed = vector.map(|value| value / SIGNED - 1.);
 		let length = signed.iter().map(|x| x * x).sum::<f64>().sqrt();
 		signed.map(|x| x / length)
 	};
@@ -206,11 +211,7 @@ fn a_decoder_cuts_a_block_where_the_encoder_does() -> Result<()> {
 	for (cut, second) in bc7::SECOND.iter().enumerate() {
 		let pixels = std::array::from_fn(|at| {
 			let along = 40 + 12 * at as u8;
-			if second >> at & 1 == 0 {
-				[along, 30, 30, 255]
-			} else {
-				[30, 200, along, 255]
-			}
+			[[along, STILL, STILL, 255], [STILL, 200, along, 255]][usize::from(second >> at & 1)]
 		});
 		let off = worst(&pixels)?;
 		assert!(off <= 16., "{off} in cut {cut}");

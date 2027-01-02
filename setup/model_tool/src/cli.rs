@@ -24,7 +24,7 @@ const USAGE: &str = "describe [TOPIC] | check RECIPE [--encoder direct|libktx] |
 	FILE|difference PART --camera FILE [--from REVISION] [--threshold N] [--clay]|turntable PART \
 	--camera FILE --views N [--clay] [--revision REVISION] | bench PARENT EDITED [--encoder direct|libktx] \
 	[--warmups N] [--repetitions N] | bench FOLDER PART --camera FILE [--clay] [--revision REVISION] [--warmups \
-	N] [--repetitions N]";
+	N] [--repetitions N] | bench visibility [--warmups N] [--repetitions N]";
 // Options that stand alone. Every other `--name` takes the word after it.
 const SWITCHES: [&str; 1] = ["clay"];
 
@@ -188,8 +188,18 @@ fn ask(mut words: Words) -> Result<Value> {
 	)
 }
 
-// Times an edit from one recipe to another or, when a camera is named, a picture.
+// Times an edit from one recipe to another or, when a camera is named, a picture. The one
+// word `visibility` times rays, which needs neither.
 fn time(mut words: Words) -> Result<Value> {
+	if words.plain.len() == 2 && words.plain[1] == "visibility" {
+		let turns = bench::Turns {
+			warmups: words.option("warmups")?.unwrap_or(1),
+			repetitions: words.option("repetitions")?.unwrap_or(bench::SKIES),
+		};
+		words.done(2)?;
+		return bench::sky(turns);
+	}
+
 	let first = words
 		.word(1, "a recipe, or the folder of an evaluation")?
 		.to_owned();
