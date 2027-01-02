@@ -1,6 +1,7 @@
 //! The recipe commands. Each prints one JSON object and exits 0, or 1 on a failure.
 use crate::{
 	bench,
+	codec::Choice,
 	describe::{self, Example},
 	evaluate,
 	failure::{Code, Failure, Result, envelope},
@@ -17,12 +18,12 @@ use std::{
 };
 
 const COMMANDS: [&str; 5] = ["describe", "check", "run", "query", "bench"];
-const USAGE: &str = "describe [TOPIC] | check RECIPE | run RECIPE --out FOLDER [--parent \
-	REVISION] | query FOLDER status|summary|budget|measure PART|changes [--from REVISION]|section \
+const USAGE: &str = "describe [TOPIC] | check RECIPE [--encoder direct|libktx] | run RECIPE --out FOLDER \
+	[--parent REVISION] [--encoder direct|libktx] | query FOLDER status|summary|budget|measure PART|changes [--from REVISION]|section \
 	PART --axis x|y|z --at-mm N|picture PART --camera FILE [--clay]|silhouette PART --camera \
 	FILE|difference PART --camera FILE [--from REVISION] [--threshold N] [--clay]|turntable PART \
-	--camera FILE --views N [--clay] [--revision REVISION] | bench PARENT EDITED [--warmups N] \
-	[--repetitions N] | bench FOLDER PART --camera FILE [--clay] [--revision REVISION] [--warmups \
+	--camera FILE --views N [--clay] [--revision REVISION] | bench PARENT EDITED [--encoder direct|libktx] \
+	[--warmups N] [--repetitions N] | bench FOLDER PART --camera FILE [--clay] [--revision REVISION] [--warmups \
 	N] [--repetitions N]";
 // Options that stand alone. Every other `--name` takes the word after it.
 const SWITCHES: [&str; 1] = ["clay"];
@@ -83,6 +84,10 @@ impl Words {
 			.parse()
 			.map_err(|_| usage(format!("`--{name} {text}` is not a valid value")))?;
 		Ok(Some(value))
+	}
+
+	fn encoder(&mut self) -> Result<Choice> {
+		Ok(self.option("encoder")?.unwrap_or_default())
 	}
 
 	fn switch(&mut self, name: &str) -> bool {
@@ -196,9 +201,10 @@ fn time(mut words: Words) -> Result<Value> {
 	let camera: Option<String> = words.option("camera")?;
 
 	let Some(camera) = camera else {
+		let choice = words.encoder()?;
 		words.done(3)?;
 
-		return bench::edit(Path::new(&first), Path::new(&second), turns);
+		return bench::edit(Path::new(&first), Path::new(&second), choice, turns);
 	};
 
 	let revision: Option<String> = words.option("revision")?;
@@ -225,15 +231,22 @@ fn dispatch(mut words: Words, examples: &[Example], fixed: &[&str]) -> Result<Va
 		}
 		"check" => {
 			let recipe = words.word(1, "a recipe file")?.to_owned();
+			let choice = words.encoder()?;
 			words.done(2)?;
-			evaluate::check(Path::new(&recipe))
+			evaluate::check(Path::new(&recipe), choice)
 		}
 		"run" => {
 			let recipe = words.word(1, "a recipe file")?.to_owned();
 			let out: String = words.required("out")?;
 			let parent: Option<String> = words.option("parent")?;
+			let choice = words.encoder()?;
 			words.done(2)?;
-			evaluate::run(Path::new(&recipe), Path::new(&out), parent.as_deref())
+			evaluate::run(
+				Path::new(&recipe),
+				Path::new(&out),
+				parent.as_deref(),
+				choice,
+			)
 		}
 		"query" => ask(words),
 		"bench" => time(words),

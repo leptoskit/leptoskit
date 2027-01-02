@@ -14,6 +14,7 @@ glam = { workspace = true, features = ["f64"] }
 leptoskit_3d = { workspace = true, features = ["renderer"] }
 libm = "=0.2.16"
 png.workspace = true
+rayon.workspace = true
 serde = { workspace = true, features = ["derive"] }
 # Numbers must read the same in every build, so the exact parser is named here and not
 # left to whatever another workspace member happens to switch on.
@@ -28,6 +29,8 @@ rustix = { workspace = true, features = ["fs"] }
 [dev-dependencies]
 # The game's own way to draw a still, which pictures are proved against.
 leptoskit_game.workspace = true
+# A decoder that shares no code with the encoder it is held against.
+texture2ddecoder.workspace = true
 
 [lints]
 workspace = true

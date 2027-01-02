@@ -1,5 +1,6 @@
 mod advice;
 mod bench;
+mod block;
 mod camera;
 mod cli;
 mod codec;
@@ -9,6 +10,7 @@ mod evaluate;
 mod failure;
 mod glb;
 mod kernel;
+mod ktx2;
 mod package;
 mod picture;
 #[cfg(test)]
@@ -193,7 +195,6 @@ mod tests {
 	}
 
 	#[test]
-	#[ignore = "requires KTX-Software 4.4.2 on PATH"]
 	fn identical_checked_files() -> Result<()> {
 		let root = tempfile::tempdir()?;
 		let first = root.path().join("a");

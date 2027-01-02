@@ -6,6 +6,7 @@
 //! the design's targets name, and in fresh processes, which is what a query costs.
 use crate::{
 	camera::Camera,
+	codec::Choice,
 	evaluate::{self, Revision},
 	failure::{Code, Failure, Result},
 	picture::{Resident, STEPS, Subject},
@@ -90,13 +91,15 @@ fn child(args: &[&OsStr], what: &str, next: &str) -> Result<(Value, Duration)> {
 	Ok((reply, elapsed))
 }
 
-fn evaluate(recipe: &Path, store: &Path) -> Result<(Value, Duration)> {
+fn evaluate(recipe: &Path, store: &Path, choice: Choice) -> Result<(Value, Duration)> {
 	child(
 		&[
 			"run".as_ref(),
 			recipe.as_os_str(),
 			"--out".as_ref(),
 			store.as_os_str(),
+			"--encoder".as_ref(),
+			choice.name().as_ref(),
 		],
 		&format!("evaluating {}", recipe.display()),
 		"make `run` succeed on both recipes first; `measured` holds the child's reply",
@@ -144,7 +147,7 @@ fn heaviest(seen: Option<u64>, reply: &Value) -> Option<u64> {
 }
 
 /// Evaluates `parent` once, then times `edited` from fresh copies of that store.
-pub fn edit(parent: &Path, edited: &Path, turns: Turns) -> Result<Value> {
+pub fn edit(parent: &Path, edited: &Path, choice: Choice, turns: Turns) -> Result<Value> {
 	turns.check()?;
 	let Turns {
 		warmups,
@@ -154,7 +157,7 @@ pub fn edit(parent: &Path, edited: &Path, turns: Turns) -> Result<Value> {
 	let scratch = tempfile::tempdir()
 		.map_err(|error| Failure::io("create", Path::new("a scratch folder"), &error))?;
 	let snapshot = scratch.path().join("parent");
-	let (before, _) = evaluate(parent, &snapshot)?;
+	let (before, _) = evaluate(parent, &snapshot, choice)?;
 	let mut samples = Vec::with_capacity(repetitions);
 	let mut peak_kib = None;
 	let mut encoders = 0;
@@ -163,7 +166,7 @@ pub fn edit(parent: &Path, edited: &Path, turns: Turns) -> Result<Value> {
 	for turn in 0..warmups + repetitions {
 		let store = scratch.path().join(format!("turn-{turn}"));
 		copy(&snapshot, &store).map_err(|error| Failure::io("copy to", &store, &error))?;
-		let (reply, elapsed) = evaluate(edited, &store)?;
+		let (reply, elapsed) = evaluate(edited, &store, choice)?;
 		fs::remove_dir_all(&store).map_err(|error| Failure::io("remove", &store, &error))?;
 
 		if reply["revision"] == before["revision"] || reply["rebuilt"] == json!([]) {
@@ -189,6 +192,7 @@ pub fn edit(parent: &Path, edited: &Path, turns: Turns) -> Result<Value> {
 		 changed, reload and check every file, publish the revision"
 	);
 	report["peakRssKiB"] = json!(peak_kib);
+	report["encoder"] = json!(choice.name());
 	report["encoderProcesses"] = json!(encoders);
 	report["rebuilt"] = last["rebuilt"].clone();
 	report["reused"] = last["reused"].clone();

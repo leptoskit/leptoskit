@@ -3,7 +3,7 @@
 //! Nothing that a reader can reach changes unless every check passed.
 use crate::{
 	advice,
-	codec::{self, Codec, Program, Remembered},
+	codec::{self, Choice, Codec, Encoder, Remembered},
 	digest::sha256,
 	failure::{Code, Failure, Result},
 	kernel,
@@ -97,7 +97,7 @@ pub struct Project {
 pub struct Plan<'a> {
 	project: &'a Project,
 	pub parts: Vec<Resolved<'a>>,
-	encoder: Option<&'a Program>,
+	encoder: Option<&'a Encoder>,
 	pins: Pins,
 	/// The key of every result, by name. A changed key is a changed result.
 	pub results: BTreeMap<String, String>,
@@ -530,22 +530,22 @@ impl Project {
 		steps.any(|step| matches!(step.op, Op::Texture(_)))
 	}
 
-	/// The encoder this recipe needs, found and pinned. None for a recipe without
-	/// textures, which evaluates on a machine that has no encoder.
-	pub fn encoder(&self) -> Result<Option<Program>> {
-		self.textured().then(Program::find).transpose()
+	/// The chosen encoder, found and named. None for a recipe without textures, which
+	/// needs none.
+	pub fn encoder(&self, choice: Choice) -> Result<Option<Encoder>> {
+		self.textured().then(|| Encoder::of(choice)).transpose()
 	}
 
-	// As `encoder`, for a run into a store. The digest of the program is most of the
-	// time of a small edit, so the store notes it with what the filesystem said about
-	// the file, and it is taken again only when that no longer holds.
-	fn recalled(&self, writer: &Writer) -> Result<Option<Program>> {
-		if !self.textured() {
-			return Ok(None);
+	// As `encoder`, for a run into a store. The digest of a program is most of the time of
+	// a small edit, so the store notes it with what the filesystem said about the file, and
+	// it is taken again only when that no longer holds.
+	fn recalled(&self, choice: Choice, writer: &Writer) -> Result<Option<Encoder>> {
+		if choice == Choice::Direct || !self.textured() {
+			return self.encoder(choice);
 		}
 
 		let noted: Option<Remembered> = writer.encoder()?;
-		let (program, now) = Program::recall(noted.as_ref())?;
+		let (encoder, now) = Encoder::recall(noted.as_ref())?;
 
 		if let Some(now) = &now
 			&& noted.as_ref() != Some(now)
@@ -553,7 +553,7 @@ impl Project {
 			writer.set_encoder(now)?;
 		}
 
-		Ok(Some(program))
+		Ok(Some(encoder))
 	}
 
 	/// The width and height of a texture step, from its lock entry or its kind.
@@ -567,7 +567,7 @@ impl Project {
 			Some(pixels) => json!(pixels.input),
 			None => json!({"ramp": RAMP}),
 		};
-		let map = encoder(texture.encoding);
+		let map = map(texture.encoding);
 		Ok(key(&json!([
 			"texture",
 			pin,
@@ -579,15 +579,15 @@ impl Project {
 	}
 
 	/// Names every result and the revision by everything that decides their bytes.
-	pub fn plan<'a>(&'a self, encoder: Option<&'a Program>) -> Result<Plan<'a>> {
+	pub fn plan<'a>(&'a self, encoder: Option<&'a Encoder>) -> Result<Plan<'a>> {
 		self.plan_with(encoder, pins::CURRENT)
 	}
 
 	/// The same, under pins other than the ones this build was compiled with.
-	pub fn plan_with<'a>(&'a self, encoder: Option<&'a Program>, pins: Pins) -> Result<Plan<'a>> {
+	pub fn plan_with<'a>(&'a self, encoder: Option<&'a Encoder>, pins: Pins) -> Result<Plan<'a>> {
 		let codec = || {
 			encoder
-				.map(|program| &program.codec)
+				.map(|encoder| &encoder.codec)
 				.ok_or_else(codec::missing)
 		};
 		let mut results = BTreeMap::new();
@@ -681,7 +681,8 @@ impl Work {
 	}
 }
 
-pub fn encoder(encoding: Encoding) -> Map {
+/// What a texture step is to the encoders.
+pub fn map(encoding: Encoding) -> Map {
 	match encoding {
 		Encoding::Colour => Map::Colour,
 		Encoding::Normal => Map::Normal,
@@ -778,31 +779,31 @@ impl Plan<'_> {
 		&self,
 		id: &str,
 		texture: &Texture,
-		program: &Program,
+		encoder: &Encoder,
 		writer: &Writer,
 	) -> Result<Vec<u8>> {
-		let refuse = |error: String| {
-			Failure::new(
-				Code::CodecFailed,
-				format!("step `{id}` could not encode `{}`: {error}", texture.file),
-				format!(
-					"check that {} is the `ktx` of KTX-Software; what it said is in the message",
-					program.path.display()
-				),
-			)
-			.step(id)
+		let map = map(texture.encoding);
+		let size = self.project.texture_size(texture)?;
+		let pixels = self.project.pixels(texture)?;
+		let refuse = |error: anyhow::Error, next: String| {
+			let message = format!("step `{id}` could not encode `{}`: {error:#}", texture.file);
+			Failure::new(Code::CodecFailed, message, next).step(id)
+		};
+		let Some(program) = &encoder.program else {
+			let next = "this is a mistake in the tool; `--encoder libktx` does without that part";
+			return map
+				.direct(&pixels, size)
+				.map_err(|error| refuse(error, next.to_owned()));
 		};
 		let scratch = writer.stage()?;
-		encoder(texture.encoding)
-			.write_as(
-				&program.path,
-				scratch.path(),
-				&texture.file,
-				self.project.texture_size(texture)?,
-				&self.project.pixels(texture)?,
-			)
-			.map_err(|error| refuse(format!("{error:#}")))?;
-		read(&scratch.path().join(&texture.file))
+		map.with_program(program, scratch.path(), &pixels, size)
+			.map_err(|error| {
+				let next = format!(
+					"check that {} is the `ktx` of KTX-Software; what it said is in the message",
+					program.display()
+				);
+				refuse(error, next)
+			})
 	}
 
 	// Build into `stage` only. The cache takes a result once the step that made it
@@ -818,17 +819,17 @@ impl Plan<'_> {
 			let Op::Texture(texture) = &step.op else {
 				continue;
 			};
-			let program = self.encoder.ok_or_else(codec::missing)?;
+			let encoder = self.encoder.ok_or_else(codec::missing)?;
 			let pin = self.pins.texture;
-			let key = self.project.texture_key(pin, texture, &program.codec)?;
+			let key = self.project.texture_key(pin, texture, &encoder.codec)?;
 			let cached = writer.cached(IMAGE, &key)?;
 			work.note(step.id.clone(), cached.is_some());
 			let bytes = if let Some(bytes) = cached {
 				bytes
 			} else {
 				// One to build the Basis file, one to transcode, one to validate.
-				work.children += 3;
-				let bytes = self.encode(&step.id, texture, program, writer)?;
+				work.children += if encoder.program.is_some() { 3 } else { 0 };
+				let bytes = self.encode(&step.id, texture, encoder, writer)?;
 				writer.cache(IMAGE, &key, &bytes)?;
 				bytes
 			};
@@ -916,7 +917,7 @@ impl Plan<'_> {
 					.map(|(name, version)| (name.to_owned(), version))
 					.into(),
 			},
-			codec: self.encoder.map(|program| program.codec.clone()),
+			codec: self.encoder.map(|encoder| encoder.codec.clone()),
 			recipe: self.project.recipe.to_value(),
 			inputs: inputs
 				.map(|(name, pixels)| (name.clone(), pixels.input.clone()))
@@ -1070,9 +1071,9 @@ impl Revision {
 }
 
 /// Validates a recipe and its inputs and says what evaluating it would build.
-pub fn check(recipe: &Path) -> Result<Value> {
+pub fn check(recipe: &Path, choice: Choice) -> Result<Value> {
 	let project = Project::load(recipe)?;
-	let encoder = project.encoder()?;
+	let encoder = project.encoder(choice)?;
 	project.plan(encoder.as_ref())?.estimate()
 }
 
@@ -1082,10 +1083,10 @@ pub fn check(recipe: &Path) -> Result<Value> {
 ///
 /// With `parent`, the evaluation publishes only if `head` still names that revision,
 /// so an edit made from a revision that another edit has replaced is told so.
-pub fn run(recipe: &Path, folder: &Path, parent: Option<&str>) -> Result<Value> {
+pub fn run(recipe: &Path, folder: &Path, parent: Option<&str>, choice: Choice) -> Result<Value> {
 	let store = Store::create(folder)?;
 	let writer = store.lock()?;
-	let outcome = transact(recipe, &writer, parent);
+	let outcome = transact(recipe, &writer, parent, choice);
 	writer.set_last_run(&crate::failure::envelope(&outcome))?;
 	outcome
 }
@@ -1109,10 +1110,10 @@ fn moved(store: &Path, parent: &str, head: Option<&str>) -> Failure {
 	.allowed(parent)
 }
 
-fn transact(recipe: &Path, writer: &Writer, parent: Option<&str>) -> Result<Value> {
+fn transact(recipe: &Path, writer: &Writer, parent: Option<&str>, choice: Choice) -> Result<Value> {
 	writer.sweep()?;
 	let project = Project::load(recipe)?;
-	let encoder = project.recalled(writer)?;
+	let encoder = project.recalled(choice, writer)?;
 	project.evaluate(encoder.as_ref(), pins::CURRENT, writer, parent)
 }
 
@@ -1121,7 +1122,7 @@ impl Project {
 	/// that changed since `load` stops it before any of its pixels are encoded.
 	pub fn evaluate(
 		&self,
-		encoder: Option<&Program>,
+		encoder: Option<&Encoder>,
 		pins: Pins,
 		writer: &Writer,
 		parent: Option<&str>,

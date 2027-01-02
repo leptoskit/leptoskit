@@ -104,14 +104,16 @@ fn texture() -> Value {
 			\"height\": N}}}. rgb8 is rows of red, green, blue bytes from the top left, \
 			a power of two a side, at least as wide as tall. The file must be a regular file \
 			of exactly width * height * 3 bytes",
-		"encoder": "the first `ktx` on PATH, tested with KTX-Software 4.4.2. The digest of \
-			that program and the options it is given are part of every texture's name, so \
-			another encoder or another setting is another revision. `summary` shows it as \
-			`codec`",
+		"encoder": "the one in this tool, which needs no other program. `--encoder libktx` on \
+			`check`, `run` and `bench` takes the first `ktx` on PATH instead, to compare the \
+			two; it is tested with KTX-Software 4.4.2. What an encoder writes, or the digest \
+			of its program, is part of every texture's name, so another encoder is another \
+			revision. `summary` shows it as `codec`",
 		"failures": [
 			"invalid-input: a file is missing, leaves the folder, is not a regular file, has \
 			 another length than declared, or no longer has its digest",
-			"codec-failed: no `ktx` is on PATH, or it refused the pixels; the message quotes it",
+			"codec-failed: `--encoder libktx` finds no `ktx` on PATH, or that program refused \
+			 the pixels; the message quotes it",
 		],
 	})
 }
