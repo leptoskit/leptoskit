@@ -380,6 +380,14 @@ impl Editor {
 		match action {
 			Action::Undo => self.history(session, false),
 			Action::Redo => self.history(session, true),
+			Action::MoveToStart => {
+				let start = position::start_selection(session.doc.document());
+				self.select(session, start)
+			}
+			Action::MoveToEnd => {
+				let end = position::end_selection(session.doc.document());
+				self.select(session, end)
+			}
 			#[cfg(feature = "ink")]
 			Action::InsertDrawing => {
 				let ink = session.ink().ok_or(CanvistError::Missing("ink"))?;

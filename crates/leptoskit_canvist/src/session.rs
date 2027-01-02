@@ -23,6 +23,8 @@ use canvist_headless::canvist_core::BaseKeymap;
 use canvist_headless::canvist_core::Platform;
 use canvist_headless::canvist_core::UndoInputRule;
 use canvist_headless::canvist_core::Update;
+use canvist_headless::canvist_core::position;
+use canvist_headless::canvist_model::Selection;
 
 use crate::CanvistError;
 use crate::Change;
@@ -51,6 +53,8 @@ struct Handles {
 pub(crate) enum Action {
 	Undo,
 	Redo,
+	MoveToStart,
+	MoveToEnd,
 	#[cfg(feature = "ink")]
 	InsertDrawing,
 }
@@ -122,6 +126,12 @@ impl Session {
 	/// nothing.
 	pub(crate) fn act(&mut self, action: Action) -> Result<Option<Change>, CanvistError> {
 		let applied = match action {
+			Action::MoveToStart => {
+				return self.select(position::start_selection(self.doc.document()));
+			}
+			Action::MoveToEnd => {
+				return self.select(position::end_selection(self.doc.document()));
+			}
 			Action::Undo => self.doc.undo(),
 			Action::Redo => self.doc.redo(),
 			#[cfg(feature = "ink")]
@@ -134,6 +144,20 @@ impl Session {
 		.map_err(|error| engine_error(&error))?;
 
 		Ok(applied.then(|| self.changed(true, true)))
+	}
+
+	/// Select `selection`, which must be in this document. `None` when it is
+	/// what was selected already.
+	fn select(&mut self, selection: Selection) -> Result<Option<Change>, CanvistError> {
+		if self.doc.selection() == selection {
+			return Ok(None);
+		}
+
+		self.doc
+			.select(selection)
+			.map_err(|error| engine_error(&error))?;
+
+		Ok(Some(self.changed(false, true)))
 	}
 
 	/// Replace the document with `input` read as `format`. The undo history
