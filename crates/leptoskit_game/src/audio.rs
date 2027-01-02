@@ -1,13 +1,61 @@
 //! Pure-Rust 3D spatial audio mixer with inverse-distance clamped rolloff,
 //! azimuthal equal-power & ITD/ILD pseudo-HRTF stereo panning, Doppler pitch
-//! shifting, and soft-clip headroom limiting.
+//! shifting, physical material impact synthesis, heard-position tracking,
+//! click-free pause/resume, and optional live device / Web Audio output.
 //!
-//! Renders interleaved stereo `f32` PCM buffers cleanly consumable by any native
-//! or web audio output stream (or headless deterministic tests).
+//! Renders interleaved stereo `f32` PCM buffers deterministically in offscreen
+//! mode with zero extra dependencies. Enabling the opt-in `audio` feature adds
+//! pure-Rust MP3 / Ogg Vorbis decoding (`symphonia`) and live output (`cpal` on
+//! desktop, Web Audio `AudioContext` when paired with `web`).
+
+#[cfg(feature = "audio")]
+mod codec;
+mod error;
+mod impact;
+#[cfg(feature = "audio")]
+mod output;
+#[cfg(all(
+	feature = "audio",
+	not(target_arch = "wasm32"),
+	not(target_env = "ohos")
+))]
+mod output_desktop;
+#[cfg(all(feature = "audio", target_arch = "wasm32", feature = "web"))]
+mod output_web;
+#[cfg(feature = "audio")]
+mod realtime;
+mod spatial;
 
 use std::f32::consts::TAU;
+use std::sync::Arc;
+use std::time::Duration;
 
+#[cfg(feature = "audio")]
+pub use codec::MAX_DECODED_SAMPLES;
+pub use error::AudioError;
 use glam::Vec3;
+use impact::ImpactBank;
+pub use impact::ImpactMaterial;
+pub use impact::ImpactStrength;
+pub use impact::ImpactVoiceId;
+pub use impact::MaterialAcousticProfile;
+pub use impact::synthesize_impact;
+pub use impact::synthesize_impact_profiles;
+#[cfg(feature = "audio")]
+pub use output::AudioOutput;
+#[cfg(feature = "audio")]
+pub use output::AudioOutputPlugin;
+#[cfg(feature = "audio")]
+pub use realtime::MAX_OUTPUT_VOICES;
+#[cfg(feature = "audio")]
+pub use realtime::OutputVoiceId;
+pub use spatial::AudioListener;
+pub(crate) use spatial::MixContext;
+pub use spatial::SpatialAudioSource;
+pub use spatial::SpatialGain;
+pub use spatial::compute_spatial_gain;
+use spatial::mix_single_source;
+use spatial::step_pause_envelope;
 
 use crate::ecs::Entity;
 use crate::ecs::GameApp;
@@ -20,6 +68,16 @@ use crate::world::World;
 
 /// Speed of sound in air at sea level (m/s), used for Doppler pitch shift.
 pub const SPEED_OF_SOUND: f32 = 343.0;
+/// Click-free pause/resume ramp duration (8 ms — well below the 100 ms budget).
+pub const PAUSE_FADE_SECS: f32 = 0.008;
+/// Fixed-capacity one-shot impact voice pool inside [`AudioMixer`].
+const MAX_ONE_SHOT_VOICES: usize = 64;
+const DEFAULT_SAMPLE_RATE: u32 = 48_000;
+const MIN_SAMPLE_RATE: u32 = 8_000;
+const MIN_AUDIBLE_IMPACT_STRENGTH: f32 = 1.0e-3;
+const XORSHIFT_A: u32 = 13;
+const XORSHIFT_B: u32 = 17;
+const XORSHIFT_C: u32 = 5;
 
 /// Handle to a decoded [`AudioClip`] stored in [`AudioMixer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -39,25 +97,46 @@ impl AudioClip {
 	#[must_use]
 	pub fn new(sample_rate: u32, samples: Vec<f32>) -> Self {
 		Self {
-			sample_rate: sample_rate.max(8_000),
+			sample_rate: sample_rate.max(MIN_SAMPLE_RATE),
 			samples,
 		}
+	}
+
+	/// Number of mono samples in this clip.
+	#[inline]
+	#[must_use]
+	pub fn len(&self) -> usize {
+		self.samples.len()
+	}
+
+	/// Returns `true` when this clip holds zero samples.
+	#[inline]
+	#[must_use]
+	pub fn is_empty(&self) -> bool {
+		self.samples.is_empty()
+	}
+
+	/// Clip duration in seconds.
+	#[inline]
+	#[must_use]
+	pub fn duration_secs(&self) -> f64 {
+		self.samples.len() as f64 / f64::from(self.sample_rate.max(1))
 	}
 
 	/// Generates a pure sine-wave tone (useful for UI chimes, lasers, and tests).
 	#[must_use]
 	pub fn sine(freq_hz: f32, duration_secs: f32, sample_rate: u32) -> Self {
-		let sr = sample_rate.max(8_000);
-		let count = ((duration_secs.max(0.0) * sr as f32).round() as usize).max(1);
+		let clamped_rate = sample_rate.max(MIN_SAMPLE_RATE);
+		let count = ((duration_secs.max(0.0) * clamped_rate as f32).round() as usize).max(1);
 		let mut samples = Vec::with_capacity(count);
 
-		for i in 0..count {
-			let phase = TAU * freq_hz * (i as f32 / sr as f32);
+		for index in 0..count {
+			let phase = TAU * freq_hz * (index as f32 / clamped_rate as f32);
 			samples.push(phase.sin());
 		}
 
 		Self {
-			sample_rate: sr,
+			sample_rate: clamped_rate,
 			samples,
 		}
 	}
@@ -65,29 +144,49 @@ impl AudioClip {
 	/// Generates a deterministic pseudo-random white noise clip (impacts, wind, footsteps).
 	#[must_use]
 	pub fn white_noise(duration_secs: f32, sample_rate: u32, seed: u32) -> Self {
-		let sr = sample_rate.max(8_000);
-		let count = ((duration_secs.max(0.0) * sr as f32).round() as usize).max(1);
+		let clamped_rate = sample_rate.max(MIN_SAMPLE_RATE);
+		let count = ((duration_secs.max(0.0) * clamped_rate as f32).round() as usize).max(1);
 		let mut state = seed.max(1);
 		let mut samples = Vec::with_capacity(count);
 
 		for _ in 0..count {
-			state ^= state << 13;
-			state ^= state >> 17;
-			state ^= state << 5;
+			state ^= state << XORSHIFT_A;
+			state ^= state >> XORSHIFT_B;
+			state ^= state << XORSHIFT_C;
 
 			let norm = (state as f32 / u32::MAX as f32) * 2.0 - 1.0;
 			samples.push(norm);
 		}
 
 		Self {
-			sample_rate: sr,
+			sample_rate: clamped_rate,
 			samples,
 		}
 	}
 
+	/// Decodes MP3 bytes into a normalized mono `f32` clip (downmixing stereo
+	/// cleanly and preserving sample rate).
+	#[cfg(feature = "audio")]
+	pub fn from_mp3(bytes: &[u8]) -> Result<Self, AudioError> {
+		codec::decode_mp3(bytes)
+	}
+
+	/// Decodes Ogg Vorbis bytes into a normalized mono `f32` clip (downmixing
+	/// stereo cleanly and preserving sample rate).
+	#[cfg(feature = "audio")]
+	pub fn from_ogg(bytes: &[u8]) -> Result<Self, AudioError> {
+		codec::decode_ogg(bytes)
+	}
+
+	/// Auto-detects and decodes MP3 or Ogg Vorbis bytes into a mono `f32` clip.
+	#[cfg(feature = "audio")]
+	pub fn decode(bytes: &[u8]) -> Result<Self, AudioError> {
+		codec::decode_auto(bytes)
+	}
+
 	/// Linearly interpolated mono sample at fractional sample index `cursor`.
 	#[inline]
-	fn sample_linear(&self, cursor: f64, looping: bool) -> f32 {
+	pub(crate) fn sample_linear(&self, cursor: f64, looping: bool) -> f32 {
 		let len = self.samples.len();
 
 		if len == 0 {
@@ -112,189 +211,6 @@ impl AudioClip {
 	}
 }
 
-/// Active 3D audio listener (typically attached to the player camera entity).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AudioListener {
-	/// World-space position in meters.
-	pub position: Vec3,
-	/// Unit forward look direction (`-Z` default).
-	pub forward: Vec3,
-	/// Unit up direction (`+Y` default).
-	pub up: Vec3,
-	/// World-space velocity (m/s) for Doppler calculations.
-	pub velocity: Vec3,
-}
-
-impl Default for AudioListener {
-	fn default() -> Self {
-		Self {
-			position: Vec3::ZERO,
-			forward: Vec3::NEG_Z,
-			up: Vec3::Y,
-			velocity: Vec3::ZERO,
-		}
-	}
-}
-
-/// Spatialized or 2D audio emitter component.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SpatialAudioSource {
-	/// Clip stored in [`AudioMixer`].
-	pub clip: AudioClipId,
-	/// World-space position (synced automatically from `GlobalTransform` / `Transform3d`).
-	pub position: Vec3,
-	/// World-space velocity (m/s) for Doppler pitch shift.
-	pub velocity: Vec3,
-	/// Linear volume multiplier (`1.0` nominal).
-	pub gain: f32,
-	/// Base playback speed / pitch ratio (`1.0` nominal).
-	pub pitch: f32,
-	/// Distance at which gain is full (`1.0`) before rolloff begins.
-	pub ref_distance: f32,
-	/// Maximum audible clamping distance.
-	pub max_distance: f32,
-	/// Inverse-distance rolloff steepness (`1.0` realistic air attenuation).
-	pub rolloff: f32,
-	/// Doppler effect strength (`1.0` physical, `0.0` disabled).
-	pub doppler_factor: f32,
-	/// Whether playback loops seamlessly.
-	pub looping: bool,
-	/// Whether the voice is actively playing.
-	pub playing: bool,
-	/// `true` for 3D spatial attenuation/panning/Doppler, `false` for 2D UI/music.
-	pub spatial: bool,
-	/// Current fractional sample cursor in the clip.
-	pub cursor: f64,
-}
-
-impl SpatialAudioSource {
-	/// Creates a playing 3D spatial source at the origin.
-	#[must_use]
-	pub const fn new(clip: AudioClipId) -> Self {
-		Self {
-			clip,
-			position: Vec3::ZERO,
-			velocity: Vec3::ZERO,
-			gain: 1.0,
-			pitch: 1.0,
-			ref_distance: 1.0,
-			max_distance: 50.0,
-			rolloff: 1.0,
-			doppler_factor: 1.0,
-			looping: false,
-			playing: true,
-			spatial: true,
-			cursor: 0.0,
-		}
-	}
-
-	/// Creates a non-spatial 2D sound (UI sound effect or background music).
-	#[must_use]
-	pub const fn ambient_2d(clip: AudioClipId) -> Self {
-		let mut src = Self::new(clip);
-		src.spatial = false;
-		src
-	}
-
-	/// Enables seamless looping.
-	#[must_use]
-	pub const fn looping(mut self, enabled: bool) -> Self {
-		self.looping = enabled;
-		self
-	}
-}
-
-/// Computed per-voice spatialization parameters (exposed for inspection & tests).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SpatialGain {
-	/// Left ear linear gain.
-	pub left_gain: f32,
-	/// Right ear linear gain.
-	pub right_gain: f32,
-	/// Interaural time delay for the left ear in samples (`>= 0.0`).
-	pub left_delay_samples: f64,
-	/// Interaural time delay for the right ear in samples (`>= 0.0`).
-	pub right_delay_samples: f64,
-	/// Effective playback pitch multiplier including Doppler shift.
-	pub effective_pitch: f32,
-}
-
-/// Evaluates inverse-distance rolloff, ITD/ILD pseudo-HRTF stereo gains, and
-/// Doppler shift for `source` relative to `listener`.
-#[must_use]
-pub fn compute_spatial_gain(
-	listener: &AudioListener,
-	source: &SpatialAudioSource,
-	output_sample_rate: u32,
-) -> SpatialGain {
-	let base_gain = source.gain.max(0.0);
-	let base_pitch = source.pitch.clamp(0.1, 4.0);
-
-	if !source.spatial {
-		return SpatialGain {
-			left_gain: base_gain,
-			right_gain: base_gain,
-			left_delay_samples: 0.0,
-			right_delay_samples: 0.0,
-			effective_pitch: base_pitch,
-		};
-	}
-
-	let to_source = source.position - listener.position;
-	let raw_dist = to_source.length();
-	let ref_d = source.ref_distance.max(0.05);
-	let max_d = source.max_distance.max(ref_d);
-	let clamped_d = raw_dist.clamp(ref_d, max_d);
-	let rolloff = source.rolloff.max(0.0);
-	let attenuation = ref_d / (ref_d + rolloff * (clamped_d - ref_d));
-
-	// Listener right axis from forward × up.
-	let fwd = listener.forward.normalize_or(Vec3::NEG_Z);
-	let up = listener.up.normalize_or(Vec3::Y);
-	let right = fwd.cross(up).normalize_or(Vec3::X);
-
-	let dir = if raw_dist > 1.0e-5 {
-		to_source / raw_dist
-	} else {
-		fwd
-	};
-
-	// pan ∈ [-1.0 (full left), +1.0 (full right)].
-	let pan = dir.dot(right).clamp(-1.0, 1.0);
-	// Equal-power law + mild ILD head-shadow attenuation on contralateral ear.
-	let angle = (pan + 1.0) * 0.25 * std::f32::consts::PI;
-	let left_ild = angle.cos() * (1.0 - 0.25 * pan.max(0.0));
-	let right_ild = angle.sin() * (1.0 - 0.25 * (-pan).max(0.0));
-
-	// Woodworth-style ITD across an average 0.215m head (~0.63ms max delay).
-	let max_itd_secs = 0.215 / SPEED_OF_SOUND;
-	let itd_samples = f64::from(pan.abs() * max_itd_secs * output_sample_rate as f32);
-	let (left_delay_samples, right_delay_samples) = if pan >= 0.0 {
-		(itd_samples, 0.0)
-	} else {
-		(0.0, itd_samples)
-	};
-
-	// Doppler shift: f' = f * (c + v_listener_toward_src) / (c + v_src_away_from_listener).
-	let mut doppler = 1.0_f32;
-
-	if source.doppler_factor > 0.0 && raw_dist > 1.0e-5 {
-		let vl = listener.velocity.dot(dir) * source.doppler_factor;
-		let vs = source.velocity.dot(dir) * source.doppler_factor;
-		let num = (SPEED_OF_SOUND + vl).clamp(50.0, SPEED_OF_SOUND * 2.0);
-		let den = (SPEED_OF_SOUND + vs).clamp(50.0, SPEED_OF_SOUND * 2.0);
-		doppler = (num / den).clamp(0.5, 2.0);
-	}
-
-	SpatialGain {
-		left_gain: base_gain * attenuation * left_ild,
-		right_gain: base_gain * attenuation * right_ild,
-		left_delay_samples,
-		right_delay_samples,
-		effective_pitch: (base_pitch * doppler).clamp(0.1, 4.0),
-	}
-}
-
 /// Real-time pure-Rust 3D stereo audio mixer resource stored in [`World`].
 #[derive(Debug, Clone)]
 pub struct AudioMixer {
@@ -304,12 +220,26 @@ pub struct AudioMixer {
 	pub master_gain: f32,
 	/// Active listener state.
 	pub listener: AudioListener,
-	clips: Vec<AudioClip>,
+	clips: Vec<Arc<AudioClip>>,
+	impacts: ImpactBank,
+	one_shots: [Option<SpatialAudioSource>; MAX_ONE_SHOT_VOICES],
+	next_one_shot_slot: usize,
+	next_impact_id: u32,
+	#[cfg(feature = "audio")]
+	pending_live_impacts: [Option<SpatialAudioSource>; MAX_ONE_SHOT_VOICES],
+	#[cfg(feature = "audio")]
+	pending_live_len: usize,
+	output_latency_frames: u32,
+	paused: bool,
+	master_pause_env: f32,
+	last_master: [f32; 2],
+	scratch_entities: Vec<Entity>,
+	scratch_sources: Vec<SpatialAudioSource>,
 }
 
 impl Default for AudioMixer {
 	fn default() -> Self {
-		Self::new(48_000)
+		Self::new(DEFAULT_SAMPLE_RATE)
 	}
 }
 
@@ -318,31 +248,274 @@ impl AudioMixer {
 	#[must_use]
 	pub fn new(sample_rate: u32) -> Self {
 		Self {
-			sample_rate: sample_rate.max(8_000),
+			sample_rate: sample_rate.max(MIN_SAMPLE_RATE),
 			master_gain: 1.0,
 			listener: AudioListener::default(),
 			clips: Vec::new(),
+			impacts: ImpactBank::default(),
+			one_shots: [None; MAX_ONE_SHOT_VOICES],
+			next_one_shot_slot: 0,
+			next_impact_id: 1,
+			#[cfg(feature = "audio")]
+			pending_live_impacts: [None; MAX_ONE_SHOT_VOICES],
+			#[cfg(feature = "audio")]
+			pending_live_len: 0,
+			output_latency_frames: 0,
+			paused: false,
+			master_pause_env: 1.0,
+			last_master: [0.0; 2],
+			scratch_entities: Vec::new(),
+			scratch_sources: Vec::new(),
 		}
 	}
 
 	/// Registers a decoded [`AudioClip`] and returns its [`AudioClipId`].
 	pub fn add_clip(&mut self, clip: AudioClip) -> AudioClipId {
 		let id = AudioClipId(self.clips.len() as u32);
-		self.clips.push(clip);
+		self.clips.push(Arc::new(clip));
 		id
 	}
 
 	/// Borrows a clip by ID.
 	#[must_use]
 	pub fn clip(&self, id: AudioClipId) -> Option<&AudioClip> {
-		self.clips.get(id.0 as usize)
+		self.clips.get(id.0 as usize).map(Arc::as_ref)
+	}
+
+	#[cfg(feature = "audio")]
+	pub(crate) fn clip_count(&self) -> usize {
+		self.clips.len()
+	}
+
+	#[cfg(feature = "audio")]
+	pub(crate) fn clip_arc(&self, id: AudioClipId) -> Option<Arc<AudioClip>> {
+		self.clips.get(id.0 as usize).map(Arc::clone)
+	}
+
+	/// Configures the simulated or measured output latency in frames used for
+	/// heard-position tracking (defaults to `0` for offscreen mixing).
+	pub fn set_output_latency_frames(&mut self, frames: u32) {
+		self.output_latency_frames = frames;
+	}
+
+	/// Current output latency in frames used for heard-position tracking.
+	#[inline]
+	#[must_use]
+	pub const fn output_latency_frames(&self) -> u32 {
+		self.output_latency_frames
+	}
+
+	/// Current output latency as a [`Duration`].
+	#[must_use]
+	pub fn output_latency(&self) -> Duration {
+		Duration::from_secs_f64(f64::from(self.output_latency_frames) / f64::from(self.sample_rate))
+	}
+
+	/// Pauses the master bus (freezes cursors and fades output to silence
+	/// within [`PAUSE_FADE_SECS`]).
+	pub fn pause(&mut self) {
+		self.paused = true;
+	}
+
+	/// Resumes the master bus cleanly from the exact paused position.
+	pub fn resume(&mut self) {
+		self.paused = false;
+	}
+
+	/// Pauses or resumes the master bus.
+	pub fn set_paused(&mut self, paused: bool) {
+		self.paused = paused;
+	}
+
+	/// Whether the master bus is currently paused.
+	#[inline]
+	#[must_use]
+	pub const fn is_paused(&self) -> bool {
+		self.paused
+	}
+
+	/// `true` once master pause fade-out has reached exact silence.
+	#[inline]
+	#[must_use]
+	pub fn is_silenced(&self) -> bool {
+		self.paused && self.master_pause_env <= 0.0
+	}
+
+	/// Returns the active acoustic profile for `material`.
+	#[must_use]
+	pub const fn material_profile(&self, material: ImpactMaterial) -> MaterialAcousticProfile {
+		self.impacts.profile(material)
+	}
+
+	/// Customizes the acoustic profile for `material` (invalidating only cached
+	/// impact clips involving `material`).
+	pub fn set_material_profile(
+		&mut self,
+		material: ImpactMaterial,
+		profile: MaterialAcousticProfile,
+	) {
+		self.impacts.set_profile(material, profile);
+	}
+
+	/// Pre-synthesizes every built-in material pair and strength tier so
+	/// gameplay impacts never allocate on the heap.
+	pub fn prewarm_impacts(&mut self) {
+		for (index, &mat_a) in ImpactMaterial::ALL.iter().enumerate() {
+			for &mat_b in &ImpactMaterial::ALL[index..] {
+				self.prewarm_impact_pair(mat_a, mat_b);
+			}
+		}
+	}
+
+	/// Pre-synthesizes all strength tiers for one colliding material pair.
+	pub fn prewarm_impact_pair(&mut self, material_a: ImpactMaterial, material_b: ImpactMaterial) {
+		for bucket in 0..ImpactBank::strength_buckets() {
+			let _ = self.resolve_impact_clip(material_a, material_b, bucket);
+		}
+	}
+
+	/// Returns a spatialized [`SpatialAudioSource`] at `world_pos` backed by a
+	/// cached synthesized impact clip for `(material_a, material_b, strength)`.
+	///
+	/// Allocates zero heap bytes once `(material_a, material_b)` is cached.
+	pub fn impact_source(
+		&mut self,
+		material_a: ImpactMaterial,
+		material_b: ImpactMaterial,
+		strength: impl Into<ImpactStrength>,
+		world_pos: Vec3,
+	) -> SpatialAudioSource {
+		let level = strength.into().level();
+		let (bucket, gain_adjust) = ImpactBank::bucket_and_gain(level);
+		let clip_id = self.resolve_impact_clip(material_a, material_b, bucket);
+		let mut source = SpatialAudioSource::new(clip_id)
+			.at(world_pos)
+			.with_gain(gain_adjust);
+
+		if level < MIN_AUDIBLE_IMPACT_STRENGTH {
+			source.playing = false;
+			source.gain = 0.0;
+		}
+
+		source
+	}
+
+	/// One-call physical material impact API: plays a spatialized impact sound
+	/// for `material_a` meeting `material_b` at `strength` and `world_pos`.
+	///
+	/// Queues the voice into a fixed-capacity internal one-shot pool (zero heap
+	/// churn in steady state) and forwards it to live [`AudioOutput`] when
+	/// active.
+	pub fn play_impact(
+		&mut self,
+		material_a: ImpactMaterial,
+		material_b: ImpactMaterial,
+		strength: impl Into<ImpactStrength>,
+		world_pos: Vec3,
+	) -> ImpactVoiceId {
+		let source = self.impact_source(material_a, material_b, strength, world_pos);
+		let id = ImpactVoiceId(self.next_impact_id);
+		self.next_impact_id = self.next_impact_id.wrapping_add(1).max(1);
+
+		if !source.playing {
+			return id;
+		}
+
+		let slot = self.allocate_one_shot_slot();
+		self.one_shots[slot] = Some(source);
+
+		#[cfg(feature = "audio")]
+		if self.pending_live_len < MAX_ONE_SHOT_VOICES {
+			self.pending_live_impacts[self.pending_live_len] = Some(source);
+			self.pending_live_len += 1;
+		}
+
+		id
+	}
+
+	/// Number of one-shot impact voices currently playing in this mixer.
+	#[must_use]
+	pub fn active_impact_count(&self) -> usize {
+		self.one_shots
+			.iter()
+			.filter(|slot| slot.is_some_and(|src| src.playing))
+			.count()
+	}
+
+	fn resolve_impact_clip(
+		&mut self,
+		first: ImpactMaterial,
+		second: ImpactMaterial,
+		bucket: usize,
+	) -> AudioClipId {
+		let sample_rate = self.sample_rate;
+		let clips = &mut self.clips;
+		self.impacts
+			.get_or_synthesize(first, second, bucket, sample_rate, |clip| {
+				let id = AudioClipId(clips.len() as u32);
+				clips.push(Arc::new(clip));
+				id
+			})
+	}
+
+	fn allocate_one_shot_slot(&mut self) -> usize {
+		for offset in 0..MAX_ONE_SHOT_VOICES {
+			let idx = (self.next_one_shot_slot + offset) % MAX_ONE_SHOT_VOICES;
+
+			if self.one_shots[idx].is_none_or(|src| !src.playing) {
+				self.next_one_shot_slot = (idx + 1) % MAX_ONE_SHOT_VOICES;
+
+				return idx;
+			}
+		}
+
+		let stolen = self.next_one_shot_slot;
+		self.next_one_shot_slot = (stolen + 1) % MAX_ONE_SHOT_VOICES;
+		stolen
+	}
+
+	#[cfg(feature = "audio")]
+	pub(crate) fn drain_pending_live_impacts(&mut self, out: &mut Vec<SpatialAudioSource>) {
+		for slot in &mut self.pending_live_impacts[..self.pending_live_len] {
+			if let Some(source) = slot.take() {
+				out.push(source);
+			}
+		}
+
+		self.pending_live_len = 0;
 	}
 
 	/// Mixes `sources` into `out_interleaved_stereo` (`[L0, R0, L1, R1, ...]`),
 	/// advancing each playing source's sample cursor and applying a soft-clip
 	/// `tanh` limiter on the master bus.
+	///
+	/// Strictly deterministic: identical inputs produce identical samples every
+	/// run.
 	pub fn mix_stereo(
 		&self,
+		sources: &mut [SpatialAudioSource],
+		out_interleaved_stereo: &mut [f32],
+	) {
+		out_interleaved_stereo.fill(0.0);
+		let frames = out_interleaved_stereo.len() / 2;
+
+		if frames == 0 || self.paused {
+			return;
+		}
+
+		self.mix_source_slice(sources, out_interleaved_stereo, frames);
+		let master = self.master_gain.max(0.0);
+
+		for sample in out_interleaved_stereo.iter_mut() {
+			*sample = (*sample * master).tanh();
+		}
+	}
+
+	/// Mixes `sources` AND any active one-shot impact voices queued via
+	/// [`Self::play_impact`] into `out_interleaved_stereo` with stateful
+	/// click-free master pause/resume ramping and zero heap allocations.
+	pub fn mix_active_stereo(
+		&mut self,
 		sources: &mut [SpatialAudioSource],
 		out_interleaved_stereo: &mut [f32],
 	) {
@@ -353,66 +526,96 @@ impl AudioMixer {
 			return;
 		}
 
-		let out_sr = f64::from(self.sample_rate);
+		let fade_step = 1.0 / (PAUSE_FADE_SECS * self.sample_rate as f32).max(1.0);
+
+		if self.paused {
+			self.render_master_pause(out_interleaved_stereo, frames, fade_step);
+			return;
+		}
+
+		self.mix_source_slice(sources, out_interleaved_stereo, frames);
+		self.mix_one_shot_pool(out_interleaved_stereo, frames);
+		self.apply_master_limiter(out_interleaved_stereo, frames, fade_step);
+	}
+
+	/// Mixes only this mixer's active one-shot impact voices into
+	/// `out_interleaved_stereo` with zero heap allocations.
+	pub fn mix_impacts_stereo(&mut self, out_interleaved_stereo: &mut [f32]) {
+		self.mix_active_stereo(&mut [], out_interleaved_stereo);
+	}
+
+	fn render_master_pause(
+		&mut self,
+		out_interleaved_stereo: &mut [f32],
+		frames: usize,
+		fade_step: f32,
+	) {
+		for pair in out_interleaved_stereo[..frames * 2].as_chunks_mut::<2>().0 {
+			let env = step_pause_envelope(&mut self.master_pause_env, true, fade_step);
+			pair[0] = self.last_master[0] * env;
+			pair[1] = self.last_master[1] * env;
+		}
+
+		if self.master_pause_env <= 0.0 {
+			self.last_master = [0.0; 2];
+		}
+	}
+
+	fn apply_master_limiter(
+		&mut self,
+		out_interleaved_stereo: &mut [f32],
+		frames: usize,
+		fade_step: f32,
+	) {
+		let master = self.master_gain.max(0.0);
+
+		for pair in out_interleaved_stereo[..frames * 2].as_chunks_mut::<2>().0 {
+			let env = step_pause_envelope(&mut self.master_pause_env, false, fade_step);
+			let gain = master * env;
+			pair[0] = (pair[0] * gain).tanh();
+			pair[1] = (pair[1] * gain).tanh();
+			self.last_master = *pair;
+		}
+	}
+
+	fn mix_source_slice(
+		&self,
+		sources: &mut [SpatialAudioSource],
+		out_interleaved_stereo: &mut [f32],
+		frames: usize,
+	) {
+		let ctx = MixContext {
+			listener: &self.listener,
+			output_sample_rate: self.sample_rate,
+			latency_frames: self.output_latency_frames,
+		};
 
 		for src in sources.iter_mut() {
-			if !src.playing {
-				continue;
+			if let Some(clip) = self.clip(src.clip) {
+				mix_single_source(ctx, clip, src, out_interleaved_stereo, frames);
 			}
+		}
+	}
 
-			let Some(clip) = self.clip(src.clip) else {
+	fn mix_one_shot_pool(&mut self, out_interleaved_stereo: &mut [f32], frames: usize) {
+		let ctx = MixContext {
+			listener: &self.listener,
+			output_sample_rate: self.sample_rate,
+			latency_frames: self.output_latency_frames,
+		};
+
+		for slot in &mut self.one_shots {
+			let Some(src) = slot.as_mut() else {
 				continue;
 			};
 
-			if clip.samples.is_empty() {
-				continue;
+			if let Some(clip) = self.clips.get(src.clip.0 as usize).map(Arc::as_ref) {
+				mix_single_source(ctx, clip, src, out_interleaved_stereo, frames);
 			}
 
-			let spatial = compute_spatial_gain(&self.listener, src, self.sample_rate);
-
-			let step = (f64::from(clip.sample_rate) / out_sr) * f64::from(spatial.effective_pitch);
-			let clip_len = clip.samples.len() as f64;
-
-			for frame in 0..frames {
-				let pos_l = src.cursor - spatial.left_delay_samples * step;
-				let pos_r = src.cursor - spatial.right_delay_samples * step;
-
-				let sample_l = if pos_l >= 0.0 {
-					clip.sample_linear(pos_l, src.looping)
-				} else if src.looping {
-					clip.sample_linear(pos_l.rem_euclid(clip_len), true)
-				} else {
-					0.0
-				};
-				let sample_r = if pos_r >= 0.0 {
-					clip.sample_linear(pos_r, src.looping)
-				} else if src.looping {
-					clip.sample_linear(pos_r.rem_euclid(clip_len), true)
-				} else {
-					0.0
-				};
-
-				out_interleaved_stereo[frame * 2] += sample_l * spatial.left_gain;
-				out_interleaved_stereo[frame * 2 + 1] += sample_r * spatial.right_gain;
-
-				src.cursor += step;
-
-				if src.cursor >= clip_len {
-					if src.looping {
-						src.cursor = src.cursor.rem_euclid(clip_len);
-					} else {
-						src.playing = false;
-						break;
-					}
-				}
+			if !src.playing {
+				*slot = None;
 			}
-		}
-
-		// Master gain + smooth soft-clip limiter.
-		let master = self.master_gain.max(0.0);
-
-		for sample in out_interleaved_stereo.iter_mut() {
-			*sample = (*sample * master).tanh();
 		}
 	}
 
@@ -435,15 +638,67 @@ impl AudioMixer {
 			}
 		}
 	}
+
+	/// Allocation-free steady-state world mix: reuses internal scratch buffers
+	/// and mixes both ECS [`SpatialAudioSource`]s and queued one-shot impacts.
+	pub fn mix_world_into(&mut self, world: &mut World, out_interleaved_stereo: &mut [f32]) {
+		self.scratch_entities.clear();
+		self.scratch_sources.clear();
+
+		let entities = &mut self.scratch_entities;
+		let sources = &mut self.scratch_sources;
+		world.for_each_read::<(Entity, &SpatialAudioSource)>(|(entity, src)| {
+			if src.playing {
+				entities.push(entity);
+				sources.push(*src);
+			}
+		});
+
+		let mut local_sources = std::mem::take(&mut self.scratch_sources);
+		self.mix_active_stereo(&mut local_sources, out_interleaved_stereo);
+		self.scratch_sources = local_sources;
+
+		for (&entity, &updated) in self.scratch_entities.iter().zip(&self.scratch_sources) {
+			if let Some(src) = world.get_component_mut::<SpatialAudioSource>(entity) {
+				*src = updated;
+			}
+		}
+	}
+}
+
+/// One-call helper that plays a spatialized physical material impact in `world`
+/// (creating the [`AudioMixer`] resource automatically if absent).
+pub fn play_impact(
+	world: &mut World,
+	material_a: ImpactMaterial,
+	material_b: ImpactMaterial,
+	strength: impl Into<ImpactStrength>,
+	world_pos: Vec3,
+) -> ImpactVoiceId {
+	world
+		.get_or_insert_default::<AudioMixer>()
+		.play_impact(material_a, material_b, strength, world_pos)
 }
 
 /// Syncs [`AudioListener`] and [`SpatialAudioSource`] world positions from
-/// [`GlobalTransform`] (or [`Transform3d`]) every frame.
+/// [`GlobalTransform`] (or [`Transform3d`]) every frame, and forwards updates
+/// to [`AudioOutput`] when active.
 pub fn sync_spatial_audio(world: &mut World) {
-	// Sync listener from any entity holding AudioListener.
+	sync_listener_transform(world);
+	sync_source_transforms(world);
+
+	#[cfg(feature = "audio")]
+	if let Some(mut output) = world.remove_resource::<AudioOutput>() {
+		output.sync_world(world);
+		world.insert(output);
+	}
+}
+
+fn sync_listener_transform(world: &mut World) {
 	let mut listener_update: Option<AudioListener> = None;
 	world.for_each_read::<(Entity, &AudioListener)>(|(entity, listener)| {
 		let mut next = *listener;
+
 		if let Some(gtf) = world.get_component::<GlobalTransform>(entity) {
 			next.position = gtf.translation();
 			next.forward = gtf.forward();
@@ -461,8 +716,9 @@ pub fn sync_spatial_audio(world: &mut World) {
 	{
 		mixer.listener = listener;
 	}
+}
 
-	// Sync spatial sources from their entity transform.
+fn sync_source_transforms(world: &mut World) {
 	let mut updates: Vec<(Entity, Vec3)> = Vec::new();
 	world.for_each_read::<(Entity, &SpatialAudioSource)>(|(entity, _)| {
 		if let Some(gtf) = world.get_component::<GlobalTransform>(entity) {
@@ -498,15 +754,22 @@ impl GamePlugin for AudioPlugin {
 mod tests {
 	use super::*;
 
+	const TEST_RATE: u32 = 48_000;
+	const TEST_TONE_HZ: f32 = 440.0;
+	const TEST_DURATION_SECS: f32 = 0.5;
+	const TEST_BLOCK_FRAMES: usize = 512;
+	const APPROACH_SPEED_MPS: f32 = -34.3;
+	const MIN_ITD_SAMPLES: f64 = 10.0;
+	const MIN_APPROACH_PITCH: f32 = 1.08;
+
 	#[test]
 	fn spatial_panning_attenuation_itd_and_doppler_match_physics() {
-		let mut mixer = AudioMixer::new(48_000);
-		let tone = mixer.add_clip(AudioClip::sine(440.0, 0.5, 48_000));
+		let mut mixer = AudioMixer::new(TEST_RATE);
+		let tone = mixer.add_clip(AudioClip::sine(TEST_TONE_HZ, TEST_DURATION_SECS, TEST_RATE));
 
-		// Source placed to the listener's right (+X) and moving toward the listener (-X).
 		let mut src_right = SpatialAudioSource::new(tone).looping(true);
 		src_right.position = Vec3::new(4.0, 0.0, 0.0);
-		src_right.velocity = Vec3::new(-34.3, 0.0, 0.0);
+		src_right.velocity = Vec3::new(APPROACH_SPEED_MPS, 0.0, 0.0);
 
 		let gain = compute_spatial_gain(&mixer.listener, &src_right, mixer.sample_rate);
 		assert!(
@@ -514,33 +777,33 @@ mod tests {
 			"right ear must be significantly louder for +X source: {gain:?}"
 		);
 		assert!(
-			gain.left_delay_samples > 10.0 && gain.right_delay_samples == 0.0,
+			gain.left_delay_samples > MIN_ITD_SAMPLES && gain.right_delay_samples == 0.0,
 			"contralateral left ear must receive ITD delay: {gain:?}"
 		);
 		assert!(
-			gain.effective_pitch > 1.08,
+			gain.effective_pitch > MIN_APPROACH_PITCH,
 			"approaching source must Doppler-shift higher: {gain:?}"
 		);
 
-		let mut stereo = vec![0.0_f32; 512 * 2];
+		let mut stereo = vec![0.0_f32; TEST_BLOCK_FRAMES * 2];
 		mixer.mix_stereo(std::slice::from_mut(&mut src_right), &mut stereo);
-		let rms_l: f32 = stereo
+		let rms_left: f32 = stereo
 			.as_chunks::<2>()
 			.0
 			.iter()
-			.map(|f| f[0] * f[0])
+			.map(|pair| pair[0] * pair[0])
 			.sum::<f32>()
 			.sqrt();
-		let rms_r: f32 = stereo
+		let rms_right: f32 = stereo
 			.as_chunks::<2>()
 			.0
 			.iter()
-			.map(|f| f[1] * f[1])
+			.map(|pair| pair[1] * pair[1])
 			.sum::<f32>()
 			.sqrt();
 		assert!(
-			rms_r > rms_l * 2.0,
-			"mixed right channel RMS ({rms_r}) must exceed left ({rms_l})"
+			rms_right > rms_left * 2.0,
+			"mixed right channel RMS ({rms_right}) must exceed left ({rms_left})"
 		);
 	}
 }
