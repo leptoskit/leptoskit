@@ -382,5 +382,5 @@ impl Tree {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "host"))]
 mod tests;

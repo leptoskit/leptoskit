@@ -79,26 +79,31 @@ impl Failure {
 		)
 	}
 
+	#[must_use]
 	pub fn step(mut self, id: &str) -> Self {
 		self.0.step = Some(id.to_owned());
 		self
 	}
 
+	#[must_use]
 	pub fn field(mut self, field: impl Into<String>) -> Self {
 		self.0.field = Some(field.into());
 		self
 	}
 
+	#[must_use]
 	pub fn measured(mut self, value: impl Into<Value>) -> Self {
 		self.0.measured = Some(value.into());
 		self
 	}
 
+	#[must_use]
 	pub fn allowed(mut self, value: impl Into<Value>) -> Self {
 		self.0.allowed = Some(value.into());
 		self
 	}
 
+	#[must_use]
 	pub fn related(mut self, others: impl IntoIterator<Item = Self>) -> Self {
 		self.0
 			.related

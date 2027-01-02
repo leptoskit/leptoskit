@@ -4,7 +4,35 @@
 //!
 //! <https://registry.khronos.org/KTX/specs/2.0/ktxspec.v2.html>
 use crate::block;
-use leptoskit_3d::{Ktx2Format, ktx2::KTX2_MAGIC};
+use anyhow::{Result, ensure};
+
+/// KTX2 12-byte file identifier magic.
+pub const MAGIC: [u8; 12] = [
+	0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A,
+];
+
+/// GPU block formats written by the portable direct encoder, keyed by Vulkan `VkFormat`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+	Bc5RgUnorm = 141,
+	Bc7RgbaUnorm = 145,
+	Bc7RgbaUnormSrgb = 146,
+}
+
+impl Format {
+	pub const fn vk_format(self) -> u32 {
+		self as u32
+	}
+
+	#[cfg(feature = "host")]
+	pub const fn into_3d(self) -> leptoskit_3d::Ktx2Format {
+		match self {
+			Self::Bc5RgUnorm => leptoskit_3d::Ktx2Format::Bc5RgUnorm,
+			Self::Bc7RgbaUnorm => leptoskit_3d::Ktx2Format::Bc7RgbaUnorm,
+			Self::Bc7RgbaUnormSrgb => leptoskit_3d::Ktx2Format::Bc7RgbaUnormSrgb,
+		}
+	}
+}
 
 /// Named in every file, so it changes only with the bytes that the encoder writes.
 const WRITER: &[u8] = b"KTXwriter\0leptoskit_model_tool direct 1\0";
@@ -30,12 +58,12 @@ struct Description {
 }
 
 impl Description {
-	fn of(format: Ktx2Format) -> Self {
+	fn of(format: Format) -> Self {
 		let (model, samples) = match format {
-			Ktx2Format::Bc5RgUnorm => (MODEL_BC5, 2),
-			_ => (MODEL_BC7, 1),
+			Format::Bc5RgUnorm => (MODEL_BC5, 2),
+			Format::Bc7RgbaUnorm | Format::Bc7RgbaUnormSrgb => (MODEL_BC7, 1),
 		};
-		let transfer = if format == Ktx2Format::Bc7RgbaUnormSrgb {
+		let transfer = if format == Format::Bc7RgbaUnormSrgb {
 			TRANSFER_SRGB
 		} else {
 			TRANSFER_LINEAR
@@ -73,7 +101,7 @@ impl Description {
 }
 
 /// A file of `format` from the blocks of each level, the largest level first.
-pub fn write(format: Ktx2Format, [width, height]: [usize; 2], levels: &[Vec<u8>]) -> Vec<u8> {
+pub fn write(format: Format, [width, height]: [usize; 2], levels: &[Vec<u8>]) -> Vec<u8> {
 	let description = Description::of(format).bytes();
 	let described_at = HEADER_BYTES + levels.len() * LEVEL_BYTES;
 	let named_at = described_at + description.len();
@@ -91,7 +119,7 @@ pub fn write(format: Ktx2Format, [width, height]: [usize; 2], levels: &[Vec<u8>]
 	}
 
 	let mut bytes = Vec::with_capacity(at);
-	bytes.extend(KTX2_MAGIC);
+	bytes.extend(MAGIC);
 
 	for number in [
 		format.vk_format(),
@@ -129,4 +157,59 @@ pub fn write(format: Ktx2Format, [width, height]: [usize; 2], levels: &[Vec<u8>]
 	}
 
 	bytes
+}
+
+/// Validates a KTX2 header and mip level table without host dependencies.
+pub fn check(file: &[u8], format: Format, [width, height]: [usize; 2]) -> Result<()> {
+	let expected_levels = width.ilog2() as usize + 1;
+	ensure!(
+		file.len() >= HEADER_BYTES + expected_levels * LEVEL_BYTES && file.starts_with(&MAGIC),
+		"invalid KTX2 header"
+	);
+	let word = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap_or([0; 4]));
+	let long = |at: usize| u64::from_le_bytes(file[at..at + 8].try_into().unwrap_or([0; 8]));
+	ensure!(
+		word(12) == format.vk_format()
+			&& word(20) as usize == width
+			&& word(24) as usize == height
+			&& word(40) as usize == expected_levels
+			&& word(44) == 0,
+		"the encoder wrote another texture than it was asked for"
+	);
+
+	for mip in 0..expected_levels {
+		let entry = HEADER_BYTES + mip * LEVEL_BYTES;
+		let offset = long(entry) as usize;
+		let length = long(entry + 8) as usize;
+		let mip_w = (width >> mip).max(1);
+		let mip_h = (height >> mip).max(1);
+		let expected = mip_w.div_ceil(block::SIDE) * mip_h.div_ceil(block::SIDE) * block::BYTES;
+		ensure!(
+			length == expected
+				&& offset
+					.checked_add(length)
+					.is_some_and(|end| end <= file.len()),
+			"invalid KTX2 mip level {mip}"
+		);
+	}
+
+	Ok(())
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn portable_format_codes_match_game_loader() {
+		assert_eq!(MAGIC, leptoskit_3d::ktx2::KTX2_MAGIC);
+
+		for format in [
+			Format::Bc5RgUnorm,
+			Format::Bc7RgbaUnorm,
+			Format::Bc7RgbaUnormSrgb,
+		] {
+			assert_eq!(format.vk_format(), format.into_3d().vk_format());
+		}
+	}
 }

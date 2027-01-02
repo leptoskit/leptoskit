@@ -3555,6 +3555,7 @@ fn recipe_modules_name_no_asset() {
 		("store", include_str!("store.rs")),
 		("strict", include_str!("strict.rs")),
 		("studio", include_str!("studio.rs")),
+		("verify", include_str!("verify.rs")),
 	] {
 		let text = source.to_lowercase();
 		let used: BTreeSet<_> = text.split(|c: char| !c.is_ascii_alphanumeric()).collect();

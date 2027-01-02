@@ -7,28 +7,57 @@ publish = false
 rust-version.workspace = true
 description = "Private CPU model recipes, queries, beach stone export and game-renderer experiment."
 
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "leptoskit_model_tool"
+path = "src/main.rs"
+required-features = ["host"]
+
+[[example]]
+name = "wasm_repro"
+path = "examples/wasm_repro.rs"
+
+[features]
+default = ["host"]
+# Host CLI, store, parallel execution, game-loader checks, renderer preview, and
+# the Wasmtime host that replays the portable kernel in Wasm32. Disable default
+# features to compile the portable deterministic kernel for `wasm32-unknown-unknown`.
+host = [
+	"dep:crc32fast",
+	"dep:leptoskit_3d",
+	"dep:png",
+	"dep:rayon",
+	"dep:ring",
+	"dep:tempfile",
+	"dep:wasmtime",
+]
+
 [dependencies]
 anyhow.workspace = true
 bevy_mikktspace = { version = "=1.0.0", default-features = false, features = ["std"] }
-crc32fast.workspace = true
+crc32fast = { workspace = true, optional = true }
 glam = { workspace = true, features = ["f64"] }
-leptoskit_3d = { workspace = true, features = ["renderer"] }
+leptoskit_3d = { workspace = true, features = ["renderer"], optional = true }
 libm = "=0.2.16"
-png.workspace = true
-rayon.workspace = true
-ring.workspace = true
+png = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
+ring = { workspace = true, optional = true }
 rustc-hash.workspace = true
 serde = { workspace = true, features = ["derive"] }
 # Numbers must read the same in every build, so the exact parser is named here and not
 # left to whatever another workspace member happens to switch on.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 serde_path_to_error.workspace = true
-tempfile.workspace = true
+sha2.workspace = true
+tempfile = { workspace = true, optional = true }
+wasmtime = { workspace = true, optional = true, features = ["runtime", "cranelift", "std"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"] }
 
-[dev-dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # The game's own way to draw a still, which pictures are proved against.
 leptoskit_game.workspace = true
 # A decoder that shares no code with the encoder it is held against.

@@ -7,9 +7,10 @@
 //! time, which a compiler turns into vector instructions without being told.
 pub mod bc5;
 pub mod bc7;
-#[cfg(test)]
+#[cfg(all(test, feature = "host"))]
 mod tests;
 
+#[cfg(feature = "host")]
 use rayon::prelude::*;
 
 /// Pixels along one side of a block.
@@ -76,13 +77,23 @@ pub fn level(
 ) -> Vec<u8> {
 	let [columns, rows] = size.map(|side| side.div_ceil(SIDE));
 	let mut bytes = vec![0; columns * rows * BYTES];
+	let write_row = |(row, line): (usize, &mut [u8])| {
+		for (column, out) in line.as_chunks_mut::<BYTES>().0.iter_mut().enumerate() {
+			*out = encode(&block(pixels, size, [column * SIDE, row * SIDE]));
+		}
+	};
+
+	#[cfg(feature = "host")]
 	bytes
 		.par_chunks_exact_mut(columns * BYTES)
 		.enumerate()
-		.for_each(|(row, line)| {
-			for (column, out) in line.as_chunks_mut::<BYTES>().0.iter_mut().enumerate() {
-				*out = encode(&block(pixels, size, [column * SIDE, row * SIDE]));
-			}
-		});
+		.for_each(write_row);
+
+	#[cfg(not(feature = "host"))]
+	bytes
+		.chunks_exact_mut(columns * BYTES)
+		.enumerate()
+		.for_each(write_row);
+
 	bytes
 }

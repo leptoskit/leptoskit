@@ -7,7 +7,7 @@ use crate::{
 	failure::{Code, Failure, Result, envelope},
 	picture,
 	query::{self, Query, Shot},
-	serve,
+	repro, serve,
 	session::Session,
 	store::Store,
 };
@@ -20,7 +20,15 @@ use std::{
 	str::FromStr,
 };
 
-const COMMANDS: [&str; 6] = ["describe", "check", "run", "query", "bench", SERVE];
+const COMMANDS: [&str; 7] = [
+	"describe",
+	"check",
+	"run",
+	"query",
+	"bench",
+	"reproducibility",
+	SERVE,
+];
 const SERVE: &str = "serve";
 const USAGE: &str = "describe [TOPIC] | check RECIPE [--encoder direct|libktx] | run RECIPE --out FOLDER \
 	[--parent REVISION] [--encoder direct|libktx] | query FOLDER status|summary|budget|measure PART|changes [--from REVISION]|section \
@@ -28,7 +36,7 @@ const USAGE: &str = "describe [TOPIC] | check RECIPE [--encoder direct|libktx] |
 	FILE|difference PART --camera FILE [--from REVISION] [--threshold N] [--clay]|turntable PART \
 	--camera FILE --views N [--clay] [--revision REVISION] | bench PARENT EDITED [--encoder direct|libktx] \
 	[--warmups N] [--repetitions N] | bench FOLDER PART --camera FILE [--clay] [--revision REVISION] [--warmups \
-	N] [--repetitions N] | bench visibility [--warmups N] [--repetitions N] | serve";
+	N] [--repetitions N] | bench visibility [--warmups N] [--repetitions N] | reproducibility [--wasm FILE] | serve";
 // Options that stand alone. Every other `--name` takes the word after it.
 const SWITCHES: [&str; 1] = ["clay"];
 
@@ -270,6 +278,11 @@ fn dispatch(
 		}
 		"query" => ask(words, session),
 		"bench" => time(words),
+		"reproducibility" => {
+			let wasm: Option<String> = words.option("wasm")?;
+			words.done(1)?;
+			repro::host::command(wasm.as_deref().map(Path::new))
+		}
 		SERVE => Err(usage("`serve` takes no other word; it reads its requests")),
 		other => {
 			let known: Vec<_> = COMMANDS.iter().chain(fixed).collect();

@@ -1,16 +1,21 @@
 //! One node, one primitive, textures beside the file. What is published is measured
 //! from the bytes the game loader accepted, never from the mesh that produced them.
+#[cfg(feature = "host")]
 use crate::{
 	failure::{Code, Failure, Result},
-	glb::{self, NORMAL_OFFSET, STRIDE, TANGENT_OFFSET, UV0_OFFSET, UV1_OFFSET},
-	kernel::{self, Mesh},
 	recipe,
 };
+use crate::{
+	glb::{self, NORMAL_OFFSET, STRIDE, TANGENT_OFFSET, UV0_OFFSET, UV1_OFFSET},
+	kernel::{self, Mesh},
+};
 use glam::Vec3;
+#[cfg(feature = "host")]
 use leptoskit_3d::Asset;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+#[cfg(feature = "host")]
 use std::{cell::RefCell, collections::BTreeSet, fs, path::Path};
 
 // glTF uses the numeric WebGL enums even on non-GL backends.
@@ -72,6 +77,19 @@ impl Buffers {
 	pub fn of(mesh: &Mesh) -> Self {
 		let (vertices, indices) = glb::vertex_data(mesh, &kernel::visibility(mesh));
 		Self { vertices, indices }
+	}
+
+	pub fn from_visibility(mesh: &Mesh, visibility: &[f32]) -> Self {
+		let (vertices, indices) = glb::vertex_data(mesh, visibility);
+		Self { vertices, indices }
+	}
+
+	pub fn vertices(&self) -> &[u8] {
+		&self.vertices
+	}
+
+	pub fn indices(&self) -> &[u16] {
+		&self.indices
 	}
 
 	pub fn to_bytes(&self) -> Vec<u8> {
@@ -259,6 +277,7 @@ impl Surface<'_> {
 		(Value::Object(material), rest)
 	}
 
+	#[cfg(feature = "host")]
 	fn files(&self) -> impl Iterator<Item = &str> {
 		[self.colour, self.normal, self.visibility]
 			.into_iter()
@@ -282,6 +301,7 @@ pub fn frame(mut text: Vec<u8>, data: Vec<u8>) -> Vec<u8> {
 	bytes
 }
 
+#[cfg(feature = "host")]
 fn rejected(file: &str, why: impl std::fmt::Display) -> Failure {
 	Failure::new(
 		Code::CheckFailed,
@@ -292,6 +312,7 @@ fn rejected(file: &str, why: impl std::fmt::Display) -> Failure {
 
 /// What the loader gets for a texture that a model names: the file of that name beside the
 /// model, and nothing from anywhere else.
+#[cfg(feature = "host")]
 pub fn beside(folder: &Path, name: &str) -> std::result::Result<Vec<u8>, String> {
 	if !recipe::names_file(name, recipe::TEXTURE_FILE) {
 		return Err(format!("`{name}` is not the name of a published texture"));
@@ -301,6 +322,7 @@ pub fn beside(folder: &Path, name: &str) -> std::result::Result<Vec<u8>, String>
 }
 
 /// A published file as the game loader decodes it.
+#[cfg(feature = "host")]
 pub struct Loaded {
 	pub bytes: Vec<u8>,
 	pub triangles: Vec<[Vec3; 3]>,
@@ -310,6 +332,7 @@ pub struct Loaded {
 
 /// Reads `dir/file` with the game loader, which must find the one named node and
 /// read every texture the surface names. `textures` gives it each one by its name.
+#[cfg(feature = "host")]
 pub fn reload(
 	dir: &Path,
 	file: &str,
@@ -348,6 +371,7 @@ pub fn reload(
 	})
 }
 
+#[cfg(feature = "host")]
 fn vertex_count(glb: &[u8]) -> Option<usize> {
 	let length = u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize;
 	let doc: Value = serde_json::from_slice(glb.get(20..20 + length)?).ok()?;
@@ -362,16 +386,22 @@ pub fn size_mm([lower, upper]: [Vec3; 2]) -> [f64; 3] {
 }
 
 /// Counts and sizes of decoded triangles. Positions that match bit for bit are one point.
+#[cfg(feature = "host")]
 pub fn measure(loaded: &Loaded) -> Measured {
+	measure_triangles(&loaded.triangles, loaded.vertices)
+}
+
+/// Counts and sizes of triangles without loading through the host file reader.
+pub fn measure_triangles(triangles: &[[Vec3; 3]], vertices: usize) -> Measured {
 	let mut ids = FxHashMap::default();
 	let mut edges: FxHashMap<(u32, u32), u32> = FxHashMap::default();
-	ids.reserve(loaded.vertices);
-	edges.reserve(3 * loaded.triangles.len());
-	let [lower, upper] = kernel::bounds(loaded.triangles.iter().flatten().copied());
+	ids.reserve(vertices);
+	edges.reserve(3 * triangles.len());
+	let [lower, upper] = kernel::bounds(triangles.iter().flatten().copied());
 	let centre = ((lower + upper) / 2.).as_dvec3();
 	let (mut area, mut outward, mut volume) = (0., 0., 0.);
 
-	for triangle in &loaded.triangles {
+	for triangle in triangles {
 		let corners = triangle.map(|corner| {
 			let key = corner.to_array().map(|x| (x + 0.).to_bits());
 			let next = ids.len() as u32;
@@ -399,8 +429,8 @@ pub fn measure(loaded: &Loaded) -> Measured {
 	let boundary_edges = boundary.count();
 	let tangled_edges = edges.values().filter(|&&faces| faces > 1).count();
 	Measured {
-		triangles: loaded.triangles.len(),
-		vertices: loaded.vertices,
+		triangles: triangles.len(),
+		vertices,
 		points: ids.len(),
 		size_mm: size_mm([lower, upper]),
 		bounds_m: [lower, upper].map(|corner| corner.to_array()),
