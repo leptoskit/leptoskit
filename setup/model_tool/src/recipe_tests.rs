@@ -2242,6 +2242,60 @@ fn a_run_makes_no_store_around_the_files_of_others() -> Result<()> {
 	Ok(())
 }
 
+// The mark of a store goes into its lock. A link there leads to a file of somebody else, or
+// makes one where there is none, so no writer opens it: not in a store, and not in a folder
+// that is to be one.
+#[cfg(unix)]
+#[test]
+fn nothing_is_written_through_a_link_in_place_of_the_lock() -> Result<()> {
+	for made in [true, false] {
+		for target in [Some(""), Some("mine"), None] {
+			let case = format!("a store: {made}, the link leads to {target:?}");
+			let bench = Bench::new()?;
+			let recipe = untextured(WALL);
+			let lock = bench.store().join("lock");
+			let outside = bench.root.path().join("outside");
+			fs::create_dir(&outside)?;
+
+			if let Some(text) = target {
+				fs::write(outside.join("file"), text)?;
+			}
+
+			if made {
+				bench.run(&recipe)?;
+				fs::remove_file(&lock)?;
+			} else {
+				fs::create_dir(bench.store())?;
+			}
+
+			std::os::unix::fs::symlink(outside.join("file"), &lock)?;
+			let before = (files(&outside)?, names(&bench.store())?);
+			let failure = bench.run(&recipe).expect_err(&case);
+			assert_eq!(
+				failure.detail().code,
+				Code::InvalidStore,
+				"{case}: {failure}"
+			);
+			assert_eq!((files(&outside)?, names(&bench.store())?), before, "{case}");
+
+			if made {
+				let store = Store::open(&bench.store())?;
+				let failure = store.lock().err().context("a lock that is a link")?;
+				let advice = format!("move {} away", lock.display());
+				ensure!(failure.detail().next.contains(&advice), "{case}: {failure}");
+				assert_eq!(files(&outside)?, before.0, "{case}");
+
+				// The advice, followed.
+				fs::remove_file(&lock)?;
+				bench.run(&recipe)?;
+				assert_eq!(files(&outside)?, before.0, "{case}");
+			}
+		}
+	}
+
+	Ok(())
+}
+
 // The first run makes the store, and can die at any instruction of that too. What it
 // left is finished by the next run, whichever step it had reached.
 #[test]
@@ -3023,8 +3077,8 @@ fn a_revision_that_is_there_is_published() -> Result<()> {
 		"0123456789abcdef",
 		&json!({"by": "second"}),
 	)?;
-	let record: Value = store.record("0123456789abcdef")?;
-	assert_eq!(record, json!({"by": "first"}));
+	let record = store.folder("0123456789abcdef").join("revision.json");
+	assert_eq!(parsed(&fs::read_to_string(record)?), json!({"by": "first"}));
 	let left = names(root.path())?;
 	assert!(
 		left.iter().all(|name| !name.starts_with("stage-")),

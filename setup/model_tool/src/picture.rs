@@ -81,10 +81,11 @@ impl Subject<'_> {
 		if self.clay { "clay" } else { "game" }
 	}
 
-	/// The start of every file name this subject writes.
-	fn name(&self, part: &Part, camera: &Camera) -> String {
+	/// The start of every file name this subject writes. No part and no camera has an `@` in
+	/// its name, and no camera a dot, so one file name never stands for two pictures.
+	pub fn name(&self, part: &Part, camera: &Camera) -> String {
 		let clay = if self.clay { ".clay" } else { "" };
-		format!("{}.{}{clay}", stem(part), camera.name)
+		format!("{}@{}{clay}", stem(part), camera.name)
 	}
 
 	/// Fails unless the revision still holds what it published. A picture of files

@@ -5,12 +5,14 @@ use crate::{
 	camera::{CLIP, Camera, Edges, single},
 	cli,
 	digest::sha256,
-	evaluate::Revision,
+	evaluate::{Part, Revision},
 	failure::{Code, Failure},
+	package::beside,
+	picture::Subject,
 	query::{Query, Shot},
 	recipe_tests::{Bench, STONE, WALL, files, parsed, publish_edits, published, untextured},
 	store::{REVISIONS_KEPT, Store, Writer},
-	studio::{self, Frame, Pass, SHADOW_REACH, Studio},
+	studio::{self, Difference, Frame, Pass, SHADOW_REACH, Studio},
 };
 use anyhow::{Context, Result, ensure};
 use glam::{DVec3, Quat, Vec3};
@@ -30,6 +32,13 @@ use std::{
 const STONE_CAMERA: &str = include_str!("../recipes/beach_stone/review.camera.json");
 const WALL_CAMERA: &str = include_str!("../recipes/house_wall/outside.camera.json");
 const NEEDS_GPU: &str = "needs a GPU or a software Vulkan adapter";
+/// One way for the light to travel, written four times.
+const SAME_LIGHT: [[f64; 3]; 4] = [
+	[1., -1., 0.],
+	[1e39, -1e39, 0.],
+	[1e300, -1e300, 0.],
+	[1e-20, -1e-20, 0.],
+];
 // How often the game draws a still before it keeps one: `shot` in the RPG's
 // `moment.rs` draws twice with four samples and 24 times when it mixes frames.
 const GAME_SETTLES: [usize; 2] = [2, 24];
@@ -84,8 +93,9 @@ impl Bench {
 	}
 
 	/// The same file as a game draws a still of it: its own world, its own camera
-	/// and light components, its own renderer, and as many frames as it takes.
-	fn game(&self, camera: &Camera, up: Vec3) -> Result<Frame> {
+	/// and light components, its own renderer, and as many frames as it takes. `light` is
+	/// the way its light travels.
+	fn game(&self, camera: &Camera, up: Vec3, light: [f64; 3]) -> Result<Frame> {
 		let record = self.record()?;
 		let part = &record.outputs[0];
 		let folder = Store::open(&self.store())?.folder(&record.id);
@@ -130,7 +140,7 @@ impl Bench {
 		world.spawn((DirectionalLight3d {
 			color: single(camera.light.colour),
 			intensity: camera.light.intensity as f32,
-			direction: single(camera.light.direction),
+			direction: single(light),
 			ambient: camera.light.ambient as f32,
 		},));
 		world.spawn((Transform3d::default(), Mesh3d::new(Arc::new(model))));
@@ -275,13 +285,63 @@ fn camera_looks_at_its_target_with_the_sky_up() {
 
 	let quarter = level.turned(90.);
 	assert_eq!(quarter.eye_m, [2., 0., 0.], "kept to the micrometre");
-	let lit = Vec3::from(single(level.light.direction));
-	let turned = Vec3::from(single(quarter.light.direction));
+	let lit = Vec3::from(single(level.light.travel()));
+	let turned = Vec3::from(single(quarter.light.travel()));
 	assert!(
 		(turned - Quat::from_rotation_y(90_f32.to_radians()) * lit).length() < 2e-6,
 		"the light turns with the eye, so every view is lit from the same side"
 	);
 	assert_eq!(level.turned(0.), level, "no turn is the camera itself");
+}
+
+fn lit(direction: [f64; 3]) -> Camera {
+	small(STONE_CAMERA, |c| {
+		c["light"] = json!({"direction": direction});
+	})
+}
+
+// The renderer takes a direction in single precision, which holds no number as large or as
+// small as these. They say the same way as [1, -1, 0], so they are the same light.
+#[test]
+fn a_light_has_a_way_and_no_length() {
+	let drawn = |camera: &Camera| single(camera.light.travel());
+
+	for degrees in [0., 90., 120., 252.] {
+		let expected = drawn(&lit(SAME_LIGHT[0]).turned(degrees));
+		let length = Vec3::from(expected).length();
+		assert!((length - 1.).abs() < 1e-6, "{degrees}: {length}");
+
+		for direction in SAME_LIGHT {
+			let camera = lit(direction);
+			assert_eq!(camera.light.direction, direction, "kept as it was written");
+			assert_eq!(
+				drawn(&camera.turned(degrees)),
+				expected,
+				"{direction:?} turned by {degrees}"
+			);
+		}
+	}
+
+	// The largest and the smallest numbers there are, and parts that are far apart.
+	for (direction, way) in [
+		([f64::MAX, f64::MIN, f64::MAX], Vec3::new(1., -1., 1.)),
+		([5e-324, -5e-324, 0.], Vec3::new(1., -1., 0.)),
+		([1e300, -1e-300, 0.], Vec3::X),
+		([-0.4, -1., -0.6], Vec3::new(-0.4, -1., -0.6)),
+	] {
+		let found = Vec3::from(drawn(&lit(direction)));
+		assert!(
+			(found - way.normalize()).length() < 1e-6,
+			"{direction:?} became {found}"
+		);
+	}
+
+	let none = refused(&{
+		let mut document = parsed(STONE_CAMERA);
+		document["light"] = json!({"direction": [0, -0., 0]});
+		document
+	});
+	assert_eq!(none.detail().field.as_deref(), Some("light.direction"));
 }
 
 // The game and a preview end in one renderer. What can drift is what each does
@@ -313,6 +373,64 @@ fn the_game_turns_a_camera_the_same_way() {
 			"from {eye:?}"
 		);
 	}
+}
+
+// Part names may hold dots, and camera names may be any of the words that end a file name.
+#[test]
+fn no_two_pictures_share_a_name() -> Result<()> {
+	let bench = stone()?;
+	let store = Store::open(&bench.store())?;
+	let record = bench.record()?;
+	let files = [
+		"rock",
+		"rock.lod1",
+		"rock.clay",
+		"rock.lod1.clay",
+		"rock.turn-02.sheet",
+		"rock-lod1",
+	];
+	let cameras = ["lod1", "clay", "turn-02", "sheet", "lod1-clay"];
+	let endings = [
+		"",
+		".turn-01-of-02",
+		".turn-02.sheet",
+		".difference-0123456789abcdef",
+	];
+	let mut named: BTreeMap<String, String> = BTreeMap::new();
+
+	for file in files {
+		let part = Part {
+			file: format!("{file}.glb"),
+			..record.outputs[0].clone()
+		};
+
+		for name in cameras {
+			let camera = small(STONE_CAMERA, |c| c["name"] = json!(name));
+
+			for clay in [false, true] {
+				let subject = Subject {
+					store: &store,
+					record: &record,
+					part: &part.file,
+					camera: Path::new("camera.json"),
+					clay,
+				};
+
+				for ending in endings {
+					let picture = format!("{}{ending}.png", subject.name(&part, &camera));
+					let what = format!("{file}.glb --camera {name}, clay: {clay}, {ending}");
+
+					if let Some(other) = named.insert(picture.clone(), what.clone()) {
+						anyhow::bail!("{picture} is {other}, and {what}");
+					}
+				}
+			}
+		}
+	}
+
+	ensure!(named.contains_key("rock@lod1.clay.png"));
+	ensure!(named.contains_key("rock.lod1@clay.png"));
+	Ok(())
 }
 
 #[test]
@@ -570,6 +688,16 @@ fn save(writer: &Writer, revision: &str, name: &str) -> Result<PathBuf> {
 	Ok(writer.root().join("pictures").join(revision).join(name))
 }
 
+// A picture of a revision that went after it was drawn, as a run that died left it.
+fn save_orphan(writer: &Writer, revision: &str, name: &str) -> Result<PathBuf> {
+	let folder = writer.folder(revision);
+	fs::create_dir(&folder)?;
+	fs::write(folder.join("revision.json"), "{}")?;
+	let picture = save(writer, revision, name)?;
+	fs::remove_dir_all(folder)?;
+	Ok(picture)
+}
+
 fn id(revision: &Path) -> Result<&str> {
 	let name = revision.file_name().and_then(|name| name.to_str());
 	name.context("a revision")
@@ -578,7 +706,7 @@ fn id(revision: &Path) -> Result<&str> {
 // What somebody may keep beside the pictures of a revision. Some of it looks like what a
 // query drew, and some of it was that once. Returns what `files` has to find again.
 fn keep_beside(writer: &Writer, revision: &str) -> Result<BTreeMap<PathBuf, String>> {
-	let drawn = save(writer, revision, "wall.edited.png")?;
+	let drawn = save(writer, revision, "wall@edited.png")?;
 	let folder = drawn.parent().context("a folder")?.to_owned();
 	let bytes = fs::read(&drawn)?;
 
@@ -590,7 +718,7 @@ fn keep_beside(writer: &Writer, revision: &str) -> Result<BTreeMap<PathBuf, Stri
 	// Pictures of their own.
 	let own = frame(4, 4, |_, _| [9, 9, 9, 255]).png()?;
 	fs::write(folder.join("personal.png"), &own)?;
-	fs::write(folder.join("wall.outside.png"), &own)?;
+	fs::write(folder.join("wall@outside.png"), &own)?;
 	fs::write(folder.join("empty.png"), "")?;
 
 	for name in [
@@ -640,8 +768,8 @@ fn eviction_takes_only_pictures_that_were_drawn() -> Result<()> {
 	let stray = pictures.join("0123456789abcdef");
 	fs::create_dir_all(&stray)?;
 	fs::write(stray.join("personal.png"), "mine")?;
-	let drawn = save(&writer, id(plain)?, "wall.outside.png")?;
-	fs::copy(&drawn, stray.join("wall.outside.png"))?;
+	let drawn = save(&writer, id(plain)?, "wall@outside.png")?;
+	fs::copy(&drawn, stray.join("wall@outside.png"))?;
 	fs::create_dir(pictures.join("00000000000000ab"))?;
 
 	for path in [
@@ -669,10 +797,10 @@ fn eviction_takes_only_pictures_that_were_drawn() -> Result<()> {
 	}));
 
 	let mixed_drawn = [
-		save(&writer, id(mixed)?, "wall.front.png")?,
-		save(&writer, id(mixed)?, "wall.front.turn-01-of-04.png")?,
+		save(&writer, id(mixed)?, "wall@front.png")?,
+		save(&writer, id(mixed)?, "wall@front.turn-01-of-04.png")?,
 	];
-	let live = save(&writer, id(current)?, "wall.front.png")?;
+	let live = save(&writer, id(current)?, "wall@front.png")?;
 	drop(writer);
 
 	// While every revision is there, so is every picture.
@@ -715,7 +843,7 @@ fn what_an_interrupted_picture_left_is_cleared() -> Result<()> {
 	let writer = store.lock()?;
 	let kept = save(&writer, id(&made[0])?, "kept.png")?;
 	// Killed once the revision was gone, and before its pictures were.
-	let orphan = save(&writer, "0000000000000000", "orphan.png")?;
+	let orphan = save_orphan(&writer, "0000000000000000", "orphan.png")?;
 	drop(writer);
 	ensure!(
 		published(&bench.store())? == before,
@@ -756,9 +884,9 @@ fn a_picture_is_not_drawn_over_the_file_of_somebody() -> Result<()> {
 	let made = publish_edits(&bench, 0..1)?;
 	let store = Store::open(&bench.store())?;
 	let writer = store.lock()?;
-	let drawn = save(&writer, id(&made[0])?, "wall.front.png")?;
+	let drawn = save(&writer, id(&made[0])?, "wall@front.png")?;
 	let first = fs::read(&drawn)?;
-	save(&writer, id(&made[0])?, "wall.front.png")?;
+	save(&writer, id(&made[0])?, "wall@front.png")?;
 	assert_eq!(
 		fs::read(&drawn)?,
 		first,
@@ -771,7 +899,7 @@ fn a_picture_is_not_drawn_over_the_file_of_somebody() -> Result<()> {
 	for theirs in [edited, frame(4, 4, |_, _| [9; 4]).png()?, b"notes".to_vec()] {
 		fs::write(&drawn, &theirs)?;
 		let error =
-			save(&writer, id(&made[0])?, "wall.front.png").expect_err("not a drawn picture");
+			save(&writer, id(&made[0])?, "wall@front.png").expect_err("not a drawn picture");
 		assert_eq!(fs::read(&drawn)?, theirs);
 		let failure = error.downcast_ref::<Failure>().context("a failure")?;
 		assert_eq!(failure.detail().code, Code::InvalidStore, "{failure}");
@@ -780,7 +908,7 @@ fn a_picture_is_not_drawn_over_the_file_of_somebody() -> Result<()> {
 	}
 
 	fs::rename(&drawn, drawn.with_file_name("mine.png"))?;
-	save(&writer, id(&made[0])?, "wall.front.png")?;
+	save(&writer, id(&made[0])?, "wall@front.png")?;
 	Ok(())
 }
 
@@ -797,15 +925,15 @@ fn a_link_among_pictures_is_left_there() -> Result<()> {
 	let pictures = bench.store().join("pictures");
 	fs::create_dir(&elsewhere)?;
 	// A linked file among the pictures of a revision that is gone, and a linked folder.
-	let drawn = save(&writer, "0000000000000000", "linked.png")?;
+	let drawn = save_orphan(&writer, "0000000000000000", "linked.png")?;
 	fs::rename(&drawn, elsewhere.join("linked.png"))?;
 	symlink(elsewhere.join("linked.png"), &drawn)?;
-	let gone = save(&writer, "0000000000000001", "moved.png")?;
+	let gone = save_orphan(&writer, "0000000000000001", "moved.png")?;
 	let folder = gone.parent().context("a folder")?;
 	fs::rename(folder, elsewhere.join("folder"))?;
 	symlink(elsewhere.join("folder"), folder)?;
 	// And the picture of a revision on a disk that is not there now.
-	let away = save(&writer, "0000000000000003", "away.png")?;
+	let away = save_orphan(&writer, "0000000000000003", "away.png")?;
 	symlink(
 		elsewhere.join("unmounted"),
 		store.folder("0000000000000003"),
@@ -820,7 +948,7 @@ fn a_link_among_pictures_is_left_there() -> Result<()> {
 
 	// And with every picture elsewhere, a run looks at none of them.
 	let writer = store.lock()?;
-	save(&writer, "0000000000000002", "orphan.png")?;
+	save_orphan(&writer, "0000000000000002", "orphan.png")?;
 	drop(writer);
 	fs::rename(&pictures, elsewhere.join("pictures"))?;
 	symlink(elsewhere.join("pictures"), &pictures)?;
@@ -842,9 +970,9 @@ fn what_comes_to_pictures_that_are_going_stays() -> Result<()> {
 		let store = Store::open(&bench.store())?;
 		let writer = store.lock()?;
 		let drawn = [
-			save(&writer, revision, "wall.a.png")?,
-			save(&writer, revision, "wall.b.png")?,
-			save(&writer, revision, "wall.c.png")?,
+			save(&writer, revision, "wall@a.png")?,
+			save(&writer, revision, "wall@b.png")?,
+			save(&writer, revision, "wall@c.png")?,
 		];
 		let folder = drawn[0].with_file_name("");
 		let edited = frame(4, 4, |_, _| [9; 4]).png()?;
@@ -899,8 +1027,8 @@ fn pictures_stay_for_as_long_as_their_revision() -> Result<()> {
 	let [changed, noted, ..] = made.as_slice() else {
 		anyhow::bail!("a full store");
 	};
-	let stays = save(&writer, id(changed)?, "wall.front.png")?;
-	let goes = save(&writer, id(noted)?, "wall.front.png")?;
+	let stays = save(&writer, id(changed)?, "wall@front.png")?;
+	let goes = save(&writer, id(noted)?, "wall@front.png")?;
 	writer.make_room(|oldest| {
 		if oldest == changed {
 			let record = oldest.join("revision.json");
@@ -960,7 +1088,7 @@ fn nothing_is_drawn_or_removed_through_a_link() -> Result<()> {
 		let case = format!("whole: {whole}, there: {there}");
 		let revision = id(&made[n])?;
 		let writer = store.lock()?;
-		save(&writer, revision, "wall.front.png")?;
+		save(&writer, revision, "wall@front.png")?;
 		let link = if whole {
 			pictures.clone()
 		} else {
@@ -979,7 +1107,7 @@ fn nothing_is_drawn_or_removed_through_a_link() -> Result<()> {
 		symlink(&target, &link)?;
 		let before = everything(&outside)?;
 
-		for name in ["wall.front.png", "wall.new.png"] {
+		for name in ["wall@front.png", "wall@new.png"] {
 			let error = save(&writer, revision, name).expect_err("a folder that is a link");
 			let failure = error.downcast_ref::<Failure>().context("a failure")?;
 			assert_eq!(failure.detail().code, Code::InvalidStore, "{failure}");
@@ -988,6 +1116,15 @@ fn nothing_is_drawn_or_removed_through_a_link() -> Result<()> {
 		}
 
 		assert_eq!(everything(&outside)?, before, "{case}, asked for a picture");
+
+		// The advice, followed. Then the link is put back.
+		let aside = bench.root.path().join(format!("link-{n}"));
+		fs::rename(&link, &aside)?;
+		let drawn = save(&writer, revision, "wall@new.png")?;
+		ensure!(drawn.is_file(), "{case}, drawn in the store");
+		assert_eq!(everything(&outside)?, before, "{case}, drawn in the store");
+		fs::remove_dir_all(&link)?;
+		fs::rename(&aside, &link)?;
 		drop(writer);
 		let edit = REVISIONS_KEPT + n;
 		publish_edits(&bench, edit..edit + 1)?;
@@ -995,11 +1132,210 @@ fn nothing_is_drawn_or_removed_through_a_link() -> Result<()> {
 		publish_edits(&bench, edit..edit + 1)?;
 		assert_eq!(everything(&outside)?, before, "{case}, after two runs");
 		ensure!(link.is_symlink(), "{case}");
+		fs::rename(&link, &aside)?;
+	}
 
-		// The advice, followed.
-		fs::rename(&link, bench.root.path().join(format!("link-{n}")))?;
-		save(&store.lock()?, revision, "wall.new.png")?;
-		assert_eq!(everything(&outside)?, before, "{case}, drawn in the store");
+	Ok(())
+}
+
+// Drawing takes no turn, so a run can drop a revision while a query draws it. The picture
+// would belong to nothing, and the answer would name a revision that is not there.
+#[test]
+fn a_picture_of_a_revision_that_went_is_not_written() -> Result<()> {
+	let bench = Bench::new()?;
+	let made = publish_edits(&bench, 0..REVISIONS_KEPT)?;
+	let store = Store::open(&bench.store())?;
+	let revision = id(&made[0])?;
+	let kept = save(&store.lock()?, id(&made[2])?, "wall@front.png")?;
+	// Drawn by now, and not yet written.
+	publish_edits(&bench, REVISIONS_KEPT..REVISIONS_KEPT + 1)?;
+	ensure!(!made[0].exists(), "the oldest revision goes");
+	let before = files(&bench.store())?;
+	let error = save(&store.lock()?, revision, "wall@front.png").expect_err("no revision");
+	let failure = error.downcast_ref::<Failure>().context("a failure")?;
+	assert_eq!(failure.detail().code, Code::UnknownRevision, "{failure}");
+	ensure!(failure.detail().message.contains(revision), "{failure}");
+	assert_eq!(failure.detail().allowed, Some(json!(store.known()?)));
+	assert_eq!(files(&bench.store())?, before);
+	ensure!(!bench.store().join("pictures").join(revision).exists());
+	ensure!(kept.is_file());
+	Ok(())
+}
+
+// Every path of a revision and of its pictures is made of names in files that anybody can
+// edit. Here they lead to real files outside the store, with the bytes that the record asks
+// for. Nothing asked of such a store reads or writes one of them.
+#[test]
+fn names_that_lead_out_of_the_store_are_refused() -> Result<()> {
+	type Edit = fn(&mut Value);
+	let cases: [(&str, &str, Edit); 14] = [
+		("record", "a file above the store", |r| {
+			r["outputs"][0]["file"] = json!("../../../escaped.glb");
+		}),
+		("record", "another name of the same file", |r| {
+			r["outputs"][0]["file"] = json!("./house_wall_right.glb");
+		}),
+		("record", "a file in a folder", |r| {
+			r["outputs"][0]["file"] = json!("deep/escaped.glb");
+		}),
+		("record", "a file in a folder of Windows", |r| {
+			r["outputs"][0]["file"] = json!("..\\..\\..\\escaped.glb");
+		}),
+		("record", "a file from the root", |r| {
+			r["outputs"][0]["file"] = json!("/escaped.glb");
+		}),
+		("record", "no name", |r| r["outputs"][0]["file"] = json!("")),
+		("record", "the folder", |r| {
+			r["outputs"][0]["file"] = json!(".");
+		}),
+		("record", "the folder above", |r| {
+			r["outputs"][0]["file"] = json!("..");
+		}),
+		("record", "a hidden file", |r| {
+			r["outputs"][0]["file"] = json!(".glb");
+		}),
+		("record", "a texture above the store", |r| {
+			r["textures"] = json!([{
+				"file": "../../../escaped.ktx2",
+				"step": "colour",
+				"sha256": sha256(b"texture"),
+				"bytes": 7,
+				"width": 4,
+				"height": 4,
+			}]);
+		}),
+		("record", "a revision outside", |r| {
+			r["revision"] = json!("../../away/real");
+		}),
+		("record", "another revision", |r| {
+			r["revision"] = json!("0123456789abcdef");
+		}),
+		("head", "a revision outside", |h| {
+			h["revision"] = json!("../../away/real");
+		}),
+		("head", "an earlier revision outside", |h| {
+			h["previous"] = json!("../../away/real");
+		}),
+	];
+
+	for (file, what, edit) in cases {
+		let case = format!("{file}: {what}");
+		let bench = Bench::new()?;
+		let made = publish_edits(&bench, 0..2)?;
+		let current = made.last().context("a revision")?;
+		let root = bench.root.path();
+		let away = root.join("away/real");
+		fs::create_dir_all(&away)?;
+
+		for published in files(current)?.into_keys() {
+			fs::copy(
+				&published,
+				away.join(published.file_name().context("a name")?),
+			)?;
+		}
+
+		let real = bench.record()?;
+		fs::copy(
+			current.join(&real.outputs[0].file),
+			root.join("escaped.glb"),
+		)?;
+		fs::write(root.join("escaped.ktx2"), "texture")?;
+		let outside = away.join("revision.json");
+		let mut record = parsed(&fs::read_to_string(&outside)?);
+		record["revision"] = json!("../../away/real");
+		fs::write(&outside, record.to_string())?;
+
+		let target = if file == "head" {
+			bench.store().join("head.json")
+		} else {
+			current.join("revision.json")
+		};
+		let mut document = parsed(&fs::read_to_string(&target)?);
+		edit(&mut document);
+		fs::write(&target, document.to_string())?;
+
+		let part = document["outputs"][0]["file"]
+			.as_str()
+			.unwrap_or(&real.outputs[0].file)
+			.to_owned();
+		let camera = bench.camera_file(&small(WALL_CAMERA, |_| {}))?;
+		let shot = || Shot {
+			part: part.clone(),
+			camera: camera.clone(),
+			clay: false,
+		};
+		let before = files(root)?;
+		let queries = [
+			Query::Summary,
+			Query::Budget,
+			Query::Measure { part: part.clone() },
+			Query::Section {
+				part: part.clone(),
+				axis: 1,
+				at_mm: 100.,
+			},
+			Query::Changes { from: None },
+			Query::Picture(shot()),
+			Query::Silhouette(shot()),
+			Query::Difference {
+				shot: shot(),
+				from: None,
+				threshold: 8,
+			},
+			Query::Turntable {
+				shot: shot(),
+				views: 2,
+			},
+		];
+
+		for (n, query) in queries.iter().enumerate() {
+			let failure = bench.ask(query).expect_err(&format!("{case}, query {n}"));
+			let detail = failure.detail();
+			assert_eq!(detail.code, Code::InvalidStore, "{case}, {n}: {failure}");
+			let named = target.display().to_string();
+			ensure!(detail.message.contains(&named), "{case}, {n}: {failure}");
+			assert_eq!(files(root)?, before, "{case}, query {n}");
+		}
+
+		// The same recipe again, which would answer with the revision that is there.
+		let mut all = before.clone();
+		let failure = bench.run(&parsed(&fs::read_to_string(root.join("recipe.json"))?));
+		let failure = failure.expect_err(&case);
+		assert_eq!(
+			failure.detail().code,
+			Code::InvalidStore,
+			"{case}: {failure}"
+		);
+		let mut after = files(root)?;
+		let report = bench.store().join("last-run.json");
+		all.remove(&report);
+		after.remove(&report);
+		assert_eq!(after, all, "{case}, run again");
+	}
+
+	Ok(())
+}
+
+// A model names its textures itself. They are beside it, or they are not read.
+#[test]
+fn a_model_reads_no_texture_from_another_folder() -> Result<()> {
+	let bench = Bench::new()?;
+	let folder = bench.root.path().join("models");
+	fs::create_dir(&folder)?;
+
+	for path in [
+		folder.join("skin.ktx2"),
+		bench.root.path().join("skin.ktx2"),
+	] {
+		fs::write(path, "texture")?;
+	}
+
+	assert_eq!(beside(&folder, "skin.ktx2").as_deref(), Ok(&b"texture"[..]));
+	let root = bench.root.path().join("skin.ktx2").display().to_string();
+
+	for name in ["../skin.ktx2", "./skin.ktx2", &root, "", ".", ".."] {
+		let why = beside(&folder, name).expect_err(name);
+		ensure!(why.contains("not the name of a published texture"), "{why}");
 	}
 
 	Ok(())
@@ -1052,15 +1388,22 @@ fn game_and_preview_draw_the_same_picture() -> Result<()> {
 
 	for (what, bench, camera, up) in cases {
 		let preview = bench.preview(&studio, &camera, Pass::Picture)?;
-		let game = bench.game(&camera, up)?;
-		let (apart, _, _) = game.compare(&preview, 0);
-		println!(
-			"PROOF {what}: mean {:.4}, max {}, different pixels {} of {}",
-			apart.mean,
-			apart.max,
-			apart.different_pixels,
-			camera.size[0] * camera.size[1]
-		);
+		let compared = |way: &str, light: [f64; 3]| -> Result<Difference> {
+			let (apart, _, _) = bench.game(&camera, up, light)?.compare(&preview, 0);
+			println!(
+				"PROOF {what}, {way}: mean {:.4}, max {}, different pixels {} of {}",
+				apart.mean,
+				apart.max,
+				apart.different_pixels,
+				camera.size[0] * camera.size[1]
+			);
+			Ok(apart)
+		};
+		let apart = compared("the camera's light", camera.light.travel())?;
+		// A game may hold the numbers of the file instead. It rounds them to single precision
+		// before the renderer makes them one long, where a preview does it after, and that
+		// can move a pixel by the smallest step there is.
+		let as_written = compared("its light as written", camera.light.direction)?;
 		ensure!(
 			bench
 				.preview(&studio, &camera, Pass::Mask)?
@@ -1072,6 +1415,10 @@ fn game_and_preview_draw_the_same_picture() -> Result<()> {
 		ensure!(
 			apart.max == 0,
 			"{what}: the game and the preview differ: {apart:?}"
+		);
+		ensure!(
+			as_written.max <= 1,
+			"{what}: more than rounding parts them: {as_written:?}"
 		);
 	}
 
@@ -1192,6 +1539,84 @@ fn a_picture_asked_for_goes_and_the_one_beside_it_stays() -> Result<()> {
 	ensure!(left.is_empty(), "{} drawn pictures are left", left.len());
 	assert_eq!(fs::read(personal)?, shown[0].1);
 	assert_eq!(fs::read(notes)?, b"mine");
+	Ok(())
+}
+
+// One way for the light is one light, however long it was written.
+#[test]
+#[ignore = "needs a GPU or a software Vulkan adapter"]
+fn a_light_of_any_length_draws_one_picture() -> Result<()> {
+	let bench = stone()?;
+	let drawn = |direction: [f64; 3]| -> Result<Vec<Value>> {
+		let shot = || bench.shot("beach_stone.glb", &lit(direction));
+		let picture = bench.ask(&Query::Picture(shot()?))?;
+		let table = bench.ask(&Query::Turntable {
+			shot: shot()?,
+			views: 3,
+		})?;
+		let views = table["views"].as_array().context("views")?;
+		Ok([&picture["picture"]]
+			.into_iter()
+			.chain(views.iter().map(|view| &view["picture"]))
+			.chain([&table["sheet"]["picture"]])
+			.map(|picture| picture["rgbaSha256"].clone())
+			.collect())
+	};
+	let expected = drawn(SAME_LIGHT[0])?;
+	assert_eq!(expected.len(), 5);
+
+	for direction in SAME_LIGHT {
+		assert_eq!(drawn(direction)?, expected, "{direction:?}");
+	}
+
+	ensure!(
+		drawn([-1., -1., 0.])?[0] != expected[0],
+		"light from the other side is another picture"
+	);
+	Ok(())
+}
+
+// The two asked for one after the other, as an agent types them. Each had the name of the
+// other, and the second took its place.
+#[test]
+#[ignore = "needs a GPU or a software Vulkan adapter"]
+fn two_pictures_asked_for_are_two_files() -> Result<()> {
+	let bench = Bench::new()?;
+	let mut recipe = untextured(STONE);
+	recipe["outputs"][0]["file"] = json!("rock.glb");
+	recipe["outputs"][1]["file"] = json!("rock.lod1.glb");
+	bench.run(&recipe)?;
+	let ask = |part: &str, camera: &str, clay: bool| -> Result<Value> {
+		let camera = bench.camera_file(&small(STONE_CAMERA, |c| c["name"] = json!(camera)))?;
+		let mut words = vec![
+			"query".to_owned(),
+			bench.store().display().to_string(),
+			"picture".to_owned(),
+			part.to_owned(),
+			"--camera".to_owned(),
+			camera.display().to_string(),
+		];
+		words.extend(clay.then(|| "--clay".to_owned()));
+		let reply = cli::reply(&words, &[], &FIXED).context("`query` is a recipe command")?;
+		Ok(reply?["picture"].clone())
+	};
+	let pictures = [
+		ask("rock.glb", "lod1", true)?,
+		ask("rock.lod1.glb", "clay", false)?,
+	];
+
+	for (picture, name) in pictures
+		.iter()
+		.zip(["rock@lod1.clay.png", "rock.lod1@clay.png"])
+	{
+		let file = PathBuf::from(picture["file"].as_str().context("a file")?);
+		assert_eq!(file.file_name().and_then(|name| name.to_str()), Some(name));
+		let mut reader = png::Decoder::new(std::io::Cursor::new(fs::read(file)?)).read_info()?;
+		let mut rgba = vec![0; reader.output_buffer_size()];
+		reader.next_frame(&mut rgba)?;
+		assert_eq!(picture["rgbaSha256"], sha256(&rgba).as_str(), "{name}");
+	}
+
 	Ok(())
 }
 

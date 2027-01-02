@@ -4,6 +4,7 @@ use crate::{
 	failure::{Code, Failure, Result},
 	glb::{self, NORMAL_OFFSET, STRIDE, TANGENT_OFFSET, UV0_OFFSET, UV1_OFFSET},
 	kernel::{self, Mesh},
+	recipe,
 };
 use glam::Vec3;
 use leptoskit_3d::Asset;
@@ -293,6 +294,16 @@ fn rejected(file: &str, why: impl std::fmt::Display) -> Failure {
 	)
 }
 
+/// What the loader gets for a texture that a model names: the file of that name beside the
+/// model, and nothing from anywhere else.
+pub fn beside(folder: &Path, name: &str) -> std::result::Result<Vec<u8>, String> {
+	if !recipe::names_file(name, recipe::TEXTURE_FILE) {
+		return Err(format!("`{name}` is not the name of a published texture"));
+	}
+
+	fs::read(folder.join(name)).map_err(|error| format!("{name}: {error}"))
+}
+
 /// A published file as the game loader decodes it.
 pub struct Loaded {
 	pub bytes: Vec<u8>,
@@ -309,7 +320,7 @@ pub fn reload(dir: &Path, file: &str, node: &str, surface: &Surface) -> Result<L
 	let asked = RefCell::new(BTreeSet::new());
 	let asset = Asset::from_slice_with(&bytes, |name| {
 		asked.borrow_mut().insert(name.to_owned());
-		fs::read(dir.join(name)).map_err(|error| format!("{name}: {error}"))
+		beside(dir, name)
 	})
 	.map_err(|error| rejected(file, error))?;
 	let mut pieces = asset.pieces();

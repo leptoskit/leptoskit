@@ -39,7 +39,7 @@ fn kept(vector: DVec3) -> [f64; 3] {
 		.map(|value| (value * PLACES).round() / PLACES + 0.)
 }
 
-/// Three numbers of a camera file as the renderer takes them.
+/// Three numbers of a camera as the renderer takes them.
 pub fn single(values: [f64; 3]) -> [f32; 3] {
 	values.map(|value| value as f32)
 }
@@ -48,7 +48,8 @@ pub fn single(values: [f64; 3]) -> [f32; 3] {
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Light {
-	/// The way the light travels, in world space.
+	/// The way the light travels, in world space and of any length but zero. Kept as it was
+	/// written; [`Light::travel`] is what is drawn.
 	#[serde(default = "Light::direction")]
 	pub direction: [f64; 3],
 	/// Linear RGB.
@@ -77,6 +78,16 @@ impl Light {
 
 	const fn ambient() -> f64 {
 		1.
+	}
+}
+
+impl Light {
+	/// The way the light travels, one long: what the renderer takes, and what a turntable
+	/// turns. Only the proportions of `direction` count. Its largest part is made one first,
+	/// because the square of a part may be more, or less, than any number holds.
+	pub fn travel(&self) -> [f64; 3] {
+		let way = DVec3::from(self.direction);
+		(way / way.abs().max_element()).normalize().to_array()
 	}
 }
 
@@ -276,7 +287,7 @@ impl Camera {
 		within("exposure", self.exposure, EXPOSURE)?;
 		finite("light.direction", self.light.direction)?;
 
-		if DVec3::from(self.light.direction).length() < 1e-6 {
+		if self.light.direction == [0.; 3] {
 			return Err(invalid(
 				"light.direction",
 				"`light.direction` has no length",
@@ -339,7 +350,7 @@ impl Camera {
 		let turn = DQuat::from_rotation_y(degrees.to_radians());
 		let target = DVec3::from(self.target_m);
 		turned.eye_m = kept(target + turn * (DVec3::from(self.eye_m) - target));
-		turned.light.direction = kept(turn * DVec3::from(self.light.direction));
+		turned.light.direction = kept(turn * DVec3::from(self.light.travel()));
 		turned
 	}
 

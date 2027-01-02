@@ -27,6 +27,10 @@ pub const OPERATIONS: [&str; 3] = ["revolve", "texture", "material"];
 pub const CURVES: [&str; 2] = ["superellipse", "rows"];
 pub const SOURCES: [&str; 2] = ["input", "visibilityRamp"];
 const MAX_NAME: usize = 64;
+/// What the name of a published model ends in.
+pub const MODEL_FILE: &str = ".glb";
+/// What the name of a published texture ends in.
+pub const TEXTURE_FILE: &str = ".ktx2";
 const FIELDS: [&str; 4] = ["version", "inputs", "steps", "outputs"];
 const DESCRIBE: &str = "run `describe` for the operations and `describe OPERATION` for its fields";
 
@@ -595,7 +599,7 @@ impl Recipe {
 			match &step.op {
 				Op::Revolve(shape) => shape.validate(&at)?,
 				Op::Texture(texture) => {
-					file(&texture.file, ".ktx2", &mut files)
+					file(&texture.file, TEXTURE_FILE, &mut files)
 						.map_err(|why| at.refuse("file", &why))?;
 				}
 				Op::Material(material) => {
@@ -618,7 +622,7 @@ impl Recipe {
 				)
 				.field(format!("{path}.{field}"))
 			};
-			file(&output.file, ".glb", &mut files).map_err(|why| refuse("file", &why))?;
+			file(&output.file, MODEL_FILE, &mut files).map_err(|why| refuse("file", &why))?;
 
 			if output.nodes.len() != MAX_NODES {
 				return Err(Failure::new(
@@ -809,19 +813,23 @@ fn label(text: &str) -> std::result::Result<(), String> {
 	Err(format!("must hold 1 to {MAX_NAME} printable characters"))
 }
 
-// One folder receives every file, so a name can neither leave it nor hide in it. Names
-// are compared without case, because some filesystems would write both to one file.
+/// Whether a recipe can give a published file this name. One folder receives every file, so
+/// a name can neither leave it nor hide in it.
+pub fn names_file(file: &str, extension: &str) -> bool {
+	let stem = file.strip_suffix(extension).unwrap_or_default();
+	let plain = stem
+		.chars()
+		.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.');
+	plain && !stem.is_empty() && !stem.starts_with('.') && file.len() <= MAX_NAME
+}
+
+// Names are compared without case, because some filesystems would write both to one file.
 fn file(
 	file: &str,
 	extension: &str,
 	taken: &mut BTreeSet<String>,
 ) -> std::result::Result<(), String> {
-	let stem = file.strip_suffix(extension).unwrap_or_default();
-	let plain = stem
-		.chars()
-		.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.');
-
-	if stem.is_empty() || !plain || stem.starts_with('.') || file.len() > MAX_NAME {
+	if !names_file(file, extension) {
 		return Err(format!(
 			"must be a plain file name ending in `{extension}`, without folders"
 		));

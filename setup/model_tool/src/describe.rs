@@ -152,9 +152,9 @@ fn camera() -> Result<Value> {
 			"size": format!("required [width, height] in pixels, each {} to {}", SIDE[0], SIDE[1]),
 			"exposure": format!("optional, {} to {}, default 1", EXPOSURE[0], EXPOSURE[1]),
 			"light": format!(
-				"optional {{direction: the way the light travels, default {:?}; colour, default \
-				 {:?}; intensity {} to {}, default {}; ambient {} to {}, default {}: how strongly \
-				 the studio's own surroundings light the part}}",
+				"optional {{direction: the way the light travels, of any length but zero, default \
+				 {:?}; colour, default {:?}; intensity {} to {}, default {}; ambient {} to {}, \
+				 default {}: how strongly the studio's own surroundings light the part}}",
 				light.direction,
 				light.colour,
 				INTENSITY[0],
@@ -209,8 +209,9 @@ fn camera() -> Result<Value> {
 		"part": "PART is a file name, or a node name that one file holds. A picture shows one file",
 		"clay": "--clay draws the geometry with one plain material and no texture, to judge \
 			form alone. It changes no outline",
-		"pictures": "FOLDER/pictures/REVISION/FILE.CAMERA[.clay].png, beside the revisions and \
-			never inside one. Each carries a stamp in a text chunk, and goes when its revision \
+		"pictures": "FOLDER/pictures/REVISION/PART@CAMERA[.clay].png, beside the revisions and \
+			never inside one. PART is the file name without .glb, and CAMERA the name in the \
+			camera file. Each carries a stamp in a text chunk, and goes when its revision \
 			goes. A file without one that fits, such as a picture that was edited or renamed, is \
 			yours: it stays, and no picture is drawn over it. A link in place of one of these \
 			folders is refused, and nothing behind it is written or removed",
@@ -227,7 +228,10 @@ fn camera() -> Result<Value> {
 			"out-of-view: the part covers no pixel; `next` holds a target and an eye that show it",
 			"unknown-part: the name matches no file, or several; `allowed` lists the files",
 			"limit-exceeded: the sheet of a turntable would be too large; `next` holds a size",
-			"invalid-store: a published file changed after it was published; nothing is drawn",
+			"invalid-store: a published file changed after it was published, or a record or \
+			 head.json holds a name that no run writes there; nothing is drawn",
+			"unknown-revision: no revision has that name, or a run dropped it while it was \
+			 drawn; `allowed` lists those that are there",
 			"render-failed: the renderer refused; the message quotes it",
 		],
 		"example": {

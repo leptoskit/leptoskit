@@ -366,7 +366,7 @@ impl Stage {
 			// The game lights its models with shadow maps, never with the soft
 			// shadow under a model, so that one stays off here too.
 			Op::SetLight(Light {
-				direction: single(camera.light.direction),
+				direction: single(camera.light.travel()),
 				color: single(camera.light.colour),
 				intensity: camera.light.intensity as f32,
 				ambient: camera.light.ambient as f32,
@@ -479,8 +479,6 @@ pub fn model(folder: &Path, file: &str, as_clay: bool) -> Result<Asset> {
 		bytes = clay(&bytes).ok_or_else(|| unreadable(file, "it is not a glTF binary"))?;
 	}
 
-	Asset::from_slice_with(&bytes, |name| {
-		fs::read(folder.join(name)).map_err(|error| format!("{name}: {error}"))
-	})
-	.map_err(|error| unreadable(file, error))
+	Asset::from_slice_with(&bytes, |name| package::beside(folder, name))
+		.map_err(|error| unreadable(file, error))
 }

@@ -7039,6 +7039,7 @@ dependencies = [
  "leptoskit_game",
  "libm",
  "png 0.17.16",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "serde_path_to_error",
