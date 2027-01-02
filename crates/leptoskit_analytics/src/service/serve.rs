@@ -102,7 +102,11 @@ pub async fn capture(
 	let committed = ingest
 		.submit_with(accepted, received_at, admission)
 		.await
-		.map_err(|error| rpc::Error::retry(error.to_string()))?;
+		.map_err(|error| match error {
+			IngestError::StorageFull => rpc::Error::too_many(managed::storage::FULL),
+			other => rpc::Error::retry(other.to_string()),
+		})?;
+
 	Ok(CaptureResult {
 		stored: committed.stored,
 		duplicates: committed.duplicates,
@@ -138,10 +142,7 @@ pub async fn register_events(
 			"the analytics service has no event catalogue",
 		));
 	};
-	catalogue
-		.register_with(schemas, admission)
-		.await
-		.map_err(rpc::Error::invalid)
+	catalogue.register_with(schemas, admission).await
 }
 
 /// Identifies callers with `inner`, and gives every request the ingest
@@ -231,8 +232,12 @@ pub(super) fn build(
 	origin: Option<&str>,
 	config: IngestConfig,
 	callers: impl Identify,
-	managed: Option<(managed::Source, &managed::HttpCapacity)>,
+	mut managed: Option<(managed::Source, &managed::HttpCapacity)>,
 ) -> (Router, rpc::server::Live) {
+	if let Some((policy, _)) = &mut managed {
+		policy.usage_storage_bytes = config.managed_usage_storage_bytes;
+	}
+
 	let ingest = Ingest::start_writer(db.clone(), config, managed.is_some());
 
 	if let Some((policy, _)) = &managed {
@@ -357,6 +362,9 @@ async fn receive_batch(
 			refused,
 		})
 		.into_response(),
+		Err(IngestError::StorageFull) => {
+			error_response(StatusCode::TOO_MANY_REQUESTS, managed::storage::FULL)
+		}
 		Err(error) => {
 			let mut response = error_response(StatusCode::SERVICE_UNAVAILABLE, &error.to_string());
 			response
@@ -409,6 +417,10 @@ async fn receive_metrics(
 	let parsed = otlp::parse(&json);
 
 	if let Err(error) = otlp::write_with(&state.db, &parsed.windows, received_at, admission).await {
+		if managed::storage::is_full(&error) {
+			return error_response(StatusCode::TOO_MANY_REQUESTS, managed::storage::FULL);
+		}
+
 		let mut response = error_response(StatusCode::SERVICE_UNAVAILABLE, &error.to_string());
 		response
 			.headers_mut()

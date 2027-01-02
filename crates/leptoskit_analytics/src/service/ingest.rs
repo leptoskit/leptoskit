@@ -39,6 +39,9 @@ use super::groups;
 use super::limits::Limiter;
 use super::limits::Rate;
 use super::managed;
+use super::managed::storage;
+use super::managed::storage::Storage;
+use super::managed::storage::Table;
 use super::persons;
 use super::sessions;
 use super::tail::Tail;
@@ -46,6 +49,9 @@ use super::tail::Tail;
 /// How the queue and the writer are sized.
 #[derive(Clone, Copy, Debug)]
 pub struct IngestConfig {
+	/// Logical bytes for one managed project's usage data (default 256 MiB).
+	/// Zero refuses all usage writes. Self-hosted services ignore this field.
+	pub managed_usage_storage_bytes: u64,
 	/// The most rows waiting to be written.
 	pub queue_rows: usize,
 	/// The most bytes waiting to be written, roughly.
@@ -74,8 +80,9 @@ pub enum Ack {
 	/// Once its events are committed: every answer means they're stored.
 	#[default]
 	Committed,
-	/// As soon as its events are queued: faster, and a crash loses at most
-	/// what's queued. Duplicates aren't known yet, so none are reported.
+	/// Self-hosted writers reply immediately with the number queued.
+	/// Managed writers first stage the batch to check storage. Policy changes
+	/// and commit failures can still discard it after the acknowledgement.
 	Queued,
 }
 
@@ -93,6 +100,7 @@ impl Ack {
 impl Default for IngestConfig {
 	fn default() -> Self {
 		Self {
+			managed_usage_storage_bytes: 256 << 20,
 			queue_rows: 50_000,
 			queue_bytes: 64 << 20,
 			batch_rows: 2_000,
@@ -118,8 +126,10 @@ pub struct Committed {
 }
 
 /// Why rows weren't written.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum IngestError {
+	/// The project has no room for this usage write.
+	StorageFull,
 	/// The queue is full: try again later.
 	Full,
 	/// The writer has stopped.
@@ -131,6 +141,7 @@ pub enum IngestError {
 impl std::fmt::Display for IngestError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
+			Self::StorageFull => f.write_str(storage::FULL),
 			Self::Full => f.write_str("the ingest queue is full"),
 			Self::Closed => f.write_str("the batch writer has stopped"),
 			Self::Database(error) => write!(f, "writing the batch failed: {error}"),
@@ -140,13 +151,31 @@ impl std::fmt::Display for IngestError {
 
 impl std::error::Error for IngestError {}
 
+impl From<leptoskit_db::DbError> for IngestError {
+	fn from(error: leptoskit_db::DbError) -> Self {
+		if storage::is_full(&error) {
+			Self::StorageFull
+		} else {
+			Self::Database(error.to_string())
+		}
+	}
+}
+
+impl From<String> for IngestError {
+	fn from(message: String) -> Self {
+		Self::Database(message)
+	}
+}
+
+type Reply = oneshot::Sender<Result<Committed, IngestError>>;
+type Pending = (Submission, Reply);
+
 struct Submission {
 	admission: Option<managed::Admission>,
 	rows: Vec<Row>,
 	contexts: Vec<ContextRow>,
 	warnings: Vec<Warning>,
 	received_at: Timestamp,
-	done: oneshot::Sender<Result<Committed, String>>,
 	_rows_permit: OwnedSemaphorePermit,
 	_bytes_permit: OwnedSemaphorePermit,
 	_process_permit: Option<OwnedSemaphorePermit>,
@@ -163,7 +192,7 @@ pub struct Warning {
 /// The handle requests submit rows through. Cloning it is cheap.
 #[derive(Clone)]
 pub struct Ingest {
-	queue: mpsc::UnboundedSender<Submission>,
+	queue: mpsc::UnboundedSender<Pending>,
 	rows: Arc<Semaphore>,
 	bytes: Arc<Semaphore>,
 	config: IngestConfig,
@@ -373,21 +402,21 @@ impl Ingest {
 
 		let (done, wait) = oneshot::channel();
 		let queued = accepted.rows.len() as u32;
+		let submission = Submission {
+			admission: admission.cloned(),
+			rows: accepted.rows,
+			contexts: accepted.contexts,
+			warnings,
+			received_at,
+			_rows_permit: rows_permit,
+			_bytes_permit: bytes_permit,
+			_process_permit: process_permit,
+		};
 		self.queue
-			.send(Submission {
-				admission: admission.cloned(),
-				rows: accepted.rows,
-				contexts: accepted.contexts,
-				warnings,
-				received_at,
-				done,
-				_rows_permit: rows_permit,
-				_bytes_permit: bytes_permit,
-				_process_permit: process_permit,
-			})
+			.send((submission, done))
 			.map_err(|_| IngestError::Closed)?;
 
-		if self.config.ack == Ack::Queued {
+		if !managed && self.config.ack == Ack::Queued {
 			// The writer still commits them; nobody waits to hear it.
 			drop(wait);
 			return Ok(finish(Committed {
@@ -398,7 +427,7 @@ impl Ingest {
 
 		match wait.await {
 			Ok(Ok(committed)) => Ok(finish(committed)),
-			Ok(Err(error)) => Err(IngestError::Database(error)),
+			Ok(Err(error)) => Err(error),
 			Err(_) => Err(IngestError::Closed),
 		}
 	}
@@ -412,11 +441,11 @@ impl Ingest {
 /// Keep adjacent generations in separate transactions. A refused batch
 /// must not discard a fresh request admitted after reactivation.
 async fn next_batch(
-	receiver: &mut mpsc::UnboundedReceiver<Submission>,
+	receiver: &mut mpsc::UnboundedReceiver<Pending>,
 	config: &IngestConfig,
-	carry: &mut Option<Submission>,
-) -> Option<Vec<Submission>> {
-	let first = match carry.take() {
+	carry: &mut Option<Pending>,
+) -> Option<(Vec<Submission>, Vec<Reply>)> {
+	let (first, reply) = match carry.take() {
 		Some(first) => first,
 		None => receiver.recv().await?,
 	};
@@ -424,26 +453,29 @@ async fn next_batch(
 	let policy = first.admission.as_ref().map(|a| a.policy);
 	let mut rows = first.rows.len();
 	let mut submissions = vec![first];
+	let mut replies = vec![reply];
 	let deadline = Instant::now() + config.batch_wait;
 
 	while rows < config.batch_rows
-		&& let Ok(Some(submission)) = tokio::time::timeout_at(deadline, receiver.recv()).await
+		&& let Ok(Some((submission, reply))) =
+			tokio::time::timeout_at(deadline, receiver.recv()).await
 	{
 		if submission.admission.as_ref().map(|a| a.policy) != policy {
-			*carry = Some(submission);
+			*carry = Some((submission, reply));
 			break;
 		}
 
 		rows += submission.rows.len();
 		submissions.push(submission);
+		replies.push(reply);
 	}
 
-	Some(submissions)
+	Some((submissions, replies))
 }
 
 async fn write_batches(
 	db: Db,
-	mut receiver: mpsc::UnboundedReceiver<Submission>,
+	mut receiver: mpsc::UnboundedReceiver<Pending>,
 	config: IngestConfig,
 	tail: Arc<Tail>,
 	managed: bool,
@@ -454,8 +486,10 @@ async fn write_batches(
 
 	let mut carry = None;
 
-	while let Some(mut submissions) = next_batch(&mut receiver, &config, &mut carry).await {
-		match write(&db, &mut submissions, &config, managed, &tail).await {
+	while let Some((mut submissions, mut replies)) =
+		next_batch(&mut receiver, &config, &mut carry).await
+	{
+		match write(&db, &mut submissions, &config, managed, &tail, &mut replies).await {
 			Ok(stored) => {
 				let stored_total: u32 = stored.iter().map(|committed| committed.stored).sum();
 
@@ -478,14 +512,13 @@ async fn write_batches(
 					}
 				}
 
-				for (submission, committed) in submissions.into_iter().zip(stored) {
-					let _ = submission.done.send(Ok(committed));
+				for (reply, committed) in replies.into_iter().zip(stored) {
+					let _ = reply.send(Ok(committed));
 				}
 			}
 			Err(error) => {
-				let message = error.clone();
-				for submission in submissions {
-					let _ = submission.done.send(Err(message.clone()));
+				for reply in replies {
+					let _ = reply.send(Err(error.clone()));
 				}
 			}
 		}
@@ -550,31 +583,47 @@ fn discard_expired(submissions: &mut [Submission], cutoff: Timestamp) -> Timesta
 	now
 }
 
-/// Writes one batch and appends only the committed events to the tail.
-async fn write(
-	db: &Db,
-	submissions: &mut [Submission],
-	config: &IngestConfig,
-	managed: bool,
-	tail: &Tail,
-) -> Result<Vec<Committed>, String> {
-	let dialect = db.dialect();
-	if managed && submissions[0].admission.is_none() {
-		return Err("missing collection admission".into());
-	}
+// Snapshot each affected key before the first insert. Sessions and names
+// can be shared by multiple events and can already exist on this replica.
+async fn track_batch(
+	storage: &mut Storage,
+	tx: &leptoskit_db::Tx,
+	submissions: &[Submission],
+) -> leptoskit_db::Result<()> {
+	let rows = || submissions.iter().flat_map(|s| &s.rows);
+	storage
+		.track(tx, Table::Events, rows().map(|r| r.uuid), Value::Uuid)
+		.await?;
+	storage
+		.track(
+			tx,
+			Table::Contexts,
+			submissions.iter().flat_map(|s| &s.contexts).map(|c| c.id),
+			Value::Int,
+		)
+		.await?;
+	storage
+		.track(
+			tx,
+			Table::Sessions,
+			rows().filter_map(|r| r.session_id),
+			Value::Uuid,
+		)
+		.await?;
+	storage
+		.track(tx, Table::Definitions, rows().map(|r| &r.name), |name| {
+			Value::Text(name.clone())
+		})
+		.await?;
+	Ok(())
+}
 
-	let tx = db.begin().await.map_err(|error| error.to_string())?;
-	let now = if managed
-		&& let Some(cutoff) = managed::lock_retention(&tx, managed::RetentionLock::Writer)
-			.await
-			.map_err(|error| error.to_string())?
-	{
-		discard_expired(submissions, cutoff)
-	} else {
-		submissions[0].received_at
-	};
-	let admission = submissions[0].admission.as_ref();
-
+async fn insert_contexts<'a>(
+	tx: &leptoskit_db::Tx,
+	submissions: &'a [Submission],
+	now: Timestamp,
+) -> leptoskit_db::Result<Vec<&'a ContextRow>> {
+	let dialect = tx.dialect();
 	let mut contexts: Vec<&ContextRow> = Vec::new();
 
 	for context in submissions
@@ -585,6 +634,7 @@ async fn write(
 			contexts.push(context);
 		}
 	}
+
 	for chunk in contexts.chunks(ROWS_PER_STATEMENT) {
 		let mut statement = Insert::new(dialect, "contexts", &["id", "properties", "first_seen"]);
 
@@ -596,10 +646,86 @@ async fn write(
 			]);
 		}
 
-		tx.execute(statement.on_conflict_do_nothing("id"))
-			.await
-			.map_err(|error| error.to_string())?;
+		tx.execute(statement.on_conflict_do_nothing("id")).await?;
 	}
+
+	Ok(contexts)
+}
+
+async fn insert_warnings(
+	tx: &leptoskit_db::Tx,
+	warnings: &[Warning],
+	now: Timestamp,
+	managed: bool,
+) -> leptoskit_db::Result<Vec<Value>> {
+	let dialect = tx.dialect();
+	let mut warning_ids = Vec::new();
+
+	for chunk in warnings.chunks(ROWS_PER_STATEMENT) {
+		let mut statement = Insert::new(
+			dialect,
+			"ingestion_warnings",
+			&["id", "at", "reason", "count", "detail"],
+		);
+
+		for warning in chunk {
+			let mut detail = warning.detail.clone();
+			truncate(&mut detail, 400);
+			let id = Value::Uuid(Uuid::new_v4());
+
+			if managed {
+				warning_ids.push(id.clone());
+			}
+
+			statement.row(vec![
+				id,
+				Value::Timestamp(now),
+				Value::Text(warning.reason.clone()),
+				Value::Int(i64::from(warning.count)),
+				Value::Text(detail),
+			]);
+		}
+
+		tx.execute(statement.finish()).await?;
+	}
+
+	Ok(warning_ids)
+}
+
+/// Writes one batch and appends only the committed events to the tail.
+async fn write(
+	db: &Db,
+	submissions: &mut [Submission],
+	config: &IngestConfig,
+	managed: bool,
+	tail: &Tail,
+	replies: &mut Vec<Reply>,
+) -> Result<Vec<Committed>, IngestError> {
+	let dialect = db.dialect();
+
+	if managed && submissions[0].admission.is_none() {
+		return Err(IngestError::Database("missing collection admission".into()));
+	}
+
+	let tx = db.begin().await?;
+	let mut storage = if managed {
+		Some(Storage::begin(&tx, config.managed_usage_storage_bytes).await?)
+	} else {
+		None
+	};
+	let now = if let Some(cutoff) = storage.as_ref().and_then(|s| s.cutoff) {
+		discard_expired(submissions, cutoff)
+	} else {
+		submissions[0].received_at
+	};
+
+	let admission = submissions[0].admission.as_ref();
+
+	if let Some(storage) = &mut storage {
+		track_batch(storage, &tx, submissions).await?;
+	}
+
+	let contexts = insert_contexts(&tx, submissions, now).await?;
 
 	let (committed, inserted, volumes) = insert_events(&tx, dialect, submissions).await?;
 
@@ -661,38 +787,23 @@ async fn write(
 			 excluded.\"last_seen\"), \"volume\" = \"event_definitions\".\"volume\" + \
 			 excluded.\"volume\""
 		);
-		tx.execute(statement)
-			.await
-			.map_err(|error| error.to_string())?;
+		tx.execute(statement).await?;
 	}
 
-	for chunk in warnings.chunks(ROWS_PER_STATEMENT) {
-		let mut statement = Insert::new(
-			dialect,
-			"ingestion_warnings",
-			&["id", "at", "reason", "count", "detail"],
-		);
+	let warning_ids = insert_warnings(&tx, &warnings, now, managed).await?;
 
-		for warning in chunk {
-			let mut detail = warning.detail.clone();
-			truncate(&mut detail, 400);
-			statement.row(vec![
-				Value::Uuid(Uuid::new_v4()),
-				Value::Timestamp(now),
-				Value::Text(warning.reason.clone()),
-				Value::Int(i64::from(warning.count)),
-				Value::Text(detail),
-			]);
+	if let Some(mut storage) = storage {
+		storage.warnings(warning_ids);
+		storage.finish(&tx).await?;
+		// An over-budget batch must never get a successful queued response.
+		if config.ack == Ack::Queued {
+			for (reply, result) in replies.drain(..).zip(&committed) {
+				let _ = reply.send(Ok(*result));
+			}
 		}
-
-		tx.execute(statement.finish())
-			.await
-			.map_err(|error| error.to_string())?;
 	}
 
-	managed::commit(tx, admission)
-		.await
-		.map_err(|error| error.to_string())?;
+	managed::commit(tx, admission).await?;
 	// insert_events returns only new rows, in submission order. A
 	// retry contributes zero rows and cannot refresh a receipt.
 	let receipts = submissions

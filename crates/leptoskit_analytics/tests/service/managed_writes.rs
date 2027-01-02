@@ -57,6 +57,10 @@ impl Collector {
 
 	async fn with_config(config: service::IngestConfig) -> Self {
 		let db = leptoskit_db::testing::sqlite_migrated(service::MIGRATIONS).await;
+		Self::on(db, config).await
+	}
+
+	async fn on(db: Db, config: service::IngestConfig) -> Self {
 		let control = Db::connect("sqlite::memory:").await.unwrap();
 		let lock = control.clone();
 		let (policy, current) = watch::channel(Some(enabled()));
@@ -325,7 +329,11 @@ async fn collection_queued_before_reactivation_cannot_share_a_fresh_commit() {
 	};
 	assert!(send("first").await.is_success());
 	collector.writing().await;
-	assert!(send("queued").await.is_success());
+	// A queued acknowledgement now waits for the previous transaction to
+	// release its storage reservation. Admit this request under the old policy.
+	let queued = send("queued");
+	tokio::pin!(queued);
+	assert!(futures::poll!(&mut queued).is_pending());
 	collector.policy.send_replace(Some(Policy {
 		analytics: false,
 		revision: 2,
@@ -335,8 +343,12 @@ async fn collection_queued_before_reactivation_cannot_share_a_fresh_commit() {
 		revision: 3,
 		..enabled()
 	}));
-	assert!(send("fresh").await.is_success());
+	let fresh = send("fresh");
+	tokio::pin!(fresh);
+	assert!(futures::poll!(&mut fresh).is_pending());
 	blocker.rollback().await.unwrap();
+	assert!(queued.await.is_success());
+	assert!(fresh.await.is_success());
 
 	// The stale queued batch, the new batch, then its live tick after commit.
 	for _ in 0..3 {
@@ -346,4 +358,246 @@ async fn collection_queued_before_reactivation_cannot_share_a_fresh_commit() {
 	assert_eq!(managed::usage(&collector.db).await.unwrap(), 1);
 	let stored = rows(&collector.db, "SELECT name FROM events").await;
 	assert_eq!(super::text(&stored[0][0]), "fresh");
+}
+
+async fn stored_bytes(db: &Db) -> u64 {
+	let totals = rows(
+		db,
+		"SELECT usage_bytes FROM analytics_retention WHERE id = 1",
+	)
+	.await;
+	let leptoskit_db::Value::Int(bytes) = totals[0][0] else {
+		panic!("missing usage measurement");
+	};
+	u64::try_from(bytes).unwrap()
+}
+
+fn upload_status(path: &str) -> StatusCode {
+	if path == "v1/crashes/names" {
+		StatusCode::NO_CONTENT
+	} else {
+		StatusCode::OK
+	}
+}
+
+async fn record_crash(full: &Collector, crashes: Vec<(&str, Vec<u8>)>) -> Uuid {
+	use leptoskit_db::Column as _;
+	let db = &full.db;
+
+	for (path, body) in crashes {
+		assert_eq!(
+			post(full.router.clone(), path, Body::from(body)).await,
+			upload_status(path),
+			"{path}"
+		);
+	}
+
+	assert_eq!(rows(db, "SELECT id FROM crash_reports").await.len(), 1);
+	assert_eq!(rows(db, "SELECT * FROM crash_names").await.len(), 1);
+	let issues = rows(db, "SELECT id FROM crash_issues").await;
+	let id = Uuid::from_value(issues[0][0].clone()).unwrap();
+	let status = json!({"id":id,"status":service::crashes::CrashStatus::Ignored});
+
+	assert_eq!(
+		post(
+			full.router.clone(),
+			"api/set_crash_status",
+			Body::from(status.to_string())
+		)
+		.await,
+		StatusCode::OK
+	);
+	assert_eq!(
+		rows(db, "SELECT id FROM crash_issues WHERE status = 'ignored'")
+			.await
+			.len(),
+		1
+	);
+	id
+}
+
+async fn expire_usage(db: &Db, bytes: u64) {
+	// Expire the rows while leaving the server's current clock after the cutoff.
+	let now = leptoskit_db::now();
+	let old = (now - chrono::TimeDelta::days(8)).to_rfc3339();
+	db.run_script(&format!(
+		"UPDATE events SET received_at = '{old}';
+		UPDATE contexts SET first_seen = '{old}';
+		UPDATE apm_windows SET received_at = '{old}';
+		UPDATE ingestion_warnings SET \"at\" = '{old}';"
+	))
+	.await
+	.unwrap();
+	assert_eq!(
+		managed::prune(db, now, NonZeroU16::new(7).unwrap())
+			.await
+			.unwrap(),
+		3
+	);
+	let retained = stored_bytes(db).await;
+	assert!(retained > 0 && retained < bytes);
+	for table in [
+		"events",
+		"sessions",
+		"contexts",
+		"apm_windows",
+		"ingestion_warnings",
+	] {
+		assert!(
+			rows(db, &format!("SELECT * FROM {table}")).await.is_empty(),
+			"{table}"
+		);
+	}
+	assert_eq!(rows(db, "SELECT id FROM crash_reports").await.len(), 1);
+
+	assert_eq!(managed::usage(db).await.unwrap(), 3);
+}
+
+async fn assert_usage_full(full: &Collector, usage: &[(&str, Vec<u8>)]) {
+	for (path, body) in usage {
+		let request = Request::post(format!("{PREFIX}/{path}"))
+			.header("content-type", "application/json")
+			.header("authorization", format!("Bearer {TOKEN}"))
+			.body(Body::from(body.clone()))
+			.unwrap();
+		let response = full.router.clone().oneshot(request).await.unwrap();
+		assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS, "{path}");
+		let message = leptoskit_axum::axum::body::to_bytes(response.into_body(), 4096)
+			.await
+			.unwrap();
+		assert!(
+			String::from_utf8_lossy(&message).contains("storage allowance"),
+			"{path}"
+		);
+	}
+
+	assert_eq!(managed::usage(&full.db).await.unwrap(), 3);
+	assert_eq!(
+		rows(&full.db, "SELECT id FROM ingestion_warnings")
+			.await
+			.len(),
+		1
+	);
+}
+
+async fn fill_project(db: &Db, usage: &[(&str, Vec<u8>)]) -> u64 {
+	let collector = Collector::on(db.clone(), service::IngestConfig::default()).await;
+	let mut bytes = 0;
+
+	for (path, body) in usage {
+		assert_eq!(
+			post(collector.router.clone(), path, Body::from(body.clone())).await,
+			StatusCode::OK,
+			"{path}"
+		);
+		let next = stored_bytes(db).await;
+		assert!(next > bytes, "{path}");
+		bytes = next;
+	}
+
+	drop(collector);
+
+	assert_eq!(rows(db, "SELECT id FROM ingestion_warnings").await.len(), 1);
+	bytes
+}
+
+async fn storage_allowance(db: Db) {
+	// Fill a real project, then restart at exactly its current allowance.
+	let mixed = json!({"batch":[
+		{"event":"opened", "distinct_id":"guest"},
+		{"event":"", "distinct_id":"guest"}
+	]})
+	.to_string();
+	let mut usage = uploads();
+	let crashes = usage.split_off(4);
+	usage.push(("api/capture", mixed.into_bytes()));
+	let bytes = fill_project(&db, &usage).await;
+	let config = service::IngestConfig {
+		managed_usage_storage_bytes: bytes,
+		..Default::default()
+	};
+	let full = Collector::on(db.clone(), config).await;
+	assert_usage_full(&full, &usage).await;
+
+	let id = record_crash(&full, crashes).await;
+	assert_eq!(stored_bytes(&db).await, bytes);
+	expire_usage(&db, bytes).await;
+
+	for (path, body) in usage {
+		assert_eq!(
+			post(full.router.clone(), path, Body::from(body)).await,
+			upload_status(path),
+			"{path}"
+		);
+	}
+
+	assert_eq!(stored_bytes(&db).await, bytes);
+	assert_eq!(managed::usage(&db).await.unwrap(), 6);
+	assert_eq!(
+		post(
+			full.router.clone(),
+			"api/delete_crash",
+			Body::from(json!({"id":id}).to_string())
+		)
+		.await,
+		StatusCode::OK
+	);
+	assert!(rows(&db, "SELECT id FROM crash_reports").await.is_empty());
+	assert_eq!(stored_bytes(&db).await, bytes);
+}
+
+#[tokio::test]
+async fn sqlite_managed_storage_allowance() {
+	storage_allowance(leptoskit_db::testing::sqlite_migrated(service::MIGRATIONS).await).await;
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "requires LEPTOSKIT_ANALYTICS_TEST_POSTGRES pointing to an empty private test database"]
+async fn postgres_managed_storage_allowance() {
+	let url = std::env::var("LEPTOSKIT_ANALYTICS_TEST_POSTGRES").expect("private Postgres URL");
+	let db = Db::connect(&url).await.unwrap();
+	db.migrate(service::POSTGRES_MIGRATIONS).await.unwrap();
+	storage_allowance(db).await;
+}
+
+#[tokio::test]
+async fn sqlite_self_hosted_ignores_zero_managed_storage_allowance() {
+	self_hosted(leptoskit_db::testing::sqlite_migrated(service::MIGRATIONS).await).await;
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+#[ignore = "requires LEPTOSKIT_ANALYTICS_TEST_POSTGRES pointing to an empty private test database"]
+async fn postgres_self_hosted_ignores_zero_managed_storage_allowance() {
+	let url = std::env::var("LEPTOSKIT_ANALYTICS_TEST_POSTGRES").expect("private Postgres URL");
+	let db = Db::connect(&url).await.unwrap();
+	db.migrate(service::POSTGRES_MIGRATIONS).await.unwrap();
+	self_hosted(db).await;
+}
+
+async fn self_hosted(db: Db) {
+	let (router, _) = service::routes_with(
+		db.clone(),
+		None,
+		service::IngestConfig {
+			managed_usage_storage_bytes: 0,
+			..Default::default()
+		},
+		ServiceCallers::new(Anonymous).caller(TOKEN, rpc::server::APP_CALLER),
+	);
+
+	for (path, body) in uploads() {
+		assert_eq!(
+			post(router.clone(), path, Body::from(body)).await,
+			upload_status(path),
+			"{path}"
+		);
+	}
+
+	assert_eq!(managed::usage(&db).await.unwrap(), 2);
+	assert_eq!(
+		rows(&db, "SELECT usage_bytes FROM analytics_retention").await,
+		vec![vec![leptoskit_db::Value::Null]]
+	);
 }
