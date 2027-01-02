@@ -1003,6 +1003,8 @@ pub struct World {
 	pub(crate) settings: Settings,
 	/// What light reaches each part of the place that the scene shows.
 	pub(crate) light_probes: Option<Arc<LightProbes>>,
+	/// Active surface marks (projected decals) anchored in world or model space.
+	pub(crate) marks: crate::marks::WorldMarks,
 	limits: SceneLimits,
 	aspect: f32,
 	raycasts: usize,
@@ -1045,6 +1047,80 @@ impl World {
 	pub fn set_light_probes(&mut self, probes: Option<Arc<LightProbes>>) {
 		self.light_probes = probes;
 		self.changed = true;
+	}
+
+	/// Adds a projected [`SurfaceMark`](crate::SurfaceMark) anchored in world
+	/// space or to a spawned model/part, returning a [`MarkHandle`](crate::MarkHandle)
+	/// for in-place updates or removal.
+	///
+	/// A mark paints every opaque surface inside its projection box, including
+	/// another model that moves through it. Marks are not drawn into a
+	/// multiview target or a captured environment map. The scene holds up to
+	/// 4096 marks and forgets the oldest past that; a mark whose node is gone or
+	/// hidden is kept but not drawn.
+	pub fn add_surface_mark(
+		&mut self,
+		mark: crate::marks::SurfaceMark,
+	) -> crate::marks::MarkHandle {
+		self.changed = true;
+		self.marks.add(mark)
+	}
+
+	/// Updates an existing surface mark in place (e.g., advancing crack growth
+	/// or wetness). Returns `false` if `handle` is no longer present.
+	pub fn update_surface_mark(
+		&mut self,
+		handle: crate::marks::MarkHandle,
+		mark: crate::marks::SurfaceMark,
+	) -> bool {
+		let updated = self.marks.update(handle, mark);
+		self.changed |= updated;
+		updated
+	}
+
+	/// Removes a previously added surface mark by [`MarkHandle`](crate::MarkHandle).
+	pub fn remove_surface_mark(&mut self, handle: crate::marks::MarkHandle) -> bool {
+		let removed = self.marks.remove(handle);
+		self.changed |= removed;
+		removed
+	}
+
+	/// Replaces all surface marks from `marks`, reusing host storage with zero
+	/// allocations in steady state.
+	pub fn set_surface_marks(&mut self, marks: &[crate::marks::SurfaceMark]) {
+		self.marks.set_slice(marks);
+		self.changed = true;
+	}
+
+	/// Removes every surface mark from the scene.
+	pub fn clear_surface_marks(&mut self) {
+		if !self.marks.is_empty() {
+			self.marks.clear();
+			self.changed = true;
+		}
+	}
+
+	/// Iterates over all surface marks currently stored in the scene.
+	pub fn surface_marks(&self) -> impl Iterator<Item = &crate::marks::SurfaceMark> {
+		self.marks.iter()
+	}
+
+	/// Number of surface marks currently stored in the scene.
+	#[must_use]
+	pub fn surface_mark_count(&self) -> usize {
+		self.marks.len()
+	}
+
+	/// Configures the concurrent GPU surface-mark budget (desktop vs mobile cap).
+	pub fn set_surface_mark_budget(&mut self, budget: crate::marks::SurfaceMarkBudget) {
+		self.marks.set_budget(budget);
+		self.changed = true;
+	}
+
+	/// Returns the scene's active surface-mark budget.
+	#[must_use]
+	pub fn surface_mark_budget(&self) -> crate::marks::SurfaceMarkBudget {
+		self.marks.budget()
 	}
 
 	/// The most this scene holds.
