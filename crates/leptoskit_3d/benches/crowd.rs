@@ -19,6 +19,7 @@ mod fixture;
 #[cfg(not(target_arch = "wasm32"))]
 #[expect(unsafe_code, reason = "a counting global allocator requires unsafe")]
 mod counted {
+	#![allow(clippy::missing_const_for_thread_local)]
 	use std::alloc::GlobalAlloc;
 	use std::alloc::Layout;
 	use std::alloc::System;
