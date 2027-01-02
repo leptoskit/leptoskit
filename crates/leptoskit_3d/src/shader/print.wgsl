@@ -231,16 +231,12 @@ fn knockout_skinned_vertex(vertex: KnockoutVertex, skin: Skin, instance: Knockou
 	var position = vertex.position;
 	var normal = vertex.normal;
 	morph(instance.params.y, vertex.index, &position, &normal);
-	let first = instance.params.x;
-	let skinning = joint(first, skin.joints.x) * skin.weights.x
-		+ joint(first, skin.joints.y) * skin.weights.y
-		+ joint(first, skin.joints.z) * skin.weights.z
-		+ joint(first, skin.joints.w) * skin.weights.w;
-	let m = mat3x3<f32>(skinning[0].xyz, skinning[1].xyz, skinning[2].xyz);
+	let rows = skin_rows(instance.params.x, skin);
+	let m = skin_linear(rows);
 	let world_normal = knockout_normal(m, ink_vertex.xyz, normal, vertex.normal);
 	let local = local_position(vertex.position, instance.params.w);
 	return knockout(
-		skinning * vec4<f32>(position, 1.0),
+		skin_position(rows, position),
 		world_normal,
 		local,
 		vertex.uv.xy,

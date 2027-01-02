@@ -46,12 +46,8 @@ fn place(index: u32, position: vec3<f32>, placed: Placed) -> vec4<f32> {
 }
 
 fn place_skinned(index: u32, position: vec3<f32>, skin: Skin, placed: Placed) -> vec4<f32> {
-	let first = placed.params.x;
-	let skinning = joint(first, skin.joints.x) * skin.weights.x
-		+ joint(first, skin.joints.y) * skin.weights.y
-		+ joint(first, skin.joints.z) * skin.weights.z
-		+ joint(first, skin.joints.w) * skin.weights.w;
-	let world = skinning * morphed(placed.params.y, index, position);
+	let moved = morphed(placed.params.y, index, position);
+	let world = skin_position(skin_rows(placed.params.x, skin), moved.xyz);
 	return globals.view_projection * world;
 }
 

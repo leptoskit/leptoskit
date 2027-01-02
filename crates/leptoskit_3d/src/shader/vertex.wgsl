@@ -79,6 +79,45 @@ fn joint(first: u32, index: u32) -> mat4x4<f32> {
 	return transpose(mat4x4<f32>(r0, r1, r2, vec4<f32>(0.0, 0.0, 0.0, 1.0)));
 }
 
+// Blended 3x4 affine skinning matrix stored in row form, avoiding 4x4 transposes
+// and skipping texture fetches for zero-weight joint slots.
+struct SkinRows {
+	r0: vec4<f32>,
+	r1: vec4<f32>,
+	r2: vec4<f32>,
+}
+
+fn add_joint_row(first: u32, index: u32, w: f32, rows: ptr<function, SkinRows>) {
+	if (w > 0.0) {
+		let at = first + index * 3u;
+		(*rows).r0 += data_texel(at) * w;
+		(*rows).r1 += data_texel(at + 1u) * w;
+		(*rows).r2 += data_texel(at + 2u) * w;
+	}
+}
+
+fn skin_rows(first: u32, skin: Skin) -> SkinRows {
+	var rows = SkinRows(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+	add_joint_row(first, skin.joints.x, skin.weights.x, &rows);
+	add_joint_row(first, skin.joints.y, skin.weights.y, &rows);
+	add_joint_row(first, skin.joints.z, skin.weights.z, &rows);
+	add_joint_row(first, skin.joints.w, skin.weights.w, &rows);
+	return rows;
+}
+
+fn skin_position(rows: SkinRows, position: vec3<f32>) -> vec4<f32> {
+	let p = vec4<f32>(position, 1.0);
+	return vec4<f32>(dot(rows.r0, p), dot(rows.r1, p), dot(rows.r2, p), 1.0);
+}
+
+fn skin_linear(rows: SkinRows) -> mat3x3<f32> {
+	return mat3x3<f32>(
+		vec3<f32>(rows.r0.x, rows.r1.x, rows.r2.x),
+		vec3<f32>(rows.r0.y, rows.r1.y, rows.r2.y),
+		vec3<f32>(rows.r0.z, rows.r1.z, rows.r2.z),
+	);
+}
+
 fn morph_delta(texel: u32) -> vec4<u32> {
 	return textureLoad(morphs, vec2<u32>(texel % MORPH_WIDTH, texel / MORPH_WIDTH), 0);
 }
@@ -229,25 +268,19 @@ fn skinned_vertex(vertex: Vertex, skin: Skin, instance: Instance) -> Varyings {
 	var normal = vertex.normal;
 	morph(instance.params.y, vertex.index, &position, &normal);
 	let first = instance.params.x;
-	let joint_x = joint(first, skin.joints.x);
-	let joint_y = joint(first, skin.joints.y);
-	let joint_z = joint(first, skin.joints.z);
-	let joint_w = joint(first, skin.joints.w);
-	let skinning = joint_x * skin.weights.x
-		+ joint_y * skin.weights.y
-		+ joint_z * skin.weights.z
-		+ joint_w * skin.weights.w;
-	let world = skinning * vec4<f32>(position, 1.0);
-	let m = mat3x3<f32>(skinning[0].xyz, skinning[1].xyz, skinning[2].xyz);
+	let rows = skin_rows(first, skin);
+	let world = skin_position(rows, position);
+	let m = skin_linear(rows);
 	let det_sign = select(1.0, -1.0, dot(m[0], cross(m[1], m[2])) < 0.0);
 	var moved_n = vec3<f32>(0.0);
 	var moved_t = vec3<f32>(0.0);
 	if ((instance.params.w & FOLLOWS_SURFACE) != 0u) {
+		let p = vec4<f32>(position, 1.0);
 		let joints = mat4x3<f32>(
-			(joint_x * vec4<f32>(position, 1.0) - world).xyz,
-			(joint_y * vec4<f32>(position, 1.0) - world).xyz,
-			(joint_z * vec4<f32>(position, 1.0) - world).xyz,
-			(joint_w * vec4<f32>(position, 1.0) - world).xyz,
+			(joint(first, skin.joints.x) * p - world).xyz,
+			(joint(first, skin.joints.y) * p - world).xyz,
+			(joint(first, skin.joints.z) * p - world).xyz,
+			(joint(first, skin.joints.w) * p - world).xyz,
 		);
 		let directions = moved_directions(vertex, instance.params.y, m, joints);
 		moved_n = cross(directions[0], directions[1]) * det_sign;

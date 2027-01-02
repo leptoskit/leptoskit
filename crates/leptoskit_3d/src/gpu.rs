@@ -787,6 +787,18 @@ pub(crate) fn moved_vertex_layouts<Record>() -> [wgpu::VertexBufferLayout<'stati
 	]
 }
 
+/// Vertex buffer layouts for motion vectors of GPU compute-skinned meshes:
+/// current deformed position (`@location(0)`), instance marks, and previous
+/// frame deformed position (`@location(1)`).
+pub(crate) fn moved_deformed_vertex_layouts<Record>() -> [wgpu::VertexBufferLayout<'static>; 3] {
+	const LAST_POS: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![1 => Float32x3];
+	[
+		buffer_layout::<crate::asset::Vertex>(wgpu::VertexStepMode::Vertex, &CASTER_VERTEX),
+		buffer_layout::<Record>(wgpu::VertexStepMode::Instance, &MOVED_INSTANCE),
+		buffer_layout::<crate::asset::Vertex>(wgpu::VertexStepMode::Vertex, &LAST_POS),
+	]
+}
+
 /// Vertex, instance, and skin buffer layouts for the depth that is drawn before
 /// the scene, for whole parts or for those their material cuts parts out of.
 pub(crate) fn depth_vertex_layouts(is_cut: bool) -> [wgpu::VertexBufferLayout<'static>; 3] {

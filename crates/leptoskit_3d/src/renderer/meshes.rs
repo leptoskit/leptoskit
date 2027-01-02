@@ -40,12 +40,8 @@ impl Renderer {
 	/// still loading. A `capture` is drawn once and kept, so it waits, as a still
 	/// does.
 	pub(super) fn compile_meshes(&mut self, pipelines: &Arc<Pipelines>, capture: bool) -> bool {
-		let styled = has_style(&self.world);
-		let usual = usual_classes(styled);
-		let probes = self.probes.is_some();
-		let is_new = pipelines.is_new();
 		let is_kept = capture || self.still != Still::No;
-		let waits = is_kept || is_new || self.frames == 0;
+		let waits = is_kept || pipelines.is_new() || self.frames == 0;
 		// The web has no threads.
 		let goes_on = !waits && cfg!(not(target_arch = "wasm32"));
 		let mut last = None;
@@ -54,8 +50,8 @@ impl Renderer {
 		// These come into the picture now, or no longer have anything stand in.
 		let appears = !capture && self.awaited.drain(..).any(|variant| pipelines.has(variant));
 
-		for draw in &self.scratch.draws {
-			let variant = draw.variant;
+		for (draw_idx, draw) in self.scratch.draws.iter().enumerate() {
+			let variant = self.effective_draw_variant(draw_idx, draw.variant);
 
 			if pipelines.has(variant) {
 				continue;
@@ -63,13 +59,14 @@ impl Renderer {
 
 			if goes_on {
 				waiting += draw.instances.len() as u32;
-
-				if last.replace(variant) != Some(variant) {
-					pipelines.start(&self.gpu, variant);
-					self.awaited.push(variant);
-					self.world.ask_for_frame();
-				}
-
+				start_pending_variant(
+					&self.gpu,
+					pipelines,
+					variant,
+					&mut last,
+					&mut self.awaited,
+					&mut self.world,
+				);
 				continue;
 			}
 
@@ -77,12 +74,51 @@ impl Renderer {
 				.compile_mesh(self.gpu.device(), pipelines, variant);
 		}
 
+		self.prewarm_mesh_pipelines(pipelines, capture);
+
+		if !capture {
+			self.waiting = waiting;
+		}
+
+		appears
+	}
+
+	/// Resolves the pipeline variant needed for `draw_idx`, switching compute-skinned
+	/// draws onto their matching non-skinned static variant.
+	fn effective_draw_variant(&self, draw_idx: usize, variant: Variant) -> Variant {
+		let deformed = self
+			.frame_skinner
+			.as_ref()
+			.is_some_and(|skinner| skinner.is_draw_deformed(draw_idx));
+
+		if deformed {
+			Variant {
+				skinned: false,
+				..variant
+			}
+		} else {
+			variant
+		}
+	}
+
+	fn prewarm_mesh_pipelines(&self, pipelines: &Arc<Pipelines>, capture: bool) {
+		let styled = has_style(&self.world);
+		let usual = usual_classes(styled);
+		let probes = self.probes.is_some();
+		let is_new = pipelines.is_new();
+		let is_kept = capture || self.still != Still::No;
+		let waits = is_kept || is_new || self.frames == 0;
+
 		if !waits {
 			for class in usual {
 				let first = Variant::simplest(*class).in_scene(styled, probes);
 				pipelines.start(&self.gpu, first);
 			}
-		} else if is_new && !is_kept && self.scratch.draws.is_empty() {
+
+			return;
+		}
+
+		if is_new && !is_kept && self.scratch.draws.is_empty() {
 			// The models are still loading. The first to come in finds these.
 			for variant in Variant::all(usual[0]) {
 				let variant = variant.in_scene(styled, probes);
@@ -90,12 +126,6 @@ impl Renderer {
 					.compile_mesh(self.gpu.device(), pipelines, variant);
 			}
 		}
-
-		if !capture {
-			self.waiting = waiting;
-		}
-
-		appears
 	}
 
 	/// The variants that the next frame is likely to draw.
@@ -113,6 +143,21 @@ impl Renderer {
 		expected.sort_unstable();
 		expected.dedup();
 		expected
+	}
+}
+
+fn start_pending_variant(
+	gpu: &crate::gpu::Gpu,
+	pipelines: &Arc<Pipelines>,
+	variant: Variant,
+	last: &mut Option<Variant>,
+	awaited: &mut Vec<Variant>,
+	world: &mut World,
+) {
+	if last.replace(variant) != Some(variant) {
+		pipelines.start(gpu, variant);
+		awaited.push(variant);
+		world.ask_for_frame();
 	}
 }
 

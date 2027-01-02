@@ -23,10 +23,14 @@ use super::Sight;
 use super::ViewParams;
 use super::instance_record;
 use super::is_blended;
+use super::part_ink;
+use super::shadow_record;
 use crate::asset::Aabb;
+use crate::asset::AlphaMode;
 use crate::asset::Asset;
 use crate::asset::InkVertex;
 use crate::asset::Primitive;
+use crate::asset::SkinVertex;
 use crate::asset::Vertex;
 use crate::casters::CasterVolumes;
 use crate::casters::Mark;
@@ -38,6 +42,7 @@ use crate::gpu::MeshClass;
 use crate::gpu::Shared;
 use crate::gpu::Variant;
 use crate::morph_sums::MorphSource;
+use crate::protocol::Ink;
 use crate::protocol::NodeId;
 use crate::upload::GpuMaterial;
 use crate::upload::Growable;
@@ -57,6 +62,41 @@ const POSED: u32 = 1 << 31;
 
 /// How many bytes an instance has.
 const RECORD: usize = size_of::<InstanceRecord>();
+
+/// Compact invalidation bitmask separating static geometry, views, shadow casters,
+/// and soft shadow rebuilds.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Dirty(u8);
+
+impl Dirty {
+	const STATIC: u8 = 1 << 0;
+	const VIEWS: u8 = 1 << 1;
+	const CASTS: u8 = 1 << 2;
+	pub(super) const CASTING: u8 = 1 << 3;
+	const STATIC_SHADOWS: u8 = 1 << 4;
+
+	#[inline]
+	fn has(self, bits: u8) -> bool {
+		self.0 & bits != 0
+	}
+
+	#[inline]
+	fn set(&mut self, bits: u8) {
+		self.0 |= bits;
+	}
+
+	#[inline]
+	fn clear(&mut self, bits: u8) {
+		self.0 &= !bits;
+	}
+
+	#[inline]
+	pub(super) fn take(&mut self, bit: u8) -> bool {
+		let had = self.0 & bit != 0;
+		self.0 &= !bit;
+		had
+	}
+}
 
 /// The models of one scene, by node, and their parts.
 #[derive(Default)]
@@ -92,15 +132,38 @@ pub(super) struct Kept {
 	shown: usize,
 	/// The views that see each part, a bit for each, where the last frame drew it.
 	seen_by: Vec<u8>,
+	/// Each kept part's base ink weight before view-size outline culling.
+	base_ink: Vec<f32>,
+	/// Whether each kept part is outlined in the current views.
+	outlined: Vec<bool>,
 
 	/// What the frame draws, in order. Each number is, from its highest bits, a
 	/// group's rank, the depth, the node, and the part.
 	opaque: Vec<u128>,
 	/// The same from the depth on, farthest first.
 	transparent: Vec<u128>,
-	/// The views of the last frame, and its shadow maps.
+	/// Cached sorted static keys reused across frames where only posed characters move.
+	static_opaque: Vec<u128>,
+	static_transparent: Vec<u128>,
+	/// Per-frame posed keys sorted separately and linearly merged with static keys.
+	posed_opaque: Vec<u128>,
+	posed_transparent: Vec<u128>,
+	/// Reusable scratch buffer for `build_posed` group mappings.
+	posed_groups: Vec<(NodeId, u32)>,
+	/// Reusable scratch buffer for posed model soft shadows `(node, bounds, ground)`.
+	posed_shadows: Vec<(NodeId, Aabb, f32)>,
+	/// Cached static models eligible for soft ground-disc shadows, sorted by `NodeId`.
+	static_shadows: Vec<(NodeId, Aabb, f32)>,
+	/// Reusable scratch for coalesced dirty instance upload spans.
+	dirty_runs: Vec<Range<usize>>,
+	/// The views, viewports, shadow maps, soft shadow opacity, and ink of the last frame.
 	views: Vec<[Mat4; 2]>,
+	viewports: Vec<[f32; 4]>,
 	casts: CasterVolumes,
+	soft_shadow: f32,
+	ink: Option<Ink>,
+	/// Fine-grained invalidation flags separating static geometry from posed updates.
+	pub(super) dirty: Dirty,
 
 	/// How many frames were not like the one before them.
 	frames: u32,
@@ -117,6 +180,12 @@ struct Model {
 	asset: usize,
 	/// Its parts are here and in the places after it.
 	start: usize,
+	/// World-space union of all visible parts of this model, for soft shadows.
+	bounds: Aabb,
+	/// Ground Y height (`node.world.w_axis.y`), for soft shadows.
+	ground: f32,
+	/// Whether this model casts a soft shadow when CSM is disabled.
+	cast_shadow: bool,
 }
 
 /// An asset, and the nodes that show it.
@@ -139,6 +208,8 @@ struct Batch {
 	material: usize,
 	first_index: u32,
 	base_vertex: u32,
+	skin_base: Option<u32>,
+	morphs: MorphSource,
 }
 
 struct Group {
@@ -158,6 +229,7 @@ struct Tag {
 	group: u32,
 	node: NodeId,
 	casts: bool,
+	can_outline: bool,
 }
 
 impl Tag {
@@ -165,6 +237,7 @@ impl Tag {
 		group: NONE,
 		node: NodeId(0),
 		casts: false,
+		can_outline: false,
 	};
 }
 
@@ -284,21 +357,34 @@ impl Kept {
 		}
 	}
 
-	/// Whether a frame of `views`, with shadow maps around `casts`, would come out
-	/// as the last one did.
-	fn is_still(&mut self, views: &[ViewParams], casts: &CasterVolumes) -> bool {
-		let views = views.iter().map(|view| [view.view, view.projection]);
+	/// Whether a frame of `views`, with shadow maps around `casts` and soft
+	/// shadow opacity `soft_shadow`, would come out as the last one did.
+	fn is_still(&mut self, views: &[ViewParams], casts: &CasterVolumes, soft_shadow: f32) -> bool {
+		let matrices = views.iter().map(|view| [view.view, view.projection]);
+		let viewports = views.iter().map(|view| view.viewport);
+		let views_changed = !matrices.clone().eq(self.views.iter().copied())
+			|| !viewports.clone().eq(self.viewports.iter().copied());
+		let casts_changed = self.casts != *casts;
+		let shadow_changed = self.soft_shadow.to_bits() != soft_shadow.to_bits();
 
-		if self.changed.is_empty()
-			&& views.clone().eq(self.views.iter().copied())
-			&& self.casts == *casts
-		{
+		if self.changed.is_empty() && !views_changed && !casts_changed && !shadow_changed {
 			return true;
 		}
 
-		self.casts.copy_from(casts);
-		self.views.clear();
-		self.views.extend(views);
+		if views_changed {
+			self.views.clear();
+			self.views.extend(matrices);
+			self.viewports.clear();
+			self.viewports.extend(viewports);
+			self.dirty.set(Dirty::VIEWS);
+		}
+
+		if casts_changed {
+			self.casts.copy_from(casts);
+			self.dirty.set(Dirty::CASTS);
+		}
+
+		self.soft_shadow = soft_shadow;
 		false
 	}
 
@@ -316,6 +402,8 @@ impl Kept {
 		self.marks.resize(end, Mark::default());
 		self.changed_in.resize(end, 0);
 		self.seen_by.resize(end, 0);
+		self.base_ink.resize(end, 0.0);
+		self.outlined.resize(end, false);
 		self.blocks.resize(end.div_ceil(BLOCK), Block::EMPTY);
 		start
 	}
@@ -327,6 +415,7 @@ impl Kept {
 		self.tags[place] = tag;
 		self.bounds[place] = bounds;
 		self.changed_in[place] = self.frames;
+		self.dirty.set(Dirty::STATIC | Dirty::STATIC_SHADOWS);
 		let block = place / BLOCK;
 
 		if !std::mem::replace(&mut self.blocks[block].stale, true) {
@@ -343,8 +432,8 @@ impl Kept {
 		}
 	}
 
-	/// Works out a part that is shown, and puts it in its place.
-	fn write_part(&mut self, place: usize, limb: &Limb<'_>, primitive: &Primitive) {
+	/// Works out a part that is shown, and puts it in its place, returning its bounds.
+	fn write_part(&mut self, place: usize, limb: &Limb<'_>, primitive: &Primitive) -> Aabb {
 		let world = limb.instance.world[limb.index];
 		let overrides = &limb.instance.overrides[limb.index];
 		let material = &limb.asset.materials[primitive.material];
@@ -363,17 +452,32 @@ impl Kept {
 			material: primitive.material,
 			first_index: primitive.first_index,
 			base_vertex: primitive.base_vertex,
+			skin_base: None,
+			morphs: MorphSource::None,
 		};
 		let last = self.tags[place].group;
+		let ink = part_ink(overrides, material, blend, self.ink.as_ref());
+		let units = if self.ink.is_some() {
+			limb.asset.units.get(limb.index).copied().unwrap_or(1.0)
+		} else {
+			0.0
+		};
 		let tag = Tag {
 			group: self.group(last, batch, primitive.index_count, limb.slot),
 			node: limb.id,
 			casts: limb.instance.cast_shadow && !blend,
+			can_outline: !blend
+				&& material.alpha == AlphaMode::Opaque
+				&& self.ink.is_some_and(|ink| ink.width > 0.0),
 		};
-		self.put(place, tag, primitive.bounds.transformed(&world));
+		let bounds = primitive.bounds.transformed(&world);
+		self.put(place, tag, bounds);
+		self.base_ink[place] = if blend { 0.0 } else { ink[3] };
+		self.outlined[place] = false;
 		self.records[place] =
-			instance_record(overrides, material, world, [limb.plot, NONE], [0.0; 4], 0.0);
+			instance_record(overrides, material, world, [limb.plot, NONE], ink, units);
 		self.mark_part(place, limb.asset_id);
+		bounds
 	}
 
 	/// The group that the part at `place` is in, or [`NONE`].
@@ -453,6 +557,8 @@ impl Kept {
 				batch.material,
 				batch.first_index,
 				batch.base_vertex,
+				batch.skin_base,
+				batch.morphs,
 			)
 		});
 
@@ -460,60 +566,136 @@ impl Kept {
 			self.groups[index as usize].rank = rank as u32;
 		}
 
+		self.dirty.set(Dirty::STATIC);
 		self.sort_casters();
 	}
 
-	/// Lists what of the parts `sight` sees, and what casts a shadow in it.
+	/// Refreshes cached static visibility and/or shadow casters only for what changed.
 	fn look(&mut self, sight: &Sight<'_>) {
+		let need_seen = self.dirty.has(Dirty::STATIC | Dirty::VIEWS);
+		let need_casts = self.dirty.has(Dirty::STATIC | Dirty::CASTS);
+
+		if !need_seen && !need_casts {
+			return;
+		}
+
 		self.update_blocks();
-		self.casting.parts.clear();
+
+		if need_seen {
+			self.static_opaque.clear();
+			self.static_transparent.clear();
+		}
+
+		if need_casts {
+			self.casting.parts.clear();
+			self.dirty.set(Dirty::CASTING);
+		}
 
 		for index in 0..self.blocks.len() {
 			let (views, maps) = self.blocks[index].within(sight);
 			let start = index * BLOCK;
 			let places = start..(start + BLOCK).min(self.tags.len());
 
-			if maps != (0, 0) {
+			if need_casts && maps != (0, 0) {
 				self.find_casters(sight.casts, places.clone(), maps);
 			}
 
-			if views != (0, 0) {
+			if need_seen && views != (0, 0) {
 				self.find_seen(sight, places, views);
 			}
 		}
+
+		if need_seen {
+			self.static_opaque.sort_unstable();
+			self.static_transparent.sort_unstable();
+			self.dirty.clear(Dirty::VIEWS);
+		}
+
+		if need_casts {
+			self.dirty.clear(Dirty::CASTS);
+		}
+
+		self.dirty.clear(Dirty::STATIC);
+	}
+
+	/// Rebuilds the sorted list of static models that cast soft ground shadows.
+	fn rebuild_static_shadows(&mut self) {
+		if !self.dirty.take(Dirty::STATIC_SHADOWS) {
+			return;
+		}
+
+		self.static_shadows.clear();
+
+		for (&id, model) in &self.models {
+			if model.cast_shadow && !model.bounds.is_empty() && !self.posed.contains(&id) {
+				self.static_shadows.push((id, model.bounds, model.ground));
+			}
+		}
+
+		self.static_shadows.sort_unstable_by_key(|(id, _, _)| *id);
 	}
 
 	/// Lists which of the parts in `places` are in view. All of them are in the
 	/// views in `wholly`, and some may be in those in `partly`.
 	fn find_seen(&mut self, sight: &Sight<'_>, places: Range<usize>, (wholly, partly): (u8, u8)) {
 		for place in places {
-			let (tag, bounds) = (self.tags[place], &self.bounds[place]);
+			let (tag, bounds) = (self.tags[place], self.bounds[place]);
 
 			if tag.group == NONE {
 				continue;
 			}
 
-			let views = wholly | sight.seen_by(partly, bounds);
+			let views = wholly | sight.seen_by(partly, &bounds);
 
 			if views == 0 {
 				continue;
 			}
 
 			self.seen_by[place] = views;
-			let depth = sight.depth(bounds);
-			self.list(tag.group, depth, tag.node, place as u32);
+			self.update_part_ink(place, &bounds, tag, sight);
+			let depth = sight.depth(&bounds);
+			let group = &self.groups[tag.group as usize];
+			let depth = in_order(depth);
+
+			if group.batch.variant.blend {
+				self.static_transparent
+					.push(key(0, !depth, tag.node, place as u32));
+			} else {
+				self.static_opaque
+					.push(key(group.rank, depth, tag.node, place as u32));
+			}
 		}
 	}
 
-	/// Lists something of `group` that is in view: a part, or a [`POSED`] item.
-	fn list(&mut self, group: u32, depth: f32, node: NodeId, index: u32) {
+	/// Updates view-dependent outline culling for a kept part under ink styles,
+	/// marking its instance record dirty only when its effective ink weight flips.
+	fn update_part_ink(&mut self, place: usize, bounds: &Aabb, tag: Tag, sight: &Sight<'_>) {
+		if self.ink.is_none() {
+			self.outlined[place] = false;
+			return;
+		}
+
+		let weight = self.base_ink[place];
+		let inked = weight > 0.0 && sight.worth_outlining(bounds, weight);
+		let effective = if inked { weight } else { 0.0 };
+
+		if self.records[place].ink[3].to_bits() != effective.to_bits() {
+			self.records[place].ink[3] = effective;
+			self.changed_in[place] = self.frames;
+		}
+
+		self.outlined[place] = inked && tag.can_outline;
+	}
+
+	/// Lists a posed item of `group` that is in view.
+	fn list_posed(&mut self, group: u32, depth: f32, node: NodeId, index: u32) {
 		let group = &self.groups[group as usize];
 		let depth = in_order(depth);
 
 		if group.batch.variant.blend {
-			self.transparent.push(key(0, !depth, node, index));
+			self.posed_transparent.push(key(0, !depth, node, index));
 		} else {
-			self.opaque.push(key(group.rank, depth, node, index));
+			self.posed_opaque.push(key(group.rank, depth, node, index));
 		}
 	}
 
@@ -568,36 +750,50 @@ impl FrameScratch {
 		casts: &CasterVolumes,
 	) -> bool {
 		let mut changed = std::mem::take(&mut self.kept.changed);
+		let style_ink = world.settings.style.ink;
+		let same_world = world.take_redraws(&mut self.kept.viewer, &mut changed);
 
-		if !world.take_redraws(&mut self.kept.viewer, &mut changed) {
+		if !same_world || self.kept.ink != style_ink {
 			self.kept = Kept {
 				viewer: std::mem::take(&mut self.kept.viewer),
+				ink: style_ink,
 				..Kept::default()
 			};
 			self.assets.clear();
 			self.asset_index.clear();
 			self.plots.clear();
+			changed.clear();
 			changed.extend(world.nodes.keys());
 			changed.sort_unstable();
 			// Not even an empty scene is one that was drawn before.
 			self.kept.views.push([Mat4::NAN; 2]);
+			self.kept
+				.dirty
+				.set(Dirty::STATIC | Dirty::VIEWS | Dirty::CASTS);
 		}
 
 		for &id in &changed {
 			let shown = world.nodes.get(&id).filter(|node| !node.hidden);
 			let model = shown.and_then(|node| {
 				let instance = node.instance.as_ref()?;
-				Some((instance, instance.asset.as_ref()?))
+				Some((node.world.w_axis.y, instance, instance.asset.as_ref()?))
 			});
 
 			match model {
-				Some((instance, asset)) => self.keep(shared, gpu, id, instance, asset),
+				Some((ground, instance, asset)) => {
+					self.keep(shared, gpu, id, ground, instance, asset);
+				}
 				None => self.drop_model(id),
 			}
 		}
 
+		let soft_shadow = if casts.is_empty() {
+			world.settings.light.shadow
+		} else {
+			0.0
+		};
 		self.kept.changed = changed;
-		!self.kept.is_still(views, casts)
+		!self.kept.is_still(views, casts, soft_shadow)
 	}
 
 	/// Works out the model at `id`.
@@ -606,6 +802,7 @@ impl FrameScratch {
 		shared: &Shared,
 		gpu: &Gpu,
 		id: NodeId,
+		ground: f32,
 		instance: &Instance,
 		asset: &Arc<Asset>,
 	) {
@@ -618,7 +815,13 @@ impl FrameScratch {
 			self.plots.put(id, instance);
 
 			if !self.kept.posed.contains(&id) {
-				self.write_parts(id, instance, asset, start);
+				let bounds = self.write_parts(id, instance, asset, start);
+
+				if let Some(model) = self.kept.models.get_mut(&id) {
+					model.bounds = bounds;
+					model.ground = ground;
+					model.cast_shadow = instance.cast_shadow;
+				}
 			}
 
 			return;
@@ -644,14 +847,14 @@ impl FrameScratch {
 		// An asset's place in the order is that of its first node.
 		self.kept.unranked |= used.nodes.first().is_none_or(|first| id < *first);
 		used.nodes.insert(id);
-		let start = if used.posed {
+		let (start, bounds) = if used.posed {
 			self.kept.posed.insert(id);
-			0
+			(0, Aabb::EMPTY)
 		} else {
 			let parts = used.parts;
 			let start = self.kept.reserve(parts);
-			self.write_parts(id, instance, asset, start);
-			start
+			let bounds = self.write_parts(id, instance, asset, start);
+			(start, bounds)
 		};
 
 		self.kept.models.insert(
@@ -659,6 +862,9 @@ impl FrameScratch {
 			Model {
 				asset: address,
 				start,
+				bounds,
+				ground,
+				cast_shadow: instance.cast_shadow,
 			},
 		);
 	}
@@ -725,11 +931,19 @@ impl FrameScratch {
 		});
 	}
 
-	/// Writes the parts of a model without a pose in the places from `start`.
-	fn write_parts(&mut self, id: NodeId, instance: &Instance, asset: &Arc<Asset>, start: usize) {
+	/// Writes the parts of a model without a pose in the places from `start`,
+	/// returning the union of its visible part bounds.
+	fn write_parts(
+		&mut self,
+		id: NodeId,
+		instance: &Instance,
+		asset: &Arc<Asset>,
+		start: usize,
+	) -> Aabb {
 		let slot = self.asset_index[&(Arc::as_ptr(asset) as usize)];
 		let plot = self.plots.of(id);
 		let mut places = start..;
+		let mut model_bounds = Aabb::EMPTY;
 
 		for (index, node) in asset.nodes.iter().enumerate() {
 			let Some(mesh) = node.mesh else {
@@ -753,7 +967,8 @@ impl FrameScratch {
 				if hidden {
 					self.kept.put(place, Tag::EMPTY, Aabb::EMPTY);
 				} else {
-					self.kept.write_part(place, &limb, primitive);
+					model_bounds =
+						model_bounds.union(self.kept.write_part(place, &limb, primitive));
 				}
 
 				let now = self.kept.record_of(place);
@@ -765,6 +980,8 @@ impl FrameScratch {
 				}
 			}
 		}
+
+		model_bounds
 	}
 
 	/// Finds what `sight` sees, and orders it.
@@ -775,45 +992,93 @@ impl FrameScratch {
 		gpu: &Gpu,
 		sight: &Sight<'_>,
 	) {
-		self.kept.opaque.clear();
-		self.kept.transparent.clear();
-		let groups = self.build_posed(world, shared, gpu, sight);
+		self.kept.posed_opaque.clear();
+		self.kept.posed_transparent.clear();
+		self.build_posed(world, shared, gpu, sight);
 		self.kept.rank_groups();
 
-		for (index, ((node, group), item)) in (0..).zip(groups.into_iter().zip(&self.items)) {
-			self.kept.list(group, item.depth, node, index | POSED);
+		for index in 0..self.items.len() {
+			let (node, group) = self.kept.posed_groups[index];
+			let depth = self.items[index].depth;
+			self.kept
+				.list_posed(group, depth, node, index as u32 | POSED);
 		}
 
+		self.kept.posed_opaque.sort_unstable();
+		self.kept.posed_transparent.sort_unstable();
 		self.kept.look(sight);
+		merge_sorted(
+			&self.kept.static_opaque,
+			&self.kept.posed_opaque,
+			&mut self.kept.opaque,
+		);
+		merge_sorted(
+			&self.kept.static_transparent,
+			&self.kept.posed_transparent,
+			&mut self.kept.transparent,
+		);
+
+		if self.kept.soft_shadow > 0.0 {
+			self.kept.rebuild_static_shadows();
+			self.emit_kept_soft_shadows(sight);
+		}
+
 		self.trace_kept(sight);
 		let listed = self.kept.opaque.len() + self.kept.transparent.len();
 		let seen = listed - self.items.len();
 		self.culled += (self.kept.shown - seen) as u32;
-		self.kept.opaque.sort_unstable();
-		self.kept.transparent.sort_unstable();
 	}
 
-	/// Works out the models that have a pose. Returns the node and the group of
-	/// each of their items.
-	fn build_posed(
-		&mut self,
-		world: &World,
-		shared: &Shared,
-		gpu: &Gpu,
-		sight: &Sight<'_>,
-	) -> Vec<(NodeId, u32)> {
+	/// Emits soft ground-disc shadow records for static and posed models in `NodeId` order.
+	fn emit_kept_soft_shadows(&mut self, sight: &Sight<'_>) {
+		let opacity = self.kept.soft_shadow;
+		let static_list = &self.kept.static_shadows;
+		let posed_list = &self.kept.posed_shadows;
+		let (mut si, mut pi) = (0, 0);
+
+		while si < static_list.len() || pi < posed_list.len() {
+			let (_, bounds, ground) = if pi >= posed_list.len()
+				|| (si < static_list.len() && static_list[si].0 <= posed_list[pi].0)
+			{
+				let entry = static_list[si];
+				si += 1;
+				entry
+			} else {
+				let entry = posed_list[pi];
+				pi += 1;
+				entry
+			};
+
+			if let Some(record) = shadow_record(bounds, ground, opacity, sight) {
+				self.shadow_records.push(record);
+			}
+		}
+	}
+
+	/// Works out the models that have a pose, storing each item's `(node, group)` in
+	/// `self.kept.posed_groups` with zero heap allocations.
+	fn build_posed(&mut self, world: &World, shared: &Shared, gpu: &Gpu, sight: &Sight<'_>) {
 		let posed = std::mem::take(&mut self.kept.posed);
-		let mut groups = Vec::new();
+		let mut groups = std::mem::take(&mut self.kept.posed_groups);
+		let mut shadows = std::mem::take(&mut self.kept.posed_shadows);
+		groups.clear();
+		shadows.clear();
+		let soft_shadow = self.kept.soft_shadow > 0.0;
 
 		for &id in &posed {
-			let instance = world.nodes.get(&id).and_then(|node| node.instance.as_ref());
+			let node = world.nodes.get(&id);
+			let instance = node.and_then(|node| node.instance.as_ref());
 
-			if let Some(instance) = instance
+			if let (Some(node), Some(instance)) = (node, instance)
 				&& let (Some(asset), Some(pose)) = (&instance.asset, &instance.pose)
 			{
-				self.build_model(
+				let bounds = self.build_model(
 					shared, gpu, id, asset, instance, pose, world.time, sight, NONE, None,
 				);
+
+				if soft_shadow && instance.cast_shadow && !bounds.is_empty() {
+					shadows.push((id, bounds, node.world.w_axis.y));
+				}
 			}
 
 			for item in &self.items[groups.len()..] {
@@ -823,14 +1088,19 @@ impl FrameScratch {
 					material: item.material,
 					first_index: item.first_index,
 					base_vertex: (item.vertex_offset / size_of::<Vertex>() as u64) as u32,
+					skin_base: item
+						.skin_offset
+						.map(|offset| (offset / size_of::<SkinVertex>() as u64) as u32),
+					morphs: item.morphs,
 				};
 				let group = self.kept.group(NONE, batch, item.index_count, item.asset);
 				groups.push((id, group));
 			}
 		}
 
+		self.kept.posed_groups = groups;
+		self.kept.posed_shadows = shadows;
 		self.kept.posed = posed;
-		groups
 	}
 
 	/// Turns what is in view into draws, and has the instances in `buffer` match.
@@ -842,8 +1112,21 @@ impl FrameScratch {
 		}
 
 		let missing = self.draw_kept();
-		let records = self.kept_records(missing.clone()).map(bytemuck::cast);
-		send::<RECORD>(buffer, gpu, missing.start, records);
+
+		if missing.is_empty() {
+			return;
+		}
+
+		if self.kept.dirty_runs.len() <= 16 {
+			for idx in 0..self.kept.dirty_runs.len() {
+				let run = self.kept.dirty_runs[idx].clone();
+				let records = self.kept_records(run.clone()).map(bytemuck::cast);
+				send::<RECORD>(buffer, gpu, run.start, records);
+			}
+		} else {
+			let records = self.kept_records(missing.clone()).map(bytemuck::cast);
+			send::<RECORD>(buffer, gpu, missing.start, records);
+		}
 	}
 
 	/// Turns what is in view into draws. Returns the instances to upload: from
@@ -855,6 +1138,8 @@ impl FrameScratch {
 			std::mem::take(&mut self.kept.transparent),
 		);
 		let mut instances = std::mem::take(&mut self.kept.instances);
+		let mut dirty_runs = std::mem::take(&mut self.kept.dirty_runs);
+		dirty_runs.clear();
 		instances.resize(opaque.len() + transparent.len(), NONE);
 		let mut missing = Missing::among(instances.len());
 		// The group of the last draw, if one more of it can join.
@@ -866,6 +1151,7 @@ impl FrameScratch {
 
 			if index & POSED != 0 {
 				missing.add_if(true, at);
+				record_dirty_run(&mut dirty_runs, at);
 				self.draw(&items[(index & !POSED) as usize], instance);
 				open = None;
 				continue;
@@ -874,19 +1160,27 @@ impl FrameScratch {
 			let place = index as usize;
 			let group = self.kept.tags[place].group;
 			let view_mask = self.kept.seen_by[place];
+			let outlined = self.kept.outlined[place];
 			let changed = self.kept.changed_in[place] == self.kept.frames;
-			missing.add_if(index != before || changed, at);
+
+			if index != before || changed {
+				missing.add_if(true, at);
+				record_dirty_run(&mut dirty_runs, at);
+			}
 
 			if open == Some(group)
 				&& let Some(last) = self.draws.last_mut()
 			{
 				last.instances.end += 1;
 				last.view_mask |= view_mask;
+				last.outlined |= outlined;
 				continue;
 			}
 
 			let kind = &self.kept.groups[group as usize];
-			self.draws.push(kind.draw(instance, view_mask));
+			let mut draw = kind.draw(instance, view_mask);
+			draw.outlined = outlined;
+			self.draws.push(draw);
 			open = (!kind.batch.variant.blend).then_some(group);
 		}
 
@@ -894,6 +1188,7 @@ impl FrameScratch {
 		self.kept.opaque = opaque;
 		self.kept.transparent = transparent;
 		self.kept.instances = instances;
+		self.kept.dirty_runs = dirty_runs;
 		self.kept.frames = self.kept.frames.wrapping_add(1);
 		missing.range()
 	}
@@ -911,6 +1206,64 @@ impl FrameScratch {
 			self.kept.records[*index as usize]
 		})
 	}
+
+	/// Instance record at GPU slot `index` (works for both kept and unkept frames).
+	pub(super) fn instance_record_at(&self, index: usize) -> InstanceRecord {
+		if self.keeps {
+			let raw = self.kept.instances[index];
+
+			if raw & POSED != 0 {
+				self.items[(raw & !POSED) as usize].record
+			} else {
+				self.kept.records[raw as usize]
+			}
+		} else {
+			self.records[index]
+		}
+	}
+}
+
+/// Merges two sorted `u128` slices into `out` in O(N + M) without allocating.
+fn merge_sorted(a: &[u128], b: &[u128], out: &mut Vec<u128>) {
+	out.clear();
+
+	if b.is_empty() {
+		out.extend_from_slice(a);
+		return;
+	}
+
+	if a.is_empty() {
+		out.extend_from_slice(b);
+		return;
+	}
+
+	out.reserve(a.len() + b.len());
+	let (mut i, mut j) = (0, 0);
+
+	while i < a.len() && j < b.len() {
+		if a[i] <= b[j] {
+			out.push(a[i]);
+			i += 1;
+		} else {
+			out.push(b[j]);
+			j += 1;
+		}
+	}
+
+	out.extend_from_slice(&a[i..]);
+	out.extend_from_slice(&b[j..]);
+}
+
+/// Appends `index` to `runs`, coalescing runs separated by at most 8 instances.
+fn record_dirty_run(runs: &mut Vec<Range<usize>>, index: usize) {
+	if let Some(last) = runs.last_mut()
+		&& index <= last.end + 8
+	{
+		last.end = index + 1;
+		return;
+	}
+
+	runs.push(index..index + 1);
 }
 
 /// The instances to upload: from the first that is not on the GPU to the last.
@@ -965,6 +1318,7 @@ impl Group {
 			material: self.batch.material,
 			first_index: self.batch.first_index,
 			index_count: self.index_count,
+			vertex_count: 0,
 			vertex_offset: base_vertex * size_of::<Vertex>() as u64,
 			ink_offset: base_vertex * size_of::<InkVertex>() as u64,
 			skin_offset: None,
@@ -1494,7 +1848,7 @@ pub(super) mod tests {
 
 			twins.assert_same_picture(&moment);
 			let keeps = &twins.keeps;
-			assert_eq!(keeps.scratch.keeps, !INKED.contains(&frame) && !soft);
+			assert!(keeps.scratch.keeps);
 			tally.still += u32::from(last == drawn(keeps));
 			tally.culled += keeps.stats.culled;
 			tally.most = tally.most.max(keeps.stats.instances);

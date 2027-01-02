@@ -95,11 +95,7 @@ fn morphed(header: u32, index: u32, position: vec3<f32>) -> vec3<f32> {
 }
 
 fn skinned(first: u32, skin: Skin, position: vec3<f32>) -> vec4<f32> {
-	let skinning = joint(first, skin.joints.x) * skin.weights.x
-		+ joint(first, skin.joints.y) * skin.weights.y
-		+ joint(first, skin.joints.z) * skin.weights.z
-		+ joint(first, skin.joints.w) * skin.weights.w;
-	return skinning * vec4<f32>(position, 1.0);
+	return skin_position(skin_rows(first, skin), position);
 }
 
 @vertex
@@ -129,6 +125,19 @@ fn vs_moved_skinned(
 	var out: MovedVaryings;
 	out.clip = globals.view_projection * skinned(instance.params.x, skin, morphed(instance.params.y, index, position));
 	out.last = motion.last_view_projection * last;
+	out.marks = instance.marks;
+	return out;
+}
+
+@vertex
+fn vs_moved_deformed(
+	@location(0) position: vec3<f32>,
+	@location(1) last_position: vec3<f32>,
+	instance: MovedInstance,
+) -> MovedVaryings {
+	var out: MovedVaryings;
+	out.clip = globals.view_projection * vec4<f32>(position, 1.0);
+	out.last = motion.last_view_projection * vec4<f32>(last_position, 1.0);
 	out.marks = instance.marks;
 	return out;
 }

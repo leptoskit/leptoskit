@@ -19,6 +19,7 @@ use crate::asset::Aabb;
 use crate::asset::Primitive;
 use crate::asset::SkinVertex;
 use crate::asset::Vertex;
+use crate::compute_skin::DeformedFrame;
 use crate::gpu::Gpu;
 use crate::lighting::MAX_LOCAL_SHADOWS;
 use crate::morph_sums::MorphSource;
@@ -284,6 +285,24 @@ impl CasterRecord {
 		}
 	}
 
+	/// Builds a caster record directly from a column-major 4x4 matrix without constructing a `Mat4`.
+	#[inline]
+	pub const fn from_col_matrix(m: [[f32; 4]; 4], [joints, morph]: [u32; 2]) -> Self {
+		Self {
+			model: [
+				[m[0][0], m[1][0], m[2][0], m[3][0]],
+				[m[0][1], m[1][1], m[2][1], m[3][1]],
+				[m[0][2], m[1][2], m[2][2], m[3][2]],
+			],
+			params: [joints, morph, 0, 0],
+		}
+	}
+
+	/// The `[joints, morph]` texel offsets carried by this caster instance.
+	pub const fn texels(&self) -> [u32; 2] {
+		[self.params[0], self.params[1]]
+	}
+
 	/// The same, with what it says of the frame's data as `counted` gives it.
 	#[cfg(all(test, not(target_arch = "wasm32")))]
 	pub fn recounted(mut self, counted: impl Fn(u32) -> u32) -> Self {
@@ -307,6 +326,7 @@ pub(crate) struct Caster {
 	pub by_alpha: bool,
 	pub first_index: u32,
 	pub index_count: u32,
+	pub vertex_count: u32,
 	pub vertex_offset: u64,
 	pub skin_offset: Option<u64>,
 	pub morphs: MorphSource,
@@ -326,7 +346,6 @@ impl Caster {
 		cutout: Option<usize>,
 		record: CasterRecord,
 	) -> Self {
-		let [_, morph, ..] = record.params;
 		Self {
 			maps,
 			asset,
@@ -334,13 +353,14 @@ impl Caster {
 			by_alpha: false,
 			first_index: primitive.first_index,
 			index_count: primitive.index_count,
+			vertex_count: primitive.vertex_count,
 			vertex_offset: u64::from(primitive.base_vertex) * size_of::<Vertex>() as u64,
 			skin_offset: primitive
 				.skin_base
 				.filter(|_| skinned)
 				.map(|base| u64::from(base) * size_of::<SkinVertex>() as u64),
 			morphs: MorphSource::None,
-			batchable: !skinned && morph == NONE,
+			batchable: true,
 			record,
 		}
 	}
@@ -359,6 +379,8 @@ impl Caster {
 				caster.asset,
 				caster.cutout,
 				caster.vertex_offset,
+				caster.skin_offset,
+				caster.morphs,
 				caster.first_index,
 			)
 		};
@@ -438,10 +460,10 @@ impl Mark {
 
 /// Some instances of one primitive, in one map.
 #[derive(Clone, Debug)]
-struct CasterDraw {
+pub(crate) struct CasterDraw {
 	/// The caster they are instances of.
-	caster: usize,
-	instances: Range<u32>,
+	pub caster: usize,
+	pub instances: Range<u32>,
 }
 
 /// The pipelines that draw casters into a depth map.
@@ -451,17 +473,6 @@ pub(crate) struct CasterPipelines {
 	pub solid: [wgpu::RenderPipeline; 2],
 	/// With one that drops what the material cuts out: static, then skinned.
 	pub cutout: [wgpu::RenderPipeline; 2],
-}
-
-impl CasterPipelines {
-	/// The one that draws `caster`.
-	fn of(&self, caster: &Caster) -> &wgpu::RenderPipeline {
-		let set = match caster.cutout {
-			Some(_) => &self.cutout,
-			None => &self.solid,
-		};
-		&set[usize::from(caster.skin_offset.is_some())]
-	}
 }
 
 /// The casters of a frame, and the draws that put them in each map. Kept
@@ -656,9 +667,23 @@ impl CasterList {
 		})
 	}
 
-	#[cfg(all(test, not(target_arch = "wasm32")))]
 	pub fn records(&self) -> &[CasterRecord] {
 		&self.records
+	}
+
+	/// All batched draws across every shadow map.
+	pub fn all_draws(&self) -> &[CasterDraw] {
+		&self.draws
+	}
+
+	/// All casters referenced by [`Self::all_draws`].
+	pub fn casters(&self) -> &[Caster] {
+		&self.casters
+	}
+
+	/// Draw index range for `map` inside [`Self::all_draws`].
+	fn draw_range(&self, map: usize) -> Range<usize> {
+		self.maps.get(map).cloned().unwrap_or(0..0)
 	}
 
 	/// The draws of one map.
@@ -678,6 +703,8 @@ pub(crate) struct FrameCasters<'a> {
 	pub assets: &'a [Arc<GpuAsset>],
 	/// The morph targets the frame has added up.
 	pub morph_sums: &'a wgpu::BindGroup,
+	/// Optional live GPU compute-skinned vertex buffer and draw ranges for `lists[0]`.
+	pub deformed: Option<&'a DeformedFrame<'a>>,
 	/// What each map shows of both lists.
 	pub marks: &'a [Mark],
 	/// Whether every map is drawn, also one that is as the last frame left it.
@@ -693,8 +720,9 @@ impl FrameCasters<'_> {
 	/// Draws what casts into `map`. Group 0 is the map's own and is bound
 	/// already.
 	pub fn draw(&self, map: usize, pass: &mut wgpu::RenderPass<'_>, pipelines: &CasterPipelines) {
-		for list in self.lists {
-			self.draw_list(list, map, pass, pipelines);
+		for (list_index, list) in self.lists.into_iter().enumerate() {
+			let deformed = (list_index == 0).then_some(self.deformed).flatten();
+			self.draw_list(list, map, pass, pipelines, deformed);
 		}
 	}
 
@@ -706,59 +734,153 @@ impl FrameCasters<'_> {
 		map: usize,
 		pass: &mut wgpu::RenderPass<'_>,
 		pipelines: &CasterPipelines,
+		deformed: Option<&DeformedFrame<'_>>,
 	) {
 		let Some(instances) = &list.instances.buffer else {
 			return;
 		};
-		let mut current: Option<&Caster> = None;
+		let draw_range = list.draw_range(map);
 
-		pass.set_vertex_buffer(1, instances.slice(..));
+		if draw_range.is_empty() {
+			return;
+		}
 
-		for draw in list.draws(map) {
+		let mut state = CasterBindState::default();
+
+		for draw_idx in draw_range {
+			let draw = &list.draws[draw_idx];
 			let caster = &list.casters[draw.caster];
 			let asset = &self.assets[caster.asset];
-			let changed = |same: fn(&Caster, &Caster) -> bool| {
-				current.is_none_or(|current| !same(current, caster))
-			};
+			let deformed_bases = deformed.and_then(|frame| frame.caster_bases(draw_idx));
 
-			if changed(|a, b| {
-				(a.cutout.is_some(), a.skin_offset.is_some())
-					== (b.cutout.is_some(), b.skin_offset.is_some())
-			}) {
-				pass.set_pipeline(pipelines.of(caster));
-			}
-
-			if changed(|a, b| (a.asset, a.morphs) == (b.asset, b.morphs)) {
-				pass.set_bind_group(1, asset.morphs(caster.morphs, self.morph_sums), &[]);
-			}
-
-			if changed(|a, b| a.asset == b.asset) {
-				pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
-			}
-
-			if let Some(material) = caster.cutout
-				&& changed(|a, b| (a.asset, a.cutout) == (b.asset, b.cutout))
-			{
-				pass.set_bind_group(2, &asset.materials[material].bind_group, &[]);
-			}
-
-			if changed(|a, b| (a.asset, a.vertex_offset) == (b.asset, b.vertex_offset)) {
-				pass.set_vertex_buffer(0, asset.vertices.slice(caster.vertex_offset..));
-			}
-
-			if let (Some(offset), Some(skin)) = (caster.skin_offset, &asset.skin)
-				&& changed(|a, b| (a.asset, a.skin_offset) == (b.asset, b.skin_offset))
-			{
-				pass.set_vertex_buffer(2, skin.slice(offset..));
-			}
-
-			pass.draw_indexed(
-				caster.first_index..caster.first_index + caster.index_count,
-				0,
-				draw.instances.clone(),
+			state.bind_common(
+				pass,
+				pipelines,
+				asset,
+				caster,
+				self.morph_sums,
+				deformed_bases.is_some(),
 			);
-			current = Some(caster);
+
+			if let (Some(frame), Some(bases)) = (deformed, deformed_bases) {
+				state.draw_deformed(pass, caster, frame, bases);
+				continue;
+			}
+
+			state.draw_regular(pass, asset, caster, instances, draw.instances.clone());
 		}
+	}
+}
+
+/// Tracks redundant GPU state bindings across draws in one shadow map pass.
+#[derive(Default)]
+struct CasterBindState {
+	pipe: Option<(bool, bool)>,
+	morphs: Option<(usize, MorphSource)>,
+	asset: Option<usize>,
+	cutout: Option<(usize, usize)>,
+	vb0: Option<(usize, u64)>,
+	vb1_deformed: Option<bool>,
+	skin: Option<(usize, u64)>,
+}
+
+impl CasterBindState {
+	fn bind_common(
+		&mut self,
+		pass: &mut wgpu::RenderPass<'_>,
+		pipelines: &CasterPipelines,
+		asset: &GpuAsset,
+		caster: &Caster,
+		morph_sums: &wgpu::BindGroup,
+		use_deformed: bool,
+	) {
+		let pipe_key = (
+			caster.cutout.is_some(),
+			caster.skin_offset.is_some() && !use_deformed,
+		);
+
+		if self.pipe != Some(pipe_key) {
+			let set = if pipe_key.0 {
+				&pipelines.cutout
+			} else {
+				&pipelines.solid
+			};
+			pass.set_pipeline(&set[usize::from(pipe_key.1)]);
+			self.pipe = Some(pipe_key);
+		}
+
+		if self.morphs != Some((caster.asset, caster.morphs)) {
+			pass.set_bind_group(1, asset.morphs(caster.morphs, morph_sums), &[]);
+			self.morphs = Some((caster.asset, caster.morphs));
+		}
+
+		if self.asset != Some(caster.asset) {
+			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
+			self.asset = Some(caster.asset);
+		}
+
+		if let Some(material) = caster.cutout
+			&& self.cutout != Some((caster.asset, material))
+		{
+			pass.set_bind_group(2, &asset.materials[material].bind_group, &[]);
+			self.cutout = Some((caster.asset, material));
+		}
+	}
+
+	fn draw_deformed(
+		&mut self,
+		pass: &mut wgpu::RenderPass<'_>,
+		caster: &Caster,
+		frame: &DeformedFrame<'_>,
+		bases: &[u32],
+	) {
+		if self.vb1_deformed != Some(true) {
+			pass.set_vertex_buffer(1, frame.identity_caster_buf.slice(..));
+			self.vb1_deformed = Some(true);
+		}
+
+		if self.vb0 != Some((usize::MAX, 0)) {
+			pass.set_vertex_buffer(0, frame.cur_buf.slice(..));
+			self.vb0 = Some((usize::MAX, 0));
+		}
+
+		let indices = caster.first_index..caster.first_index + caster.index_count;
+
+		for &base_vertex in bases {
+			pass.draw_indexed(indices.clone(), base_vertex as i32, 0..1);
+		}
+	}
+
+	fn draw_regular(
+		&mut self,
+		pass: &mut wgpu::RenderPass<'_>,
+		asset: &GpuAsset,
+		caster: &Caster,
+		instances: &wgpu::Buffer,
+		range: Range<u32>,
+	) {
+		if self.vb1_deformed != Some(false) {
+			pass.set_vertex_buffer(1, instances.slice(..));
+			self.vb1_deformed = Some(false);
+		}
+
+		if self.vb0 != Some((caster.asset, caster.vertex_offset)) {
+			pass.set_vertex_buffer(0, asset.vertices.slice(caster.vertex_offset..));
+			self.vb0 = Some((caster.asset, caster.vertex_offset));
+		}
+
+		if let (Some(offset), Some(skin)) = (caster.skin_offset, &asset.skin)
+			&& self.skin != Some((caster.asset, offset))
+		{
+			pass.set_vertex_buffer(2, skin.slice(offset..));
+			self.skin = Some((caster.asset, offset));
+		}
+
+		pass.draw_indexed(
+			caster.first_index..caster.first_index + caster.index_count,
+			0,
+			range,
+		);
 	}
 }
 
@@ -773,6 +895,7 @@ mod tests {
 			cutout: None,
 			first_index,
 			index_count: 30,
+			vertex_count: 30,
 			vertex_offset: 0,
 			skin_offset: None,
 			morphs: MorphSource::None,

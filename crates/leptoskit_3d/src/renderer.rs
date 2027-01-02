@@ -23,6 +23,8 @@ use crate::casters::CasterRecord;
 use crate::casters::CasterVolumes;
 use crate::casters::FrameCasters;
 use crate::casters::Mark;
+use crate::compute_skin::DeformedFrame;
+use crate::compute_skin::FrameSkinner;
 use crate::contact_shadows::ContactShadows;
 use crate::gpu::Error;
 use crate::gpu::ForwardPlus;
@@ -81,7 +83,7 @@ mod contact_shadows;
 use contact_shadows::ContactShade;
 mod depth_first;
 use depth_first::DepthFirst;
-mod moved;
+pub(crate) mod moved;
 use moved::Moved;
 mod over_time;
 use over_time::Drawn;
@@ -692,6 +694,7 @@ struct Item {
 	material: usize,
 	first_index: u32,
 	index_count: u32,
+	vertex_count: u32,
 	vertex_offset: u64,
 	ink_offset: u64,
 	skin_offset: Option<u64>,
@@ -722,6 +725,7 @@ impl Item {
 			material: self.material,
 			first_index: self.first_index,
 			index_count: self.index_count,
+			vertex_count: self.vertex_count,
 			vertex_offset: self.vertex_offset,
 			ink_offset: self.ink_offset,
 			outlined: self.outlined,
@@ -734,24 +738,25 @@ impl Item {
 	}
 }
 
-struct Draw {
-	view_mask: u8,
-	variant: Variant,
-	asset: usize,
-	material: usize,
-	first_index: u32,
-	index_count: u32,
-	vertex_offset: u64,
-	ink_offset: u64,
-	skin_offset: Option<u64>,
+pub(crate) struct Draw {
+	pub(crate) view_mask: u8,
+	pub(crate) variant: Variant,
+	pub(crate) asset: usize,
+	pub(crate) material: usize,
+	pub(crate) first_index: u32,
+	pub(crate) index_count: u32,
+	pub(crate) vertex_count: u32,
+	pub(crate) vertex_offset: u64,
+	pub(crate) ink_offset: u64,
+	pub(crate) skin_offset: Option<u64>,
 	/// Whether any of its instances draws an ink outline; the others have
 	/// no weight, so the outline shader drops them.
 	outlined: bool,
 	/// Relief-print paper knockout settings when any instance draws one.
 	knockout: Option<KnockoutDraw>,
 	stencil_ref: u8,
-	morphs: MorphSource,
-	instances: std::ops::Range<u32>,
+	pub(crate) morphs: MorphSource,
+	pub(crate) instances: std::ops::Range<u32>,
 }
 
 impl Draw {
@@ -780,6 +785,7 @@ struct FramePass<'a> {
 	clouds: Option<&'a wgpu::TextureView>,
 	assets: &'a [Arc<GpuAsset>],
 	draws: &'a [Draw],
+	deformed: Option<&'a DeformedFrame<'a>>,
 	clear: wgpu::Color,
 	shadow_count: u32,
 	use_stencil: bool,
@@ -1078,7 +1084,7 @@ fn part_word(additive: bool, wetness: f32, units: f32) -> u32 {
 impl InstanceRecord {
 	/// The bit of `params.w` that is set when the normals follow the surface. The
 	/// morph header then says where its slopes are.
-	const FOLLOWS_SURFACE: u32 = 1 << 9;
+	pub(crate) const FOLLOWS_SURFACE: u32 = 1 << 9;
 
 	fn following(mut self, surface: bool) -> Self {
 		self.params[3] |= u32::from(surface) * Self::FOLLOWS_SURFACE;
@@ -1128,13 +1134,36 @@ struct Attachments {
 	store_depth: bool,
 }
 
+/// Compact sortable key for opaque items in [`FrameScratch::batch_items`],
+/// avoiding heap allocations and 260-byte [`Item`] moves during sorting.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct OpaqueKey {
+	variant: Variant,
+	stencil_ref: u8,
+	asset: usize,
+	material: usize,
+	first_index: u32,
+	vertex_offset: u64,
+	skin_offset: Option<u64>,
+	morphs: MorphSource,
+	depth: u32,
+	order: u32,
+}
+
+/// Maps `depth` to an unsigned integer ordered identically to [`f32::total_cmp`].
+fn depth_sort_key(depth: f32) -> u32 {
+	let bits = depth.to_bits();
+	let flip = ((bits.cast_signed() >> 31).cast_unsigned() >> 1) | 0x8000_0000;
+	bits ^ flip
+}
+
 /// Reusable per-frame scratch buffers kept on [`Renderer`] so steady-state
 /// frames perform zero heap allocations and zero clones of [`World`] state.
 #[derive(Default)]
 struct FrameScratch {
 	items: Vec<Item>,
-	opaque: Vec<Item>,
-	transparent: Vec<Item>,
+	opaque_keys: Vec<OpaqueKey>,
+	transparent_keys: Vec<(u32, u32)>,
 	records: Vec<InstanceRecord>,
 	draws: Vec<Draw>,
 	texels: Vec<[f32; 4]>,
@@ -1264,12 +1293,9 @@ impl FrameScratch {
 	}
 
 	/// Whether the parts of `world` look the same from every view, so that they
-	/// can be kept. Where there are shadow maps, no soft shadow is drawn.
-	fn can_keep(world: &World, casts: &CasterVolumes) -> bool {
-		let style = &world.settings.style;
-		style.ink.is_none()
-			&& !matches!(style.shading, Shading::Print(_))
-			&& (world.settings.light.shadow <= 0.0 || !casts.is_empty())
+	/// can be kept.
+	fn can_keep(world: &World) -> bool {
+		!matches!(world.settings.style.shading, Shading::Print(_))
 	}
 
 	/// Collects every visible primitive of every instance directly from
@@ -1290,7 +1316,7 @@ impl FrameScratch {
 		}
 
 		// A selection is drawn once, and not as the scene's next frame.
-		self.keeps = selection.is_none() && Self::can_keep(world, casts);
+		self.keeps = selection.is_none() && Self::can_keep(world);
 
 		#[cfg(test)]
 		if self.keeps_nothing {
@@ -1643,56 +1669,9 @@ impl FrameScratch {
 		}
 
 		let (outlined, knockout, record) = if let Some(print) = sight.print {
-			let mut resolved = part.instance.print_by_material[primitive.material];
-			resolved.overlay(&part.instance.print_by_node[index]);
-			let mut ink = part_ink_print(overrides, material, &resolved, blend, sight.ink.as_ref());
-			let inked = !blend && ink[3] > 0.0 && sight.visible_for_print_outline(&bounds);
-
-			if !blend && !inked {
-				ink[3] = 0.0;
-			}
-
-			let outlined = inked
-				&& material.alpha == AlphaMode::Opaque
-				&& sight.ink.is_some_and(|ink| ink.width > 0.0);
-			let knockout =
-				!blend && print.knockout_width > 0.0 && resolved.knockout.unwrap_or(true);
-			let spot = resolved.spot.unwrap_or(print.paper);
-			let hatch_per_m = resolved.hatch_per_m.unwrap_or(print.hatch_per_m);
-
-			let noise = match sight.ink {
-				Some(ink) => {
-					let part_seed = part.asset.seeds.get(index).copied().unwrap_or(0) ^ ink.seed;
-					let step = resolved.boil_step.map_or_else(
-						|| boil_step(part.time, ink.boil) % 3,
-						|step| u64::from(step % 3),
-					);
-					noise_offset(part_seed, step)
-				}
-				None => [0.0; 3],
-			};
-
-			let extra = self.push_print_extra(
-				[spot[0], spot[1], spot[2], hatch_per_m],
-				[noise[0], noise[1], noise[2], print.wobble_frequency],
-			);
-			let units = part.asset.units.get(index).copied().unwrap_or(1.0);
-			let record = print_instance_record(
-				overrides,
-				material,
-				&resolved,
-				if skinned {
-					Mat4::IDENTITY
-				} else {
-					part.instance.world[index]
-				},
-				[if skinned { part.joints } else { NONE }, morph],
-				ink,
-				extra,
-				knockout,
-				units,
-			);
-			(outlined, knockout, record)
+			self.build_print_record(
+				part, primitive, material, overrides, blend, skinned, &bounds, morph, print, sight,
+			)
 		} else {
 			let mut ink = part_ink(overrides, material, blend, sight.ink.as_ref());
 			let inked = !blend && ink[3] > 0.0 && sight.worth_outlining(&bounds, ink[3]);
@@ -1752,6 +1731,7 @@ impl FrameScratch {
 			material: primitive.material,
 			first_index: primitive.first_index,
 			index_count: primitive.index_count,
+			vertex_count: primitive.vertex_count,
 			vertex_offset: u64::from(primitive.base_vertex) * vertex_size,
 			ink_offset: u64::from(primitive.base_vertex) * ink_size,
 			outlined,
@@ -1766,7 +1746,7 @@ impl FrameScratch {
 				.filter(|_| skinned)
 				.map(|base| u64::from(base) * skin_size),
 			morphs,
-			batchable: !skinned && morph == NONE,
+			batchable: true,
 			depth: sight.depth(&bounds),
 			record: record.following(primitive.slopes.is_some() && skinned && morph != NONE),
 		};
@@ -1777,6 +1757,73 @@ impl FrameScratch {
 
 		self.items.push(item);
 		bounds
+	}
+
+	/// Builds a relief-print instance record along with its `(outlined, knockout)` flags.
+	#[allow(clippy::too_many_arguments)]
+	fn build_print_record(
+		&mut self,
+		part: &Part<'_>,
+		primitive: &crate::asset::Primitive,
+		material: &crate::asset::Material,
+		overrides: &crate::world::Overrides,
+		blend: bool,
+		skinned: bool,
+		bounds: &Aabb,
+		morph: u32,
+		print: Print,
+		sight: &Sight<'_>,
+	) -> (bool, bool, InstanceRecord) {
+		let index = part.index;
+		let mut resolved = part.instance.print_by_material[primitive.material];
+		resolved.overlay(&part.instance.print_by_node[index]);
+		let mut ink = part_ink_print(overrides, material, &resolved, blend, sight.ink.as_ref());
+		let inked = !blend && ink[3] > 0.0 && sight.visible_for_print_outline(bounds);
+
+		if !blend && !inked {
+			ink[3] = 0.0;
+		}
+
+		let outlined = inked
+			&& material.alpha == AlphaMode::Opaque
+			&& sight.ink.is_some_and(|ink| ink.width > 0.0);
+		let knockout = !blend && print.knockout_width > 0.0 && resolved.knockout.unwrap_or(true);
+		let spot = resolved.spot.unwrap_or(print.paper);
+		let hatch_per_m = resolved.hatch_per_m.unwrap_or(print.hatch_per_m);
+
+		let noise = match sight.ink {
+			Some(ink) => {
+				let part_seed = part.asset.seeds.get(index).copied().unwrap_or(0) ^ ink.seed;
+				let step = resolved.boil_step.map_or_else(
+					|| boil_step(part.time, ink.boil) % 3,
+					|step| u64::from(step % 3),
+				);
+				noise_offset(part_seed, step)
+			}
+			None => [0.0; 3],
+		};
+
+		let extra = self.push_print_extra(
+			[spot[0], spot[1], spot[2], hatch_per_m],
+			[noise[0], noise[1], noise[2], print.wobble_frequency],
+		);
+		let units = part.asset.units.get(index).copied().unwrap_or(1.0);
+		let record = print_instance_record(
+			overrides,
+			material,
+			&resolved,
+			if skinned {
+				Mat4::IDENTITY
+			} else {
+				part.instance.world[index]
+			},
+			[if skinned { part.joints } else { NONE }, morph],
+			ink,
+			extra,
+			knockout,
+			units,
+		);
+		(outlined, knockout, record)
 	}
 
 	/// What casts shadows: what this frame worked out, and what is kept.
@@ -1824,38 +1871,57 @@ impl FrameScratch {
 	}
 
 	/// Sorts the items and merges identical opaque ones into instanced draws
-	/// using reusable buffers (zero per-frame heap allocations).
+	/// using reusable compact sort keys (zero per-frame heap allocations).
 	fn batch_items(&mut self) {
 		self.records.clear();
-		let mut opaque = std::mem::take(&mut self.opaque);
-		let mut transparent = std::mem::take(&mut self.transparent);
+		self.opaque_keys.clear();
+		self.transparent_keys.clear();
 
-		for item in self.items.drain(..) {
+		for (order, item) in self.items.iter().enumerate() {
+			let order = order as u32;
+			let depth = depth_sort_key(item.depth);
+
 			if item.variant.blend {
-				transparent.push(item);
+				self.transparent_keys.push((!depth, order));
 			} else {
-				opaque.push(item);
+				self.opaque_keys.push(OpaqueKey {
+					variant: item.variant,
+					stencil_ref: item.stencil_ref,
+					asset: item.asset,
+					material: item.material,
+					first_index: item.first_index,
+					vertex_offset: item.vertex_offset,
+					skin_offset: item.skin_offset,
+					morphs: item.morphs,
+					depth,
+					order,
+				});
 			}
 		}
 
 		// Opaque front to back within each pipeline and material, so the depth
 		// test rejects hidden fragments early.
-		opaque.sort_by(|a, b| {
-			(a.variant, a.stencil_ref, a.asset, a.material, a.first_index)
-				.cmp(&(b.variant, b.stencil_ref, b.asset, b.material, b.first_index))
-				.then(a.depth.total_cmp(&b.depth))
-		});
+		self.opaque_keys.sort_unstable();
+		self.transparent_keys.sort_unstable();
 
-		transparent.sort_by(|a, b| b.depth.total_cmp(&a.depth));
+		let items = std::mem::take(&mut self.items);
+		let opaque_keys = std::mem::take(&mut self.opaque_keys);
+		let transparent_keys = std::mem::take(&mut self.transparent_keys);
 
-		for item in opaque.drain(..).chain(transparent.drain(..)) {
+		for index in opaque_keys
+			.iter()
+			.map(|key| key.order as usize)
+			.chain(transparent_keys.iter().map(|&(_, order)| order as usize))
+		{
+			let item = &items[index];
 			let instance = self.records.len() as u32;
 			self.records.push(item.record);
-			self.draw(&item, instance);
+			self.draw(item, instance);
 		}
 
-		self.opaque = opaque;
-		self.transparent = transparent;
+		self.items = items;
+		self.opaque_keys = opaque_keys;
+		self.transparent_keys = transparent_keys;
 	}
 
 	/// Adds one item to the draws, to the last of them if it is of the same
@@ -1870,8 +1936,9 @@ impl FrameScratch {
 			&& last.material == item.material
 			&& last.first_index == item.first_index
 			&& last.vertex_offset == item.vertex_offset
-			&& last.morphs == MorphSource::None
-			&& last.skin_offset.is_none()
+			&& last.ink_offset == item.ink_offset
+			&& last.skin_offset == item.skin_offset
+			&& last.morphs == item.morphs
 			&& last.instances.end == index
 		{
 			last.instances.end += 1;
@@ -1991,6 +2058,40 @@ struct CachedHdrGraph {
 	bloom_res: Vec<crate::graph::ResourceId>,
 }
 
+/// Lazily initialized slot for [`FrameSkinner`] on compute-capable GPUs.
+enum SkinnerSlot {
+	Unchecked,
+	Unavailable,
+	Ready(Box<FrameSkinner>),
+}
+
+impl SkinnerSlot {
+	fn as_ref(&self) -> Option<&FrameSkinner> {
+		match self {
+			Self::Ready(skinner) => Some(skinner),
+			Self::Unchecked | Self::Unavailable => None,
+		}
+	}
+
+	fn as_mut(&mut self) -> Option<&mut FrameSkinner> {
+		match self {
+			Self::Ready(skinner) => Some(skinner),
+			Self::Unchecked | Self::Unavailable => None,
+		}
+	}
+
+	fn get_or_init(&mut self, gpu: &Gpu) -> Option<&mut FrameSkinner> {
+		if matches!(self, Self::Unchecked) {
+			*self = match FrameSkinner::new(gpu) {
+				Some(skinner) => Self::Ready(Box::new(skinner)),
+				None => Self::Unavailable,
+			};
+		}
+
+		self.as_mut()
+	}
+}
+
 /// Draws a [`World`] with wgpu.
 ///
 /// It owns its scene: apply ops with [`Renderer::world_mut`], move time on
@@ -2066,6 +2167,8 @@ pub struct Renderer {
 	contact_shade: Option<ContactShade>,
 	/// What draws the depth they need, there as long as they are.
 	depth_first: Option<DepthFirst>,
+	/// Live batched GPU compute skinner on `RenderTier::Modern` (`supports_compute`).
+	frame_skinner: SkinnerSlot,
 }
 
 impl Renderer {
@@ -2139,6 +2242,7 @@ impl Renderer {
 			adapting: None,
 			contact_shade: None,
 			depth_first: None,
+			frame_skinner: SkinnerSlot::Unchecked,
 		}
 	}
 
@@ -2524,8 +2628,10 @@ impl Renderer {
 		// When real Cascaded Shadow Maps are active, skip the fake ground disc.
 		let shadow_count = if self.shadow_config.enabled || selection.is_some() {
 			0
-		} else {
+		} else if changed || self.shadows.buffer.is_none() {
 			self.upload_shadows()
+		} else {
+			self.scratch.shadow_records.len() as u32
 		};
 
 		let light = self.light();
@@ -2655,6 +2761,12 @@ impl Renderer {
 			draw.variant.covers_samples = covers_samples && draw.is_masked(assets);
 		}
 
+		let allow_compute_skin = !styled
+			&& selection.is_none()
+			&& self.world.settings.style.ink.is_none()
+			&& !matches!(self.world.settings.style.shading, Shading::Print(_));
+		self.prepare_compute_skin(allow_compute_skin, changed, spares);
+
 		let appears = self.compile_meshes(&pipelines, selection.is_some());
 		let moved = &mut self.scratch.moved;
 		moved.is_sudden |= appears;
@@ -2726,9 +2838,31 @@ impl Renderer {
 			self.begin_timing();
 		}
 
+		if let (Some(skinner), Some((_, data_view, _))) = (self.frame_skinner.as_mut(), &self.data)
+			&& skinner.needs_dispatch()
+		{
+			let skin_ts = self
+				.timestamp_profiler
+				.as_mut()
+				.filter(|_| self.timing != Timing::Off && selection.is_none())
+				.and_then(|p| p.compute_pass_timestamps("compute_skin"));
+			skinner.record(
+				&self.gpu,
+				&self.shared,
+				&mut encoder,
+				&self.scratch.assets,
+				data_view,
+				self.data_gen,
+				&self.scratch.morph_sums,
+				skin_ts,
+			);
+		}
+
 		// Compile and realize the declarative Render Graph when Modern Forward+ or HDR Post is active.
 		let hdr_graph_plan =
 			self.plan_modern_render_graph(use_forward_plus, use_hdr_post, smooths, [width, height]);
+
+		let deformed = self.frame_skinner.as_ref().and_then(FrameSkinner::frame);
 
 		// 1. Modern Forward+ pre-passes: GPU Clustered light culling + CSM/local shadow maps.
 		let mut sun_layout = None;
@@ -2741,6 +2875,7 @@ impl Renderer {
 				lists: self.scratch.caster_lists(),
 				assets: &self.scratch.assets,
 				morph_sums: self.scratch.morph_sums.group(&self.shared),
+				deformed: deformed.as_ref(),
 				marks: &self.scratch.marks,
 				anew: !spares,
 			};
@@ -2812,6 +2947,7 @@ impl Renderer {
 				.then(|| &self.shared.sky(&self.gpu).cloud_map),
 			assets: &self.scratch.assets,
 			draws: &self.scratch.draws,
+			deformed: deformed.as_ref(),
 			clear,
 			shadow_count,
 			use_stencil,
@@ -2882,6 +3018,7 @@ impl Renderer {
 					moved: &self.scratch.moved,
 					assets: &self.scratch.assets,
 					morph_sums: self.scratch.morph_sums.group(&self.shared),
+					deformed: deformed.as_ref(),
 					exposure,
 					is_new,
 					anew: !spares,
@@ -3093,6 +3230,55 @@ impl Renderer {
 				.sum(),
 		};
 		Ok(self.stats)
+	}
+
+	/// Prepares live batched GPU compute skinning jobs for 8-bone meshes and cached
+	/// still frames when compute shaders are supported in an unstyled PBR scene.
+	fn prepare_compute_skin(&mut self, allow: bool, changed: bool, spares: bool) {
+		if !allow {
+			if let Some(skinner) = self.frame_skinner.as_mut() {
+				skinner.clear();
+			}
+
+			return;
+		}
+
+		let has_skinned = self
+			.scratch
+			.draws
+			.iter()
+			.any(|draw| draw.variant.skinned && draw.skin_offset.is_some())
+			|| self
+				.scratch
+				.casters
+				.casters()
+				.iter()
+				.any(|caster| caster.skin_offset.is_some());
+
+		if !has_skinned {
+			if let Some(skinner) = self.frame_skinner.as_mut() {
+				skinner.clear();
+			}
+
+			return;
+		}
+
+		let Some(skinner) = self.frame_skinner.get_or_init(&self.gpu) else {
+			return;
+		};
+		let prefer_compute = self.still != Still::No || !changed;
+		let scratch = &self.scratch;
+		skinner.prepare(
+			&self.gpu,
+			&scratch.assets,
+			&scratch.draws,
+			|idx| scratch.instance_record_at(idx),
+			&scratch.casters,
+			&scratch.moved,
+			prefer_compute,
+			changed,
+			spares,
+		);
 	}
 
 	/// Plans this frame's shadow maps around its first view; none where the
@@ -4539,6 +4725,7 @@ fn record_view_draws_inner<'a>(
 		frame.forward_plus,
 		frame.assets,
 		frame.draws,
+		frame.deformed,
 		frame.use_stencil,
 		|draw| !draw.variant.blend && draw.view_mask & view_mask != 0,
 	);
@@ -4597,6 +4784,7 @@ fn record_view_draws_inner<'a>(
 		frame.forward_plus,
 		frame.assets,
 		frame.draws,
+		frame.deformed,
 		false,
 		|draw| draw.variant.blend && draw.view_mask & view_mask != 0,
 	);
@@ -4611,6 +4799,7 @@ fn draw_meshes_inner<'a>(
 	forward_plus: Option<&'a wgpu::BindGroup>,
 	assets: &'a [Arc<GpuAsset>],
 	draws: &[Draw],
+	deformed: Option<&'a DeformedFrame<'a>>,
 	write_stencil: bool,
 	include: impl Fn(&Draw) -> bool,
 ) {
@@ -4623,28 +4812,36 @@ fn draw_meshes_inner<'a>(
 	let mut current_asset: Option<usize> = None;
 	let mut current_morphs: Option<(usize, MorphSource)> = None;
 	let mut current_vb0: Option<(usize, u64)> = None;
+	let mut current_vb1_deformed: Option<bool> = None;
 	let mut current_skin: Option<(usize, u64)> = None;
-
-	let mut instances_bound = false;
 	let mut group3_bound = false;
 
-	for draw in draws.iter().filter(|draw| include(draw)) {
-		if current != Some(draw.variant) {
-			let Some(pipeline) = pipelines.mesh(draw.variant) else {
+	for (draw_idx, draw) in draws.iter().enumerate() {
+		if !include(draw) {
+			continue;
+		}
+
+		let deformed_items = deformed.and_then(|frame| frame.draw_items(draw_idx));
+		let variant = if deformed_items.is_some() {
+			Variant {
+				skinned: false,
+				..draw.variant
+			}
+		} else {
+			draw.variant
+		};
+
+		if current != Some(variant) {
+			let Some(pipeline) = pipelines.mesh(variant) else {
 				continue;
 			};
 			pass.set_pipeline(pipeline);
-			current = Some(draw.variant);
+			current = Some(variant);
 		}
 
 		if !group3_bound && let Some(fp_bg) = forward_plus {
 			pass.set_bind_group(3, fp_bg, &[]);
 			group3_bound = true;
-		}
-
-		if !instances_bound {
-			pass.set_vertex_buffer(1, instances.slice(..));
-			instances_bound = true;
 		}
 
 		if write_stencil && current_ref != Some(draw.stencil_ref) {
@@ -4673,6 +4870,35 @@ fn draw_meshes_inner<'a>(
 		if current_asset != Some(draw.asset) {
 			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
 			current_asset = Some(draw.asset);
+		}
+
+		if let (Some(frame), Some(items)) = (deformed, deformed_items) {
+			if current_vb1_deformed != Some(true) {
+				pass.set_vertex_buffer(1, frame.instances_buf.slice(..));
+				current_vb1_deformed = Some(true);
+			}
+
+			if current_vb0 != Some((usize::MAX, 0)) {
+				pass.set_vertex_buffer(0, frame.cur_buf.slice(..));
+				current_vb0 = Some((usize::MAX, 0));
+			}
+
+			let indices = draw.first_index..draw.first_index + draw.index_count;
+
+			for &(base_vertex, deformed_inst) in items {
+				pass.draw_indexed(
+					indices.clone(),
+					base_vertex as i32,
+					deformed_inst..deformed_inst + 1,
+				);
+			}
+
+			continue;
+		}
+
+		if current_vb1_deformed != Some(false) {
+			pass.set_vertex_buffer(1, instances.slice(..));
+			current_vb1_deformed = Some(false);
 		}
 
 		if current_vb0 != Some((draw.asset, draw.vertex_offset)) {

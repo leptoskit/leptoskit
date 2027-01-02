@@ -182,9 +182,10 @@ pub(crate) fn skinned_bounds(asset: &Asset, instance: &Instance, node: usize) ->
 		let scale = world
 			.x_axis
 			.truncate()
-			.length()
-			.max(world.y_axis.truncate().length())
-			.max(world.z_axis.truncate().length());
+			.length_squared()
+			.max(world.y_axis.truncate().length_squared())
+			.max(world.z_axis.truncate().length_squared())
+			.sqrt();
 		let center = world.w_axis.truncate();
 		let reach = Vec3::splat(radius * scale);
 		bounds.grow(center - reach);

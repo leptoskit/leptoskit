@@ -194,6 +194,8 @@ pub(super) struct ContactShade {
 	/// looks for those.
 	nothing: [wgpu::TextureView; 2],
 	textures: Textures,
+	/// Cached contact-shadow pass bind groups for both ping-pong slots, keyed by depth view.
+	cached_bgs: Option<(wgpu::TextureView, [[wgpu::BindGroup; 3]; 2])>,
 	/// Which of the two that are `found` is this frame's.
 	latest: usize,
 	last: Option<Seen>,
@@ -249,6 +251,7 @@ impl ContactShade {
 			}),
 			nothing: [nothing(FAR_FORMAT), nothing(CONTACT_FORMAT)],
 			textures: Textures::new(gpu, size),
+			cached_bgs: None,
 			latest: 0,
 			last: None,
 			layout,
@@ -259,6 +262,7 @@ impl ContactShade {
 	pub fn begin(&mut self, gpu: &Gpu, size: [u32; 2]) -> ContactMap {
 		if self.textures.size != size {
 			self.textures = Textures::new(gpu, size);
+			self.cached_bgs = None;
 			self.last = None;
 		}
 
@@ -290,45 +294,81 @@ impl ContactShade {
 			.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
 		self.last = Some(Seen::new(view, frame.index));
 
+		let hit = self
+			.cached_bgs
+			.as_ref()
+			.is_some_and(|(cached_depth, _)| cached_depth == depth);
+
+		if !hit {
+			let bgs = self.build_bind_groups(gpu.device(), depth);
+			self.cached_bgs = Some((depth.clone(), bgs));
+		}
+
 		let Textures {
 			far, looks, found, ..
 		} = &self.textures;
-		let [no_far, no_looks] = &self.nothing;
-		let passes = [
-			(far, no_far, no_looks),
-			(looks, far, no_looks),
-			(&found[self.latest], no_far, looks),
-		];
+		let targets = [far, looks, &found[self.latest]];
+		let bgs = &self.cached_bgs.as_ref().expect("cached above").1[self.latest];
 
-		for (index, (target, far, looks)) in passes.into_iter().enumerate() {
-			let view = wgpu::BindingResource::TextureView;
-			let resources = [
-				self.uniform.as_entire_binding(),
-				view(depth),
-				view(far),
-				view(looks),
-				view(&found[1 - self.latest]),
-				wgpu::BindingResource::Sampler(&self.nearest),
-			];
-			let entries: Vec<_> = (0..)
-				.zip(resources)
-				.map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
-				.collect();
-			let inputs = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
-				label: Some("leptoskit_3d contact shadows"),
-				layout: &self.layout,
-				entries: &entries,
-			});
-
+		for (index, (target, inputs)) in targets.into_iter().zip(bgs).enumerate() {
 			let (_, name, _) = PASSES[index];
 			let timestamps = profiler
 				.as_deref_mut()
 				.and_then(|profiler| profiler.render_pass_timestamps(name));
 			let mut pass = begin_pass(encoder, name, [target], timestamps);
 			pass.set_pipeline(&self.pipelines[index]);
-			pass.set_bind_group(0, &inputs, &[]);
+			pass.set_bind_group(0, inputs, &[]);
 			pass.draw(0..3, 0..1);
 		}
+	}
+
+	fn build_bind_groups(
+		&self,
+		device: &wgpu::Device,
+		depth: &wgpu::TextureView,
+	) -> [[wgpu::BindGroup; 3]; 2] {
+		let Textures {
+			far, looks, found, ..
+		} = &self.textures;
+		let [no_far, no_looks] = &self.nothing;
+		let view = wgpu::BindingResource::TextureView;
+
+		[0, 1].map(|latest| {
+			let prev = &found[1 - latest];
+			[(no_far, no_looks), (far, no_looks), (no_far, looks)].map(|(far_v, looks_v)| {
+				let entries = [
+					wgpu::BindGroupEntry {
+						binding: 0,
+						resource: self.uniform.as_entire_binding(),
+					},
+					wgpu::BindGroupEntry {
+						binding: 1,
+						resource: view(depth),
+					},
+					wgpu::BindGroupEntry {
+						binding: 2,
+						resource: view(far_v),
+					},
+					wgpu::BindGroupEntry {
+						binding: 3,
+						resource: view(looks_v),
+					},
+					wgpu::BindGroupEntry {
+						binding: 4,
+						resource: view(prev),
+					},
+					wgpu::BindGroupEntry {
+						binding: 5,
+						resource: wgpu::BindingResource::Sampler(&self.nearest),
+					},
+				];
+				device.create_bind_group(&wgpu::BindGroupDescriptor {
+					label: Some("leptoskit_3d contact shadows"),
+					layout: &self.layout,
+					entries: &entries,
+				})
+			})
+		})
 	}
 }
 

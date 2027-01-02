@@ -5366,3 +5366,215 @@ fn gpu_particles_and_screen_space_taa_gtao_ssr_compute_execute_on_gpu() {
 	drop(mapped);
 	readback.unmap();
 }
+
+/// Builds a minimal 6-joint 8-bone GLB quad weighted 100% to bone 5 (`JOINTS_1`).
+fn eight_bone_quad_glb() -> Vec<u8> {
+	let push = |bin: &mut Vec<u8>, data: &[u8]| -> (usize, usize) {
+		while !bin.len().is_multiple_of(4) {
+			bin.push(0);
+		}
+		let off = bin.len();
+		bin.extend_from_slice(data);
+		(off, data.len())
+	};
+
+	let pos: [[f32; 3]; 6] = [
+		[-0.5, -0.5, 0.0],
+		[0.5, -0.5, 0.0],
+		[0.5, 0.5, 0.0],
+		[-0.5, -0.5, 0.0],
+		[0.5, 0.5, 0.0],
+		[-0.5, 0.5, 0.0],
+	];
+	let norm: [[f32; 3]; 6] = [[0.0, 0.0, 1.0]; 6];
+	let j0: [[u8; 4]; 6] = [[0, 1, 2, 3]; 6];
+	let w0: [[f32; 4]; 6] = [[0.0; 4]; 6];
+	let j1: [[u8; 4]; 6] = [[5, 4, 0, 0]; 6];
+	let w1: [[f32; 4]; 6] = [[1.0, 0.0, 0.0, 0.0]; 6];
+	let ibms = [Mat4::IDENTITY.to_cols_array(); 6];
+
+	let mut bin = Vec::new();
+	let (p_off, p_len) = push(&mut bin, bytemuck::cast_slice(&pos));
+	let (n_off, n_len) = push(&mut bin, bytemuck::cast_slice(&norm));
+	let (j0_off, j0_len) = push(&mut bin, bytemuck::cast_slice(&j0));
+	let (w0_off, w0_len) = push(&mut bin, bytemuck::cast_slice(&w0));
+	let (j1_off, j1_len) = push(&mut bin, bytemuck::cast_slice(&j1));
+	let (w1_off, w1_len) = push(&mut bin, bytemuck::cast_slice(&w1));
+	let (ibm_off, ibm_len) = push(&mut bin, bytemuck::cast_slice(&ibms));
+	while !bin.len().is_multiple_of(4) {
+		bin.push(0);
+	}
+
+	let json = format!(
+		r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{}}}],"bufferViews":[{{"buffer":0,"byteOffset":{p_off},"byteLength":{p_len}}},{{"buffer":0,"byteOffset":{n_off},"byteLength":{n_len}}},{{"buffer":0,"byteOffset":{j0_off},"byteLength":{j0_len}}},{{"buffer":0,"byteOffset":{w0_off},"byteLength":{w0_len}}},{{"buffer":0,"byteOffset":{j1_off},"byteLength":{j1_len}}},{{"buffer":0,"byteOffset":{w1_off},"byteLength":{w1_len}}},{{"buffer":0,"byteOffset":{ibm_off},"byteLength":{ibm_len}}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":6,"type":"VEC3","min":[-0.5,-0.5,0],"max":[0.5,0.5,0]}},{{"bufferView":1,"componentType":5126,"count":6,"type":"VEC3"}},{{"bufferView":2,"componentType":5121,"count":6,"type":"VEC4"}},{{"bufferView":3,"componentType":5126,"count":6,"type":"VEC4"}},{{"bufferView":4,"componentType":5121,"count":6,"type":"VEC4"}},{{"bufferView":5,"componentType":5126,"count":6,"type":"VEC4"}},{{"bufferView":6,"componentType":5126,"count":6,"type":"MAT4"}}],"materials":[{{"pbrMetallicRoughness":{{"baseColorFactor":[0.95,0.2,0.15,1.0],"metallicFactor":0.0,"roughnessFactor":0.8}},"doubleSided":true}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"NORMAL":1,"JOINTS_0":2,"WEIGHTS_0":3,"JOINTS_1":4,"WEIGHTS_1":5}},"material":0}}]}}],"skins":[{{"joints":[1,2,3,4,5,6],"inverseBindMatrices":6}}],"nodes":[{{"mesh":0,"skin":0}},{{"name":"j0"}},{{"name":"j1"}},{{"name":"j2"}},{{"name":"j3"}},{{"name":"j4"}},{{"name":"j5"}}],"scenes":[{{"nodes":[0,1,2,3,4,5,6]}}],"scene":0}}"#,
+		bin.len()
+	);
+	let mut json_bytes = json.into_bytes();
+	while !json_bytes.len().is_multiple_of(4) {
+		json_bytes.push(b' ');
+	}
+	let total = 12 + 8 + json_bytes.len() + 8 + bin.len();
+	let mut glb = Vec::with_capacity(total);
+	glb.extend_from_slice(b"glTF");
+	glb.extend_from_slice(&2_u32.to_le_bytes());
+	glb.extend_from_slice(&(total as u32).to_le_bytes());
+	glb.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+	glb.extend_from_slice(&0x4E4F_534A_u32.to_le_bytes());
+	glb.extend_from_slice(&json_bytes);
+	glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+	glb.extend_from_slice(&0x004E_4942_u32.to_le_bytes());
+	glb.extend_from_slice(&bin);
+	glb
+}
+
+#[test]
+fn live_eight_bone_compute_skinning_renders_bone_five_translation() {
+	let Some(gpu) = gpu() else { return };
+
+	if !gpu.capabilities().supports_compute {
+		return;
+	}
+
+	let asset = Arc::new(Asset::from_slice(&eight_bone_quad_glb()).expect("8-bone quad loads"));
+	assert!(asset.has_eight_bone_skin());
+
+	let mut renderer = Renderer::new(gpu);
+	renderer.world_mut().apply([
+		Op::SetBackdrop(Backdrop::Color([0.05, 0.08, 0.12, 1.0])),
+		Op::SetCamera {
+			transform: Transform::from_translation(0.0, 0.0, 3.0),
+			fov_y: 0.9,
+			near: 0.1,
+			far: 50.0,
+		},
+		Op::LoadAsset {
+			asset: AssetId(1),
+			path: "eight.glb".into(),
+		},
+		Op::Spawn {
+			node: NodeId(1),
+			asset: Some(AssetId(1)),
+			parent: None,
+		},
+	]);
+	renderer.world_mut().take_loads();
+	renderer.world_mut().asset_loaded(AssetId(1), Ok(asset));
+	renderer.advance(0.0);
+
+	let (w, h) = (64, 64);
+	let tex = renderer.offscreen(w, h).unwrap();
+	let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+	let target = RenderTarget::new(&view, wgpu::TextureFormat::Rgba8Unorm, w, h);
+
+	renderer.render(&target).unwrap();
+	let rest_px = renderer.read_back(&tex).unwrap();
+	let center = ((h / 2) * w + (w / 2)) as usize * 4;
+	assert!(
+		rest_px[center] > rest_px[center + 2] + 40,
+		"rest 8-bone quad should be red at center, got {:?}",
+		&rest_px[center..center + 4]
+	);
+
+	// Translate bone 5 (`j5`, stored exclusively in JOINTS_1/WEIGHTS_1) off to the right.
+	renderer.world_mut().apply([Op::SetPartOffset {
+		node: NodeId(1),
+		part: "j5".into(),
+		offset: Transform::from_translation(4.0, 0.0, 0.0),
+		seconds: 0.0,
+	}]);
+	renderer.advance(1.0 / 60.0);
+	renderer.render(&target).unwrap();
+	let moved_px = renderer.read_back(&tex).unwrap();
+	assert!(
+		moved_px[center] < rest_px[center] - 40,
+		"moving bone 5 should move quad away from center: rest={:?} moved={:?}",
+		&rest_px[center..center + 4],
+		&moved_px[center..center + 4]
+	);
+}
+
+#[test]
+fn skinned_crowds_batch_into_single_instanced_draw_with_shadows() {
+	let Some(gpu) = gpu() else { return };
+
+	let character = Arc::new(Asset::from_slice(&fixture::character(12)).expect("character loads"));
+	let floor = Arc::new(Asset::plane(
+		30.0,
+		30.0,
+		4,
+		ProceduralMaterial::new().base_color([0.4, 0.45, 0.38, 1.0]),
+	));
+
+	let mut renderer = Renderer::new(gpu);
+	let mut ops = vec![
+		Op::SetCamera {
+			transform: Transform::from_translation(0.0, 4.0, 12.0),
+			fov_y: 0.85,
+			near: 0.1,
+			far: 100.0,
+		},
+		Op::SetShadows(ShadowConfig {
+			enabled: true,
+			cascades: 4,
+			resolution: 1024,
+			max_distance: 40.0,
+			..ShadowConfig::default()
+		}),
+		Op::LoadAsset {
+			asset: AssetId(0),
+			path: "floor.glb".into(),
+		},
+		Op::LoadAsset {
+			asset: AssetId(1),
+			path: "char.glb".into(),
+		},
+		Op::Spawn {
+			node: NodeId(0),
+			asset: Some(AssetId(0)),
+			parent: None,
+		},
+	];
+
+	for i in 0..8_u32 {
+		let node = NodeId(1 + i);
+		ops.push(Op::Spawn {
+			node,
+			asset: Some(AssetId(1)),
+			parent: None,
+		});
+		ops.push(Op::SetTransform {
+			node,
+			transform: Transform::from_translation((i as f32 - 3.5) * 1.4, 0.0, 0.0),
+		});
+		ops.push(Op::Play {
+			node,
+			play: Play::new("sway").phase(i as f32 / 8.0),
+		});
+	}
+
+	renderer.world_mut().apply(ops);
+	renderer.world_mut().take_loads();
+	renderer.world_mut().asset_loaded(AssetId(0), Ok(floor));
+	renderer.world_mut().asset_loaded(AssetId(1), Ok(character));
+
+	let tex = renderer.offscreen(128, 128).unwrap();
+	let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+	let target = RenderTarget::new(&view, wgpu::TextureFormat::Rgba8Unorm, 128, 128);
+
+	let mut stats = FrameStats::default();
+
+	for _ in 0..3 {
+		renderer.advance(1.0 / 60.0);
+		stats = renderer.render(&target).unwrap();
+	}
+
+	assert!(stats.instances >= 8, "expected >= 8 instances: {stats:?}");
+	assert!(
+		stats.draws <= 2,
+		"expected 8 skinned characters + floor to batch into <= 2 draws: {stats:?}"
+	);
+	assert!(
+		stats.shadow_draws <= 8,
+		"expected batched shadow caster draws across cascades: {stats:?}"
+	);
+}
