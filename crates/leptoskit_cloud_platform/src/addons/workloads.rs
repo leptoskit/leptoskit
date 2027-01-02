@@ -29,6 +29,14 @@ pub const CONTROL_NAMESPACE: &str = "leptoskit-cloud-control";
 /// `workers.notifications_image` is set.
 pub const NOTIFICATIONS_NAMESPACE: &str = "leptoskit-notifications";
 
+/// The rule in [`CONTROL_NAMESPACE`] that let every platform namespace in, on
+/// every port, until [`control_plane_network_policies`] took its place.
+/// Applying those leaves it on a cluster that has it.
+pub(crate) const REPLACED_POLICY: &str = "platform-ingress";
+
+/// What the cluster worker may reach.
+pub(crate) const WORKER_EGRESS_POLICY: &str = "cluster-worker-egress";
+
 /// Namespace running a cluster's analytics collector hub, when deployed.
 pub const ANALYTICS_NAMESPACE: &str = "leptoskit-analytics";
 
@@ -1468,7 +1476,7 @@ fn cluster_worker_policy(
 		object(
 			"networking.k8s.io/v1",
 			"NetworkPolicy",
-			"cluster-worker-egress",
+			WORKER_EGRESS_POLICY,
 			Some("kube-system"),
 			json!({"spec": {
 				"podSelector": {"matchLabels": {"app": "leptoskit-cloud-cluster-worker"}},

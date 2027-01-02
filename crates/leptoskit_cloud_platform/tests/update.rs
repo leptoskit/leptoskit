@@ -186,7 +186,7 @@ impl Cluster {
 
 	fn delete(&mut self, namespace: &str, what: &[&str]) {
 		let named: Vec<(&str, &str)> = match what {
-			[kind @ ("job" | "pod"), name, ..] => vec![(kind, name)],
+			[kind @ ("job" | "pod" | "networkpolicy"), name, ..] => vec![(kind, name)],
 			more => more
 				.iter()
 				.filter_map(|word| word.split_once('/'))
@@ -602,6 +602,79 @@ fn an_update_sets_the_node_up_migrates_and_rolls_out_in_order() {
 	);
 	// Its scripts name the administrators' addresses.
 	assert!(!cluster.has("configmap", "leptoskit-platform", "node-setup-box-0"));
+}
+
+/// Rules add up: while the old one lets every platform namespace in, the ones
+/// that replace it hold nothing back.
+#[test]
+fn the_rule_the_control_planes_own_replaced_is_removed() {
+	const REMOVED: &str = "delete networkpolicy/platform-ingress";
+	let mut cluster = cluster();
+	cluster.put(
+		"NetworkPolicy",
+		"leptoskit-cloud-control",
+		"platform-ingress",
+		json!({"metadata": {"name": "platform-ingress"}}),
+	);
+
+	let check = Release {
+		check: true,
+		..release()
+	};
+	let (said, result) = update(&mut cluster, &check);
+	result.unwrap();
+	assert!(said.contains(&"networkpolicy/platform-ingress would be removed".to_owned()));
+	assert!(cluster.changes.is_empty(), "{:#?}", cluster.changes);
+
+	let (said, result) = update(&mut cluster, &release());
+	result.unwrap();
+	assert!(said.contains(&"removed networkpolicy/platform-ingress".to_owned()));
+	let order = [
+		"networkpolicy/control-ingress",
+		"networkpolicy/control-db-ingress",
+		REMOVED,
+		"deployment/control",
+	]
+	.map(|change| cluster.order(change));
+	assert!(order.is_sorted(), "{order:?} in {:#?}", cluster.changes);
+	assert!(cluster.has("networkpolicy", "database", "platform-ingress"));
+
+	cluster.changes.clear();
+	update(&mut cluster, &release()).1.unwrap();
+	assert!(!cluster.changed(REMOVED));
+}
+
+/// A server that was set up by hand can answer on an address that isn't the
+/// declared one. Without it the worker loses its cluster.
+#[test]
+fn the_worker_may_reach_kubernetes_wherever_it_answers() {
+	let allowed = |live: &str| {
+		let mut cluster = cluster();
+		cluster.put(
+			"EndpointSlice",
+			"default",
+			"kubernetes",
+			json!({
+				"endpoints": [{"addresses": [live]}],
+				"ports": [{"name": "https", "port": 6443, "protocol": "TCP"}]
+			}),
+		);
+		update(&mut cluster, &release()).1.unwrap();
+		let policy = cluster.object("networkpolicy", "kube-system", "cluster-worker-egress");
+		let rules = policy["spec"]["egress"].as_array().unwrap().iter();
+		rules
+			.filter(|rule| rule["ports"][0]["port"] == 6443)
+			.flat_map(|rule| rule["to"].as_array().unwrap())
+			.map(|peer| peer["ipBlock"]["cidr"].as_str().unwrap().to_owned())
+			.collect::<Vec<_>>()
+	};
+
+	assert_eq!(allowed("203.0.113.10"), ["203.0.113.10/32"]);
+	assert_eq!(allowed("10.9.0.2"), ["203.0.113.10/32", "10.9.0.2/32"]);
+	assert_eq!(
+		allowed("2001:db8::7"),
+		["203.0.113.10/32", "2001:db8::7/128"]
+	);
 }
 
 #[test]

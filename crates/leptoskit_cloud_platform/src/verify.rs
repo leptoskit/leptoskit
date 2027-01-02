@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::PlatformError;
 use crate::addons::workloads::CONTROL_NAMESPACE;
 use crate::addons::workloads::NOTIFICATIONS_NAMESPACE;
+use crate::addons::workloads::REPLACED_POLICY;
 use crate::config::Cluster;
 use crate::config::PlatformConfig;
 use crate::config::Pool;
@@ -301,6 +302,8 @@ fn verify_cluster(
 				runner,
 			));
 		}
+
+		checks.push(check_replaced_policy(options.dry_run, kc, runner));
 	}
 
 	if config.workers.is_some() {
@@ -716,6 +719,49 @@ fn check_worker_rbac(
 		detail: "ClusterRole/leptoskit-cloud-runtime grants write-only secrets verbs (create, \
 		         patch, delete)"
 			.into(),
+	}
+}
+
+/// Rules add up, so the control plane's own hold nothing back while the one
+/// they replaced is still there.
+fn check_replaced_policy(
+	dry_run: bool,
+	kc: Option<&Path>,
+	runner: &mut dyn CommandRunner,
+) -> CheckResult {
+	let args = [
+		"-n",
+		CONTROL_NAMESPACE,
+		"get",
+		"networkpolicy",
+		REPLACED_POLICY,
+		"--ignore-not-found",
+		"-o",
+		"name",
+	]
+	.map(str::to_owned);
+	let (status, detail) = match kubectl(runner, kc, &args) {
+		Err(error) => (CheckStatus::Fail, error.to_string()),
+		Ok(_) if dry_run => (
+			CheckStatus::DryRun,
+			format!("would verify networkpolicy/{REPLACED_POLICY} is gone"),
+		),
+		Ok(found) if found.trim().is_empty() => (
+			CheckStatus::Pass,
+			format!("networkpolicy/{REPLACED_POLICY} is gone"),
+		),
+		Ok(_) => (
+			CheckStatus::Fail,
+			format!(
+				"networkpolicy/{REPLACED_POLICY} still lets every platform namespace in: delete it"
+			),
+		),
+	};
+
+	CheckResult {
+		name: format!("replaced_network_policy:{CONTROL_NAMESPACE}/{REPLACED_POLICY}"),
+		status,
+		detail,
 	}
 }
 
@@ -1340,6 +1386,24 @@ mod tests {
 				.status,
 			CheckStatus::Fail
 		);
+	}
+
+	#[test]
+	fn the_policy_that_was_replaced_has_to_be_gone() {
+		for (answer, status) in [
+			("", CheckStatus::Pass),
+			(
+				"networkpolicy.networking.k8s.io/platform-ingress\n",
+				CheckStatus::Fail,
+			),
+		] {
+			let mut runner = MockRunner {
+				responses: VecDeque::from([Ok(answer.to_owned())]),
+				commands: Vec::new(),
+			};
+			let check = check_replaced_policy(false, None, &mut runner);
+			assert_eq!(check.status, status, "{check:?}");
+		}
 	}
 
 	#[test]
