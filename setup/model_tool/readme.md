@@ -16,7 +16,7 @@ devenv shell -- mbx test --release -p leptoskit_model_tool -- --include-ignored
 
 Tests marked as ignored need `ktx`, or something to draw with. The others run anywhere.
 
-The tool also provides `"$tool" reproducibility [--wasm FILE]` to verify all pinned digests across 1, 2, and 4 host threads and against the portable `wasm32-unknown-unknown` kernel running in Wasmtime, reporting per-stage SHA-256 hashes, timings, and peak memory.
+The tool also provides `"$tool" reproducibility [--wasm FILE]` to verify all pinned digests across 1, 2, and 4 host threads and against the portable `wasm32-unknown-unknown` kernel running in Wasmtime under bounded fuel, wall-clock, linear memory, table, and `host_emit` limits, reporting per-stage SHA-256 hashes, timings, fuel, and peak memory.
 
 ## The loop for an agent
 

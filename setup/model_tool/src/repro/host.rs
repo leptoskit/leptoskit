@@ -13,18 +13,36 @@ use crate::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-	env, fs,
+	env, fmt, fs,
 	path::{Path, PathBuf},
 	process::Command,
-	sync::{Mutex, OnceLock},
-	time::Instant,
+	sync::{Arc, Condvar, Mutex, OnceLock},
+	thread::{self, JoinHandle},
+	time::{Duration, Instant},
 };
-use wasmtime::{Caller, Config, Engine, Linker, Module, ResourceLimiter, Store};
+use wasmtime::{Caller, Config, Engine, Linker, Module, ResourceLimiter, Store, Trap};
 
 /// Environment variable pointing to a pre-built `wasm_repro.wasm` binary.
 pub const WASM_ENV: &str = "LEPTOSKIT_MODEL_WASM_REPRO";
 /// Thread counts verified for zero-drift host parallelism.
 pub const THREAD_COUNTS: [usize; 3] = [1, 2, 4];
+/// Maximum Wasmtime fuel consumed by a single guest run (~16x headroom over the
+/// measured `wasm_repro.wasm` run of ~3.73B fuel).
+pub const MAX_WASM_FUEL: u64 = 60_000_000_000;
+/// Wall-clock deadline enforced by Wasmtime epoch interruption as defense-in-depth.
+pub const WASM_TIMEOUT: Duration = Duration::from_secs(60);
+/// Maximum single or cumulative payload accepted from `env.host_emit` (16 MiB).
+pub const MAX_EMIT_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum linear memory size permitted for a Wasm32 guest (256 MiB).
+pub const MAX_WASM_MEMORY_BYTES: usize = 256 * 1024 * 1024;
+/// Maximum element count permitted for any Wasm32 guest table.
+pub const MAX_WASM_TABLE_ELEMENTS: usize = 65_536;
+/// Maximum linear memories permitted per guest store.
+pub const MAX_WASM_MEMORIES: usize = 1;
+/// Maximum tables permitted per guest store.
+pub const MAX_WASM_TABLES: usize = 4;
+/// Maximum instances permitted per guest store.
+pub const MAX_WASM_INSTANCES: usize = 1;
 
 /// Timing for one thread-count run on the host CPU.
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -43,15 +61,99 @@ pub struct WasmRun {
 	pub run_ms: f64,
 	pub initial_memory_bytes: usize,
 	pub peak_memory_bytes: usize,
+	pub fuel_consumed: u64,
 }
 
 struct GuestState {
 	output: Vec<u8>,
+	total_emitted_bytes: usize,
 	limiter: MemoryTracker,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum HostLimitError {
+	MemoryBytes {
+		desired: Option<usize>,
+		limit: usize,
+	},
+	TableElements {
+		desired: Option<usize>,
+		limit: usize,
+	},
+	EmitBytes {
+		requested: usize,
+		limit: usize,
+	},
+	EmitOutOfBounds {
+		start: usize,
+		len: usize,
+		memory_bytes: usize,
+	},
+}
+
+impl fmt::Display for HostLimitError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match *self {
+			Self::MemoryBytes {
+				desired: Some(n),
+				limit,
+			} => {
+				write!(
+					f,
+					"wasm32 linear memory growth to {n} bytes exceeds ceiling ({limit} bytes)"
+				)
+			}
+			Self::MemoryBytes {
+				desired: None,
+				limit,
+			} => {
+				write!(
+					f,
+					"wasm32 linear memory growth failed or overflowed ceiling ({limit} bytes)"
+				)
+			}
+			Self::TableElements {
+				desired: Some(n),
+				limit,
+			} => {
+				write!(
+					f,
+					"wasm32 table growth to {n} elements exceeds ceiling ({limit} elements)"
+				)
+			}
+			Self::TableElements {
+				desired: None,
+				limit,
+			} => {
+				write!(
+					f,
+					"wasm32 table growth failed or overflowed ceiling ({limit} elements)"
+				)
+			}
+			Self::EmitBytes { requested, limit } => {
+				write!(
+					f,
+					"wasm32 host_emit payload of {requested} bytes exceeds ceiling ({limit} bytes)"
+				)
+			}
+			Self::EmitOutOfBounds {
+				start,
+				len,
+				memory_bytes,
+			} => write!(
+				f,
+				"wasm32 host_emit slice [{start}..+{len}] exceeds linear memory ({memory_bytes} bytes)"
+			),
+		}
+	}
+}
+
+impl std::error::Error for HostLimitError {}
+
 struct MemoryTracker {
 	peak_bytes: usize,
+	max_memory_bytes: usize,
+	max_table_elements: usize,
 }
 
 impl ResourceLimiter for MemoryTracker {
@@ -59,19 +161,119 @@ impl ResourceLimiter for MemoryTracker {
 		&mut self,
 		current: usize,
 		desired: usize,
-		_maximum: Option<usize>,
+		maximum: Option<usize>,
 	) -> wasmtime::Result<bool> {
-		self.peak_bytes = self.peak_bytes.max(current).max(desired);
+		self.peak_bytes = self.peak_bytes.max(current);
+
+		if desired > self.max_memory_bytes {
+			return Err(wasmtime::Error::new(HostLimitError::MemoryBytes {
+				desired: Some(desired),
+				limit: self.max_memory_bytes,
+			}));
+		}
+
+		if maximum.is_some_and(|limit| desired > limit) {
+			return Ok(false);
+		}
+
+		self.peak_bytes = self.peak_bytes.max(desired);
+
 		Ok(true)
+	}
+
+	fn memory_grow_failed(&mut self, _error: wasmtime::Error) -> wasmtime::Result<()> {
+		Err(wasmtime::Error::new(HostLimitError::MemoryBytes {
+			desired: None,
+			limit: self.max_memory_bytes,
+		}))
 	}
 
 	fn table_growing(
 		&mut self,
 		_current: usize,
-		_desired: usize,
-		_maximum: Option<usize>,
+		desired: usize,
+		maximum: Option<usize>,
 	) -> wasmtime::Result<bool> {
-		Ok(true)
+		if desired > self.max_table_elements {
+			return Err(wasmtime::Error::new(HostLimitError::TableElements {
+				desired: Some(desired),
+				limit: self.max_table_elements,
+			}));
+		}
+
+		Ok(maximum.is_none_or(|limit| desired <= limit))
+	}
+
+	fn table_grow_failed(&mut self, _error: wasmtime::Error) -> wasmtime::Result<()> {
+		Err(wasmtime::Error::new(HostLimitError::TableElements {
+			desired: None,
+			limit: self.max_table_elements,
+		}))
+	}
+
+	fn instances(&self) -> usize {
+		MAX_WASM_INSTANCES
+	}
+
+	fn tables(&self) -> usize {
+		MAX_WASM_TABLES
+	}
+
+	fn memories(&self) -> usize {
+		MAX_WASM_MEMORIES
+	}
+}
+
+struct EpochWatchdog {
+	signal: Arc<(Mutex<bool>, Condvar)>,
+	handle: Option<JoinHandle<()>>,
+}
+
+impl EpochWatchdog {
+	fn start(engine: Engine, timeout: Duration) -> Result<Self> {
+		let signal = Arc::new((Mutex::new(false), Condvar::new()));
+		let worker_signal = Arc::clone(&signal);
+		let handle = thread::Builder::new()
+			.name("wasm-epoch-watchdog".to_owned())
+			.spawn(move || {
+				let (lock, cvar) = &*worker_signal;
+				let Ok(guard) = lock.lock() else {
+					return;
+				};
+				let Ok((stopped, _)) = cvar.wait_timeout_while(guard, timeout, |done| !*done)
+				else {
+					return;
+				};
+
+				if !*stopped {
+					engine.increment_epoch();
+				}
+			})
+			.map_err(|error| {
+				check_failed(
+					format!("failed to start wasm epoch watchdog thread: {error}"),
+					"retry when OS threads are available",
+				)
+			})?;
+		Ok(Self {
+			signal,
+			handle: Some(handle),
+		})
+	}
+}
+
+impl Drop for EpochWatchdog {
+	fn drop(&mut self) {
+		let (lock, cvar) = &*self.signal;
+
+		if let Ok(mut stopped) = lock.lock() {
+			*stopped = true;
+			cvar.notify_one();
+		}
+
+		if let Some(handle) = self.handle.take() {
+			let _ = handle.join();
+		}
 	}
 }
 
@@ -231,6 +433,8 @@ pub fn load_wasm_probe(override_path: Option<&Path>) -> Result<Vec<u8>> {
 fn wasm_engine() -> Result<Engine> {
 	let mut config = Config::new();
 	config.cranelift_nan_canonicalization(true);
+	config.consume_fuel(true);
+	config.epoch_interruption(true);
 	Engine::new(&config).map_err(|error| {
 		check_failed(
 			format!("wasmtime engine failed: {error:#}"),
@@ -239,36 +443,261 @@ fn wasm_engine() -> Result<Engine> {
 	})
 }
 
+fn handle_host_emit(
+	mut caller: Caller<'_, GuestState>,
+	ptr: u32,
+	len: u32,
+) -> wasmtime::Result<()> {
+	let start = usize::try_from(ptr)
+		.map_err(|_| wasmtime::format_err!("host_emit pointer does not fit in usize"))?;
+	let count = usize::try_from(len)
+		.map_err(|_| wasmtime::format_err!("host_emit length does not fit in usize"))?;
+	let total = caller
+		.data()
+		.total_emitted_bytes
+		.checked_add(count)
+		.ok_or_else(|| {
+			wasmtime::Error::new(HostLimitError::EmitBytes {
+				requested: usize::MAX,
+				limit: MAX_EMIT_BYTES,
+			})
+		})?;
+
+	if count > MAX_EMIT_BYTES || total > MAX_EMIT_BYTES {
+		return Err(wasmtime::Error::new(HostLimitError::EmitBytes {
+			requested: total.max(count),
+			limit: MAX_EMIT_BYTES,
+		}));
+	}
+
+	let Some(wasmtime::Extern::Memory(memory)) = caller.get_export("memory") else {
+		wasmtime::bail!("wasm module does not export linear memory");
+	};
+	let memory_bytes = memory.data_size(&caller);
+	let oob = || HostLimitError::EmitOutOfBounds {
+		start,
+		len: count,
+		memory_bytes,
+	};
+	let end = start
+		.checked_add(count)
+		.filter(|&end| end <= memory_bytes)
+		.ok_or_else(|| wasmtime::Error::new(oob()))?;
+	let slice = memory
+		.data(&caller)
+		.get(start..end)
+		.ok_or_else(|| wasmtime::Error::new(oob()))?;
+	let bytes = slice.to_vec();
+	let state = caller.data_mut();
+	state.total_emitted_bytes = total;
+	state.output = bytes;
+
+	Ok(())
+}
+
 fn wasm_linker(engine: &Engine) -> Result<Linker<GuestState>> {
 	let mut linker: Linker<GuestState> = Linker::new(engine);
 	linker
-		.func_wrap(
-			"env",
-			"host_emit",
-			|mut caller: Caller<'_, GuestState>, ptr: i32, len: i32| -> wasmtime::Result<()> {
-				let Some(wasmtime::Extern::Memory(memory)) = caller.get_export("memory") else {
-					wasmtime::bail!("wasm module does not export linear memory");
-				};
-				let start = usize::try_from(ptr).map_err(|_| wasmtime::format_err!("bad ptr"))?;
-				let count = usize::try_from(len).map_err(|_| wasmtime::format_err!("bad len"))?;
-				let mut bytes = vec![0_u8; count];
-				memory.read(&caller, start, &mut bytes)?;
-				caller.data_mut().output = bytes;
-				Ok(())
-			},
-		)
+		.func_wrap("env", "host_emit", handle_host_emit)
 		.map_err(|error| {
 			check_failed(
 				format!("linking host_emit failed: {error:#}"),
 				"report this bug in leptoskit_model_tool",
 			)
 		})?;
+
 	Ok(linker)
 }
 
-/// Executes `wasm_bytes` inside Wasmtime and returns the decoded report with peak memory
-/// and compile/run timings.
+fn limit_exceeded(message: String, next: &str, measured: Option<usize>, limit: usize) -> Failure {
+	let failure = Failure::new(Code::LimitExceeded, message, next).allowed(json!([0, limit]));
+
+	if let Some(value) = measured {
+		failure.measured(value)
+	} else {
+		failure
+	}
+}
+
+fn limit_failure(limit_error: HostLimitError) -> Failure {
+	let message = limit_error.to_string();
+
+	match limit_error {
+		HostLimitError::MemoryBytes { desired, limit } => limit_exceeded(
+			message,
+			"keep guest linear memory within the host ceiling",
+			desired,
+			limit,
+		),
+		HostLimitError::TableElements { desired, limit } => limit_exceeded(
+			message,
+			"keep guest table growth within the host ceiling",
+			desired,
+			limit,
+		),
+		HostLimitError::EmitBytes { requested, limit } => limit_exceeded(
+			message,
+			"keep host_emit output within the payload ceiling",
+			Some(requested),
+			limit,
+		),
+		HostLimitError::EmitOutOfBounds {
+			start,
+			len,
+			memory_bytes,
+		} => check_failed(
+			message,
+			"pass an in-bounds linear memory slice to host_emit",
+		)
+		.measured(json!({ "start": start, "len": len }))
+		.allowed(json!([0, memory_bytes])),
+	}
+}
+
+#[derive(Clone, Copy)]
+struct ExecutionLimits {
+	fuel: u64,
+	timeout: Duration,
+}
+
+fn classify_wasm_error(
+	phase: &str,
+	error: &wasmtime::Error,
+	limits: ExecutionLimits,
+	next: &str,
+) -> Failure {
+	if let Some(&limit_error) = error.downcast_ref::<HostLimitError>() {
+		return limit_failure(limit_error);
+	}
+
+	match error.downcast_ref::<Trap>() {
+		Some(Trap::OutOfFuel) => Failure::new(
+			Code::LimitExceeded,
+			format!("wasm32 {phase} exceeded fuel budget ({})", limits.fuel),
+			"inspect the wasm module for infinite loops or unbounded work",
+		)
+		.measured(limits.fuel)
+		.allowed(json!([0, limits.fuel])),
+		Some(Trap::Interrupt) => {
+			let limit_ms = u64::try_from(limits.timeout.as_millis()).unwrap_or(u64::MAX);
+			Failure::new(
+				Code::LimitExceeded,
+				format!("wasm32 {phase} exceeded wall-clock deadline ({limit_ms} ms)"),
+				"inspect the wasm module for non-terminating execution",
+			)
+			.measured(limit_ms)
+			.allowed(json!([0, limit_ms]))
+		}
+		_ => check_failed(format!("wasm32 {phase} failed: {error:#}"), next),
+	}
+}
+
+fn configure_store(engine: &Engine, fuel_limit: u64) -> Result<Store<GuestState>> {
+	let mut store = Store::new(
+		engine,
+		GuestState {
+			output: Vec::new(),
+			total_emitted_bytes: 0,
+			limiter: MemoryTracker {
+				peak_bytes: 0,
+				max_memory_bytes: MAX_WASM_MEMORY_BYTES,
+				max_table_elements: MAX_WASM_TABLE_ELEMENTS,
+			},
+		},
+	);
+	store.limiter(|state| &mut state.limiter);
+	store.set_fuel(fuel_limit).map_err(|error| {
+		check_failed(
+			format!("failed to configure wasmtime fuel budget: {error:#}"),
+			"report this bug in leptoskit_model_tool",
+		)
+	})?;
+	store.set_epoch_deadline(1);
+	store.epoch_deadline_trap();
+
+	Ok(store)
+}
+
+struct ProbeOutcome {
+	run_ms: f64,
+	initial_memory_bytes: usize,
+	final_memory_bytes: usize,
+}
+
+fn execute_wasm_probe(
+	linker: &Linker<GuestState>,
+	module: &Module,
+	store: &mut Store<GuestState>,
+	limits: ExecutionLimits,
+) -> Result<ProbeOutcome> {
+	let watchdog = EpochWatchdog::start(store.engine().clone(), limits.timeout)?;
+	let instance = linker.instantiate(&mut *store, module).map_err(|error| {
+		classify_wasm_error(
+			"instantiation",
+			&error,
+			limits,
+			"check the wasm32 probe imports and resource usage",
+		)
+	})?;
+	let memory = instance.get_memory(&mut *store, "memory").ok_or_else(|| {
+		check_failed(
+			"wasm module does not export `memory`",
+			"rebuild the wasm_repro example",
+		)
+	})?;
+	let initial_memory_bytes = memory.data_size(&*store);
+	let entry = instance
+		.get_typed_func::<(), i32>(&mut *store, "repro_run")
+		.map_err(|error| {
+			check_failed(
+				format!("wasm module is missing `repro_run`: {error:#}"),
+				"rebuild the wasm_repro example",
+			)
+		})?;
+
+	let run_start = Instant::now();
+	let status = entry.call(&mut *store, ()).map_err(|error| {
+		classify_wasm_error(
+			"execution",
+			&error,
+			limits,
+			"inspect the portable kernel for host-only calls",
+		)
+	})?;
+	let run_ms = run_start.elapsed().as_secs_f64() * 1000.;
+	drop(watchdog);
+
+	if status != 0 {
+		return Err(check_failed(
+			format!("wasm32 probe returned error status {status}"),
+			"inspect `repro::evaluate_suite` for the failing fixture",
+		));
+	}
+
+	let final_memory_bytes = memory.data_size(&*store);
+
+	Ok(ProbeOutcome {
+		run_ms,
+		initial_memory_bytes,
+		final_memory_bytes,
+	})
+}
+
+/// Executes `wasm_bytes` inside Wasmtime under default fuel, timeout, memory, table,
+/// and `host_emit` ceilings, returning the decoded report with peak memory and timings.
 pub fn run_wasm(wasm_bytes: &[u8]) -> Result<WasmRun> {
+	run_wasm_with_limits(wasm_bytes, MAX_WASM_FUEL, WASM_TIMEOUT)
+}
+
+pub(crate) fn run_wasm_with_limits(
+	wasm_bytes: &[u8],
+	fuel_limit: u64,
+	timeout: Duration,
+) -> Result<WasmRun> {
+	let limits = ExecutionLimits {
+		fuel: fuel_limit,
+		timeout,
+	};
 	let engine = wasm_engine()?;
 	let compile_start = Instant::now();
 	let module = Module::new(&engine, wasm_bytes).map_err(|error| {
@@ -279,60 +708,16 @@ pub fn run_wasm(wasm_bytes: &[u8]) -> Result<WasmRun> {
 	})?;
 	let compile_ms = compile_start.elapsed().as_secs_f64() * 1000.;
 	let linker = wasm_linker(&engine)?;
+	let mut store = configure_store(&engine, limits.fuel)?;
 
-	let mut store = Store::new(
-		&engine,
-		GuestState {
-			output: Vec::new(),
-			limiter: MemoryTracker { peak_bytes: 0 },
-		},
-	);
-	store.limiter(|state| &mut state.limiter);
-	let instance = linker.instantiate(&mut store, &module).map_err(|error| {
-		check_failed(
-			format!("wasmtime failed to instantiate module: {error:#}"),
-			"check the wasm32 probe imports",
-		)
-	})?;
-	let memory = instance.get_memory(&mut store, "memory").ok_or_else(|| {
-		check_failed(
-			"wasm module does not export `memory`",
-			"rebuild the wasm_repro example",
-		)
-	})?;
-	let initial_memory_bytes = memory.data_size(&store);
-	let entry = instance
-		.get_typed_func::<(), i32>(&mut store, "repro_run")
-		.map_err(|error| {
-			check_failed(
-				format!("wasm module is missing `repro_run`: {error:#}"),
-				"rebuild the wasm_repro example",
-			)
-		})?;
-
-	let run_start = Instant::now();
-	let status = entry.call(&mut store, ()).map_err(|error| {
-		check_failed(
-			format!("wasm32 execution trapped: {error:#}"),
-			"inspect the portable kernel for host-only calls",
-		)
-	})?;
-	let run_ms = run_start.elapsed().as_secs_f64() * 1000.;
-	let final_memory_bytes = memory.data_size(&store);
-
-	if status != 0 {
-		return Err(check_failed(
-			format!("wasm32 probe returned error status {status}"),
-			"inspect `repro::evaluate_suite` for the failing fixture",
-		));
-	}
-
+	let outcome = execute_wasm_probe(&linker, &module, &mut store, limits)?;
+	let fuel_consumed = limits.fuel.saturating_sub(store.get_fuel().unwrap_or(0));
 	let state = store.into_data();
 	let peak_memory_bytes = state
 		.limiter
 		.peak_bytes
-		.max(initial_memory_bytes)
-		.max(final_memory_bytes);
+		.max(outcome.initial_memory_bytes)
+		.max(outcome.final_memory_bytes);
 	let report: SuiteReport = serde_json::from_slice(&state.output).map_err(|error| {
 		check_failed(
 			format!("cannot decode wasm32 report JSON: {error}"),
@@ -344,9 +729,10 @@ pub fn run_wasm(wasm_bytes: &[u8]) -> Result<WasmRun> {
 		report,
 		module_bytes: wasm_bytes.len(),
 		compile_ms,
-		run_ms,
-		initial_memory_bytes,
+		run_ms: outcome.run_ms,
+		initial_memory_bytes: outcome.initial_memory_bytes,
 		peak_memory_bytes,
+		fuel_consumed,
 	})
 }
 
@@ -447,7 +833,7 @@ pub fn command(wasm_path: Option<&Path>) -> Result<Value> {
 			"system": format!("{} {}", env::consts::OS, env::consts::ARCH),
 			"os": env::consts::OS,
 			"arch": env::consts::ARCH,
-			"logicalCores": std::thread::available_parallelism().map_or(0, usize::from),
+			"logicalCores": thread::available_parallelism().map_or(0, usize::from),
 			"profile": if cfg!(debug_assertions) { "debug" } else { "release" },
 			"loadAverage": { "before": load_before, "after": load_average() },
 		},
@@ -461,9 +847,12 @@ pub fn command(wasm_path: Option<&Path>) -> Result<Value> {
 			"moduleBytes": wasm.module_bytes,
 			"compileMs": wasm.compile_ms,
 			"runMs": wasm.run_ms,
+			"fuelConsumed": wasm.fuel_consumed,
+			"fuelLimit": MAX_WASM_FUEL,
 			"initialMemoryBytes": wasm.initial_memory_bytes,
 			"peakMemoryBytes": wasm.peak_memory_bytes,
 			"peakMemoryKiB": wasm.peak_memory_bytes.div_ceil(1024),
+			"memoryLimitBytes": MAX_WASM_MEMORY_BYTES,
 			"hostProcessPeakRssKiB": peak_rss_kib(),
 		},
 		"report": native,

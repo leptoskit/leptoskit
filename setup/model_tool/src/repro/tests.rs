@@ -330,8 +330,358 @@ fn native_and_wasm32_match_bit_for_bit() -> Result<()> {
 	assert!(wasm.module_bytes > 0);
 	assert!(wasm.peak_memory_bytes >= wasm.initial_memory_bytes);
 	assert!(wasm.peak_memory_bytes > 0);
+	assert!(wasm.peak_memory_bytes <= host::MAX_WASM_MEMORY_BYTES);
+	assert!(wasm.fuel_consumed > 0);
+	assert!(
+		wasm.fuel_consumed.saturating_mul(10) <= host::MAX_WASM_FUEL,
+		"expected >=10x fuel headroom: consumed {}, limit {}",
+		wasm.fuel_consumed,
+		host::MAX_WASM_FUEL
+	);
 	assert!(wasm.run_ms > 0.);
+
 	Ok(())
+}
+
+#[cfg(feature = "host")]
+const WASM_PAGE_BYTES: usize = 65_536;
+#[cfg(feature = "host")]
+const WASM_PAGE_BYTES_I32: i32 = 65_536;
+#[cfg(feature = "host")]
+const WASM_LOOP_TRAP_CEILING_SECS: u64 = 2;
+#[cfg(feature = "host")]
+const WASM_EPOCH_TEST_MS: u64 = 100;
+#[cfg(feature = "host")]
+const WASM_FUEL_TEST_LIMIT: u64 = 1_000_000;
+#[cfg(feature = "host")]
+const WASM_SEC_TYPE: u8 = 1;
+#[cfg(feature = "host")]
+const WASM_SEC_IMPORT: u8 = 2;
+#[cfg(feature = "host")]
+const WASM_SEC_FUNCTION: u8 = 3;
+#[cfg(feature = "host")]
+const WASM_SEC_TABLE: u8 = 4;
+#[cfg(feature = "host")]
+const WASM_SEC_MEMORY: u8 = 5;
+#[cfg(feature = "host")]
+const WASM_SEC_EXPORT: u8 = 7;
+#[cfg(feature = "host")]
+const WASM_SEC_START: u8 = 8;
+#[cfg(feature = "host")]
+const WASM_SEC_CODE: u8 = 10;
+#[cfg(feature = "host")]
+const WASM_HEADER: [u8; 8] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+#[cfg(feature = "host")]
+const WASM_TYPE_VOID_TO_I32: [u8; 5] = [0x01, 0x60, 0x00, 0x01, 0x7f];
+#[cfg(feature = "host")]
+const WASM_TYPE_EMIT_AND_RUN: [u8; 10] =
+	[0x02, 0x60, 0x02, 0x7f, 0x7f, 0x00, 0x60, 0x00, 0x01, 0x7f];
+#[cfg(feature = "host")]
+const WASM_TABLE_FUNCREF_MIN1: [u8; 4] = [0x01, 0x70, 0x00, 0x01];
+#[cfg(feature = "host")]
+const WASM_INFINITE_LOOP_BODY: [u8; 9] = [0x00, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x41, 0x00, 0x0b];
+#[cfg(feature = "host")]
+const WASM_EMIT_SINGLE_TAIL: [u8; 5] = [0x10, 0x00, 0x41, 0x00, 0x0b];
+#[cfg(feature = "host")]
+const WASM_EMIT_LOOP_HEAD: [u8; 4] = [0x01, 0x01, 0x7f, 0x41];
+#[cfg(feature = "host")]
+const WASM_EMIT_LOOP_ENTER: [u8; 5] = [0x21, 0x00, 0x03, 0x40, 0x41];
+#[cfg(feature = "host")]
+const WASM_EMIT_LOOP_TAIL: [u8; 15] = [
+	0x10, 0x00, 0x20, 0x00, 0x41, 0x01, 0x6b, 0x22, 0x00, 0x0d, 0x00, 0x0b, 0x41, 0x00, 0x0b,
+];
+#[cfg(feature = "host")]
+const WASM_MEMORY_GROW_TAIL: [u8; 6] = [0x40, 0x00, 0x1a, 0x41, 0x00, 0x0b];
+#[cfg(feature = "host")]
+const WASM_TABLE_GROW_HEAD: [u8; 4] = [0x00, 0xd0, 0x70, 0x41];
+#[cfg(feature = "host")]
+const WASM_TABLE_GROW_TAIL: [u8; 7] = [0xfc, 0x0f, 0x00, 0x1a, 0x41, 0x00, 0x0b];
+
+#[cfg(feature = "host")]
+const LEB128_BITS: u32 = 7;
+
+#[cfg(feature = "host")]
+fn push_uleb128(mut value: u32, out: &mut Vec<u8>) {
+	loop {
+		let mut byte = (value & 0x7f) as u8;
+		value >>= LEB128_BITS;
+
+		if value != 0 {
+			byte |= 0x80;
+		}
+
+		out.push(byte);
+
+		if value == 0 {
+			break;
+		}
+	}
+}
+
+#[cfg(feature = "host")]
+fn push_sleb128(mut value: i32, out: &mut Vec<u8>) {
+	loop {
+		let byte = (value & 0x7f) as u8;
+		value >>= LEB128_BITS;
+		let done = (value == 0 && (byte & 0x40) == 0) || (value == -1 && (byte & 0x40) != 0);
+
+		if done {
+			out.push(byte);
+			break;
+		}
+
+		out.push(byte | 0x80);
+	}
+}
+
+#[cfg(feature = "host")]
+fn push_wasm_section(out: &mut Vec<u8>, id: u8, payload: &[u8]) {
+	out.push(id);
+	push_uleb128(payload.len() as u32, out);
+	out.extend_from_slice(payload);
+}
+
+#[cfg(feature = "host")]
+fn push_wasm_name(out: &mut Vec<u8>, name: &str) {
+	push_uleb128(name.len() as u32, out);
+	out.extend_from_slice(name.as_bytes());
+}
+
+#[cfg(feature = "host")]
+fn push_wasm_exports(out: &mut Vec<u8>, run_func_idx: u8) {
+	let mut exports = vec![0x02];
+	push_wasm_name(&mut exports, "memory");
+	exports.extend_from_slice(&[0x02, 0x00]);
+	push_wasm_name(&mut exports, "repro_run");
+	exports.extend_from_slice(&[0x00, run_func_idx]);
+	push_wasm_section(out, WASM_SEC_EXPORT, &exports);
+}
+
+#[cfg(feature = "host")]
+fn push_wasm_code_body(out: &mut Vec<u8>, body: &[u8]) {
+	let mut code = vec![0x01];
+	push_uleb128(body.len() as u32, &mut code);
+	code.extend_from_slice(body);
+	push_wasm_section(out, WASM_SEC_CODE, &code);
+}
+
+#[cfg(feature = "host")]
+fn wasm_single_func_module(initial_pages: u32, include_table: bool, body: &[u8]) -> Vec<u8> {
+	let mut module = WASM_HEADER.to_vec();
+	push_wasm_section(&mut module, WASM_SEC_TYPE, &WASM_TYPE_VOID_TO_I32);
+	push_wasm_section(&mut module, WASM_SEC_FUNCTION, &[0x01, 0x00]);
+
+	if include_table {
+		push_wasm_section(&mut module, WASM_SEC_TABLE, &WASM_TABLE_FUNCREF_MIN1);
+	}
+
+	let mut mem = vec![0x01, 0x00];
+	push_uleb128(initial_pages, &mut mem);
+	push_wasm_section(&mut module, WASM_SEC_MEMORY, &mem);
+	push_wasm_exports(&mut module, 0x00);
+	push_wasm_code_body(&mut module, body);
+
+	module
+}
+
+#[cfg(feature = "host")]
+fn wasm_infinite_loop_module() -> Vec<u8> {
+	wasm_single_func_module(1, false, &WASM_INFINITE_LOOP_BODY)
+}
+
+#[cfg(feature = "host")]
+fn wasm_start_infinite_loop_module() -> Vec<u8> {
+	let mut module = WASM_HEADER.to_vec();
+	// Type 0: () -> ()
+	push_wasm_section(&mut module, WASM_SEC_TYPE, &[0x01, 0x60, 0x00, 0x00]);
+	push_wasm_section(&mut module, WASM_SEC_FUNCTION, &[0x01, 0x00]);
+	push_wasm_section(&mut module, WASM_SEC_MEMORY, &[0x01, 0x00, 0x01]);
+	push_wasm_exports(&mut module, 0x00);
+	push_wasm_section(&mut module, WASM_SEC_START, &[0x00]);
+	// 0 locals; loop (empty); br 0; end; end
+	push_wasm_code_body(&mut module, &[0x00, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x0b]);
+
+	module
+}
+
+#[cfg(feature = "host")]
+fn wasm_host_emit_body(ptr: i32, len: i32, repeats: i32) -> Vec<u8> {
+	let mut body = Vec::new();
+
+	if repeats <= 1 {
+		body.extend_from_slice(&[0x00, 0x41]);
+		push_sleb128(ptr, &mut body);
+		body.push(0x41);
+		push_sleb128(len, &mut body);
+		body.extend_from_slice(&WASM_EMIT_SINGLE_TAIL);
+
+		return body;
+	}
+
+	body.extend_from_slice(&WASM_EMIT_LOOP_HEAD);
+	push_sleb128(repeats, &mut body);
+	body.extend_from_slice(&WASM_EMIT_LOOP_ENTER);
+	push_sleb128(ptr, &mut body);
+	body.push(0x41);
+	push_sleb128(len, &mut body);
+	body.extend_from_slice(&WASM_EMIT_LOOP_TAIL);
+
+	body
+}
+
+#[cfg(feature = "host")]
+fn wasm_host_emit_module(ptr: i32, len: i32, repeats: i32) -> Vec<u8> {
+	let mut module = WASM_HEADER.to_vec();
+	push_wasm_section(&mut module, WASM_SEC_TYPE, &WASM_TYPE_EMIT_AND_RUN);
+
+	let mut imports = vec![0x01];
+	push_wasm_name(&mut imports, "env");
+	push_wasm_name(&mut imports, "host_emit");
+	imports.extend_from_slice(&[0x00, 0x00]);
+	push_wasm_section(&mut module, WASM_SEC_IMPORT, &imports);
+
+	push_wasm_section(&mut module, WASM_SEC_FUNCTION, &[0x01, 0x01]);
+	push_wasm_section(&mut module, WASM_SEC_MEMORY, &[0x01, 0x00, 0x01]);
+	push_wasm_exports(&mut module, 0x01);
+
+	let body = wasm_host_emit_body(ptr, len, repeats);
+	push_wasm_code_body(&mut module, &body);
+
+	module
+}
+
+#[cfg(feature = "host")]
+fn wasm_memory_grow_module(initial_pages: u32, delta_pages: i32) -> Vec<u8> {
+	let mut body = vec![0x00, 0x41];
+	push_sleb128(delta_pages, &mut body);
+	body.extend_from_slice(&WASM_MEMORY_GROW_TAIL);
+
+	wasm_single_func_module(initial_pages, false, &body)
+}
+
+#[cfg(feature = "host")]
+fn wasm_table_grow_module(delta_elements: i32) -> Vec<u8> {
+	let mut body = WASM_TABLE_GROW_HEAD.to_vec();
+	push_sleb128(delta_elements, &mut body);
+	body.extend_from_slice(&WASM_TABLE_GROW_TAIL);
+
+	wasm_single_func_module(1, true, &body)
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn wasm_infinite_loop_traps_promptly_within_execution_budget() {
+	use crate::failure::Code;
+	use std::time::{Duration, Instant};
+
+	let ceiling = Duration::from_secs(WASM_LOOP_TRAP_CEILING_SECS);
+	let module = wasm_infinite_loop_module();
+
+	// Fuel budget traps `repro_run = loop { br 0 }` deterministically well under 2 s.
+	let fuel_start = Instant::now();
+	let failure = host::run_wasm_with_limits(&module, WASM_FUEL_TEST_LIMIT, host::WASM_TIMEOUT)
+		.expect_err("infinite loop must trap on fuel");
+	let fuel_elapsed = fuel_start.elapsed();
+	assert_eq!(failure.detail().code, Code::LimitExceeded, "{failure}");
+	assert!(failure.detail().message.contains("fuel"), "{failure}");
+	assert!(
+		fuel_elapsed < ceiling,
+		"fuel trap took too long ({fuel_elapsed:?})"
+	);
+
+	// Epoch-interruption watchdog traps `loop { br 0 }` under the full production fuel ceiling.
+	let deadline = Duration::from_millis(WASM_EPOCH_TEST_MS);
+	let deadline_start = Instant::now();
+	let failure = host::run_wasm_with_limits(&module, host::MAX_WASM_FUEL, deadline)
+		.expect_err("infinite loop must trap on epoch deadline");
+	let deadline_elapsed = deadline_start.elapsed();
+	assert_eq!(failure.detail().code, Code::LimitExceeded, "{failure}");
+	assert!(failure.detail().message.contains("deadline"), "{failure}");
+	assert!(
+		deadline_elapsed < ceiling,
+		"epoch deadline took too long ({deadline_elapsed:?})"
+	);
+
+	// Infinite loop inside a Wasm `start` section traps during instantiation too.
+	let start_loop = wasm_start_infinite_loop_module();
+	let start_begin = Instant::now();
+	let failure = host::run_wasm_with_limits(&start_loop, WASM_FUEL_TEST_LIMIT, host::WASM_TIMEOUT)
+		.expect_err("start-section infinite loop must trap on fuel");
+	assert_eq!(failure.detail().code, Code::LimitExceeded, "{failure}");
+	assert!(
+		failure.detail().message.contains("instantiation"),
+		"{failure}"
+	);
+	assert!(start_begin.elapsed() < ceiling);
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn wasm_host_emit_rejects_oversized_and_oob_before_allocation() {
+	use crate::failure::Code;
+
+	// Attack 1: 2 GiB single emit must fail immediately on MAX_EMIT_BYTES before allocating.
+	let huge = wasm_host_emit_module(0, i32::MAX, 1);
+	let failure = host::run_wasm(&huge).expect_err("host_emit(0, i32::MAX) must fail");
+	assert_eq!(failure.detail().code, Code::LimitExceeded, "{failure}");
+	assert!(failure.detail().message.contains("host_emit"), "{failure}");
+
+	// Attack 2: Within 16 MiB cap, but larger than 1-page (64 KiB) linear memory.
+	let oob_len = wasm_host_emit_module(0, 2 * WASM_PAGE_BYTES_I32, 1);
+	let failure = host::run_wasm(&oob_len).expect_err("oob host_emit length must fail");
+	assert_eq!(failure.detail().code, Code::CheckFailed, "{failure}");
+	assert!(
+		failure.detail().message.contains("linear memory"),
+		"{failure}"
+	);
+
+	// Attack 3: Pointer + length overflow / out-of-bounds.
+	let oob_ptr = wasm_host_emit_module(i32::MAX, 1, 1);
+	let failure = host::run_wasm(&oob_ptr).expect_err("overflowing ptr host_emit must fail");
+	assert_eq!(failure.detail().code, Code::CheckFailed, "{failure}");
+
+	// Attack 4: Cumulative emit bytes across repeated calls exceeding MAX_EMIT_BYTES (16 MiB).
+	let repeats = i32::try_from(host::MAX_EMIT_BYTES / WASM_PAGE_BYTES + 1).expect("fits i32");
+	let cumulative = wasm_host_emit_module(0, WASM_PAGE_BYTES_I32, repeats);
+	let failure = host::run_wasm(&cumulative).expect_err("cumulative host_emit must fail");
+	assert_eq!(failure.detail().code, Code::LimitExceeded, "{failure}");
+	assert!(failure.detail().message.contains("host_emit"), "{failure}");
+}
+
+#[cfg(feature = "host")]
+#[test]
+fn wasm_resource_limiter_caps_memory_and_table_growth() {
+	use crate::failure::Code;
+
+	let max_pages = i32::try_from(host::MAX_WASM_MEMORY_BYTES / WASM_PAGE_BYTES).expect("fits i32");
+
+	// Runtime memory.grow crossing MAX_WASM_MEMORY_BYTES (1 + max_pages > max_pages).
+	let grow_past_cap = wasm_memory_grow_module(1, max_pages);
+	let failure = host::run_wasm(&grow_past_cap).expect_err("memory.grow past ceiling must fail");
+	assert_eq!(failure.detail().code, Code::LimitExceeded, "{failure}");
+	assert!(
+		failure.detail().message.contains("linear memory"),
+		"{failure}"
+	);
+
+	// Runtime memory.grow overflowing 32-bit address space (triggers memory_grow_failed).
+	let grow_overflow = wasm_memory_grow_module(1, i32::MAX);
+	let failure = host::run_wasm(&grow_overflow).expect_err("overflowing memory.grow must fail");
+	assert_eq!(failure.detail().code, Code::LimitExceeded, "{failure}");
+
+	// Initial memory declaration exceeding ceiling fails at instantiation.
+	let oversized_pages = u32::try_from(max_pages + 1).expect("fits u32");
+	let initial_too_large = wasm_memory_grow_module(oversized_pages, 0);
+	let failure =
+		host::run_wasm(&initial_too_large).expect_err("oversized initial memory must fail");
+	assert_eq!(failure.detail().code, Code::LimitExceeded, "{failure}");
+
+	// Runtime table.grow crossing MAX_WASM_TABLE_ELEMENTS.
+	let max_elements = i32::try_from(host::MAX_WASM_TABLE_ELEMENTS).expect("fits i32");
+	let table_grow = wasm_table_grow_module(max_elements);
+	let failure = host::run_wasm(&table_grow).expect_err("table.grow past ceiling must fail");
+	assert_eq!(failure.detail().code, Code::LimitExceeded, "{failure}");
+	assert!(failure.detail().message.contains("table"), "{failure}");
 }
 
 #[cfg(feature = "host")]
@@ -349,6 +699,7 @@ fn reproducibility_cli_command_reports_hashes_memory_and_timings() -> Result<()>
 	let reply = crate::cli::reply(&args, &crate::EXAMPLES, &crate::FIXED)
 		.context("a CLI reply")?
 		.map_err(|failure| anyhow!("{failure}"))?;
+
 	assert_eq!(reply["pinsMatch"], true);
 	assert_eq!(reply["threadsMatch"], true);
 	assert_eq!(reply["wasmMatch"], true);
@@ -356,15 +707,27 @@ fn reproducibility_cli_command_reports_hashes_memory_and_timings() -> Result<()>
 		reply["native"]["threadTimings"].as_array().map(Vec::len),
 		Some(3)
 	);
+
 	assert!(
 		reply["wasm32"]["peakMemoryBytes"]
 			.as_u64()
 			.is_some_and(|bytes| bytes > 0)
+	);
+	assert!(
+		reply["wasm32"]["fuelConsumed"]
+			.as_u64()
+			.is_some_and(|fuel| fuel > 0 && fuel < host::MAX_WASM_FUEL)
+	);
+	assert_eq!(reply["wasm32"]["fuelLimit"], host::MAX_WASM_FUEL);
+	assert_eq!(
+		reply["wasm32"]["memoryLimitBytes"],
+		host::MAX_WASM_MEMORY_BYTES
 	);
 	assert_eq!(reply["report"]["meshes"].as_array().map(Vec::len), Some(6));
 	assert_eq!(
 		reply["report"]["textures"].as_array().map(Vec::len),
 		Some(4)
 	);
+
 	Ok(())
 }
