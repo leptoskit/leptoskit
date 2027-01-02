@@ -12,6 +12,7 @@ use crate::casters::CasterVolumes;
 use crate::casters::FrameCasters;
 use crate::casters::MAX_CASCADES;
 use crate::casters::MAX_SHADOW_MAPS;
+use crate::casters::Mark;
 use crate::gpu::Gpu;
 use crate::gpu::shadow_vertex_layouts;
 use crate::graph::GpuTimestampProfiler;
@@ -65,7 +66,7 @@ pub fn forward_plus_shader_source() -> String {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct GpuPunctualLight {
 	pub position_range: [f32; 4],
 	pub direction_kind: [f32; 4],
@@ -74,7 +75,7 @@ pub(crate) struct GpuPunctualLight {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct LightingHeader {
 	pub to_light: [[f32; 4]; 4],
 	/// Each cascade's scale, then its offset: `Cascade` in the shader.
@@ -137,7 +138,7 @@ impl LightingHeader {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct CullUniforms {
 	view: [[f32; 4]; 4],
 	inv_projection: [[f32; 4]; 4],
@@ -145,7 +146,7 @@ struct CullUniforms {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct ShadowPassUniform {
 	light_view_projection: [[f32; 4]; 4],
 	/// The least depth a vertex may have. See `shadow_csm.wgsl`.
@@ -614,6 +615,29 @@ impl ShadowPipelines {
 	}
 }
 
+/// One shadow map, by all that decides what is in it. Where two are equal, the later
+/// one need not be drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct DrawnMap {
+	casters: Mark,
+	from: ShadowPassUniform,
+}
+
+/// What the lighting's buffers and maps hold, so that a frame only makes again what
+/// would differ. They are written nowhere else, and whatever is recorded is always
+/// submitted.
+#[derive(Default)]
+struct Held {
+	header: Option<LightingHeader>,
+	/// What the clusters were culled by, and the lights in them.
+	cull: Option<CullUniforms>,
+	lights: Vec<GpuPunctualLight>,
+	/// The sun's maps.
+	cascades: [Option<DrawnMap>; MAX_CASCADES],
+	/// The lamps' tiles, which are drawn all at once.
+	atlas: Vec<DrawnMap>,
+}
+
 /// Persistent GPU state for 4-cascade CSM, local spotlight shadow atlas, and
 /// 3D Clustered Forward+ light culling.
 pub(crate) struct ModernLightingState {
@@ -643,6 +667,9 @@ pub(crate) struct ModernLightingState {
 	contact: ContactMap,
 	cull_bg: wgpu::BindGroup,
 	packed_lights: Vec<GpuPunctualLight>,
+	held: Held,
+	/// How many shadow maps the last frame drew.
+	maps_drawn: u32,
 }
 
 /// What [`ContactMap::found`] holds in each texel.
@@ -936,6 +963,8 @@ impl ModernLightingState {
 			contact,
 			cull_bg,
 			packed_lights: Vec::new(),
+			held: Held::default(),
+			maps_drawn: 0,
 		})
 	}
 
@@ -955,6 +984,7 @@ impl ModernLightingState {
 		self.csm_texture = tex;
 		self.csm_array_view = array_view;
 		self.csm_layer_views = layer_views;
+		self.held.cascades = [None; MAX_CASCADES];
 		self.bind_group3(device);
 	}
 
@@ -979,8 +1009,15 @@ impl ModernLightingState {
 		);
 	}
 
+	/// How many shadow maps the last frame drew. The others still held what they
+	/// should.
+	pub fn maps_drawn(&self) -> u32 {
+		self.maps_drawn
+	}
+
 	/// Updates lighting uniforms, dispatches 3D Clustered Forward+ light culling,
-	/// and records CSM + local spotlight shadow passes.
+	/// and records CSM + local spotlight shadow passes. What the last frame has left
+	/// as it should be stays.
 	#[allow(clippy::too_many_arguments)]
 	pub fn prepare_and_record<'a>(
 		&'a mut self,
@@ -1008,19 +1045,31 @@ impl ModernLightingState {
 		let header =
 			self.pack_lights_and_header(plan, near, far, viewport, punctual_lights, shadow_config);
 
-		queue.write_buffer(&self.header_buf, 0, bytemuck::bytes_of(&header));
+		if casters.anew {
+			self.held = Held::default();
+		}
 
-		if !self.packed_lights.is_empty() {
+		if self.held.header != Some(header) {
+			queue.write_buffer(&self.header_buf, 0, bytemuck::bytes_of(&header));
+			self.held.header = Some(header);
+		}
+
+		let cull_uniforms = CullUniforms {
+			view: view.to_cols_array_2d(),
+			inv_projection: projection.inverse().to_cols_array_2d(),
+			params: [near, far, self.packed_lights.len() as f32, 0.0],
+		};
+		let is_culled =
+			self.held.cull == Some(cull_uniforms) && self.held.lights == self.packed_lights;
+
+		if !self.packed_lights.is_empty() && !is_culled {
+			self.held.cull = Some(cull_uniforms);
+			self.held.lights.clone_from(&self.packed_lights);
 			queue.write_buffer(
 				&self.lights_buf,
 				0,
 				bytemuck::cast_slice(&self.packed_lights),
 			);
-			let cull_uniforms = CullUniforms {
-				view: view.to_cols_array_2d(),
-				inv_projection: projection.inverse().to_cols_array_2d(),
-				params: [near, far, self.packed_lights.len() as f32, 0.0],
-			};
 			queue.write_buffer(
 				&self.cull_uniforms_buf,
 				0,
@@ -1041,6 +1090,8 @@ impl ModernLightingState {
 				CLUSTER_Z.div_ceil(4),
 			);
 		}
+
+		self.maps_drawn = 0;
 
 		if shadow_config.enabled {
 			self.record_shadow_passes(
@@ -1138,53 +1189,62 @@ impl ModernLightingState {
 		header
 	}
 
-	#[allow(clippy::too_many_arguments)]
-	fn record_shadow_passes(
+	/// What the maps of `plan` are drawn from: the sun's cascades, then the lamps'
+	/// tiles.
+	fn maps_of<'a>(
 		&self,
 		device: &wgpu::Device,
-		queue: &wgpu::Queue,
-		encoder: &mut wgpu::CommandEncoder,
-		plan: &ShadowPlan,
-		data_view: &wgpu::TextureView,
-		casters: FrameCasters<'_>,
+		plan: &'a ShadowPlan,
+		marks: &'a [Mark],
 		phase: f32,
-		mut profiler: Option<&mut GpuTimestampProfiler>,
-	) {
-		let pipelines = self
-			.shadow_pipelines
-			.as_ref()
-			.expect("made when shadows are on");
-		let cascades = &plan.cascades;
+	) -> impl Iterator<Item = DrawnMap> + use<'a> {
 		// The suns' maps follow the camera, by whole texels. The spots' stay with their lamps.
-		let texel_of_origin = |matrix: &Mat4| {
+		let resolution = self.csm_resolution as f32;
+		let texel_of_origin = move |matrix: &Mat4| {
 			let place = matrix.w_axis.truncate().truncate() * Vec2::new(0.5, -0.5) + 0.5;
-			(place * self.csm_resolution as f32).round()
+			(place * resolution).round()
 		};
-		let stride = self.shadow_pass_stride as usize;
-		let mut staging = vec![0_u8; plan.maps() * stride];
-		let suns = cascades.matrices[..cascades.count]
+		let least = sun_least_depth(device);
+		let suns = plan.cascades.matrices[..plan.cascades.count]
 			.iter()
-			.map(|matrix| (matrix, sun_least_depth(device), texel_of_origin(matrix)));
+			.map(move |matrix| (matrix, least, texel_of_origin(matrix)));
 		let spots = plan
 			.spots
 			.iter()
 			.map(|(_, matrix)| (matrix, NO_LEAST_DEPTH, Vec2::ZERO));
 
-		for ((matrix, least, origin), slot) in
-			suns.chain(spots).zip(staging.chunks_exact_mut(stride))
-		{
-			let uniform = ShadowPassUniform {
-				light_view_projection: matrix.to_cols_array_2d(),
-				least_depth: [least, 0.0, 0.0, 0.0],
-				pattern: [origin.x, origin.y, phase, 0.0],
-			};
-			let bytes = bytemuck::bytes_of(&uniform);
+		suns.chain(spots)
+			.zip(marks)
+			.map(move |((matrix, least, origin), casters)| DrawnMap {
+				casters: *casters,
+				from: ShadowPassUniform {
+					light_view_projection: matrix.to_cols_array_2d(),
+					least_depth: [least, 0.0, 0.0, 0.0],
+					// Nothing else reads it, and it differs in every frame.
+					pattern: shadow_pattern(*casters, origin, phase),
+				},
+			})
+	}
+
+	/// Uploads shadow-pass uniforms for `maps` and binds them alongside `data_view`.
+	fn prepare_shadow_pass_bg(
+		&self,
+		device: &wgpu::Device,
+		queue: &wgpu::Queue,
+		maps: &[DrawnMap],
+		data_view: &wgpu::TextureView,
+	) -> wgpu::BindGroup {
+		let stride = self.shadow_pass_stride as usize;
+		let mut staging = vec![0_u8; maps.len() * stride];
+
+		for (map, slot) in maps.iter().zip(staging.chunks_exact_mut(stride)) {
+			let bytes = bytemuck::bytes_of(&map.from);
 			slot[..bytes.len()].copy_from_slice(bytes);
 		}
 
 		queue.write_buffer(&self.shadow_pass_buf, 0, &staging);
 
-		let shadow_pass_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+		device.create_bind_group(&wgpu::BindGroupDescriptor {
 			label: Some("leptoskit_3d shadow pass bg"),
 			layout: &self.shadow_pass_bgl,
 			entries: &[
@@ -1201,57 +1261,80 @@ impl ModernLightingState {
 					resource: wgpu::BindingResource::TextureView(data_view),
 				},
 			],
-		});
+		})
+	}
 
-		for (i, layer_view) in self.csm_layer_views.iter().take(cascades.count).enumerate() {
+	/// Draws the shadow maps that don't hold yet what they should.
+	#[allow(clippy::too_many_arguments)]
+	fn record_shadow_passes(
+		&mut self,
+		device: &wgpu::Device,
+		queue: &wgpu::Queue,
+		encoder: &mut wgpu::CommandEncoder,
+		plan: &ShadowPlan,
+		data_view: &wgpu::TextureView,
+		casters: FrameCasters<'_>,
+		phase: f32,
+		mut profiler: Option<&mut GpuTimestampProfiler>,
+	) {
+		let count = plan.cascades.count;
+		let mut maps = [DrawnMap::default(); MAX_SHADOW_MAPS];
+		debug_assert_eq!(casters.marks.len(), plan.maps());
+
+		for (slot, map) in maps
+			.iter_mut()
+			.zip(self.maps_of(device, plan, casters.marks, phase))
+		{
+			*slot = map;
+		}
+
+		let (cascades, tiles) = maps[..plan.maps()].split_at(count);
+		let is_stale: [bool; MAX_CASCADES] = std::array::from_fn(|index| {
+			cascades
+				.get(index)
+				.is_some_and(|map| self.held.cascades[index] != Some(*map))
+		});
+		let is_atlas_stale = !tiles.is_empty() && self.held.atlas != tiles;
+
+		if !is_atlas_stale && is_stale == [false; MAX_CASCADES] {
+			return;
+		}
+
+		let shadow_pass_bg =
+			self.prepare_shadow_pass_bg(device, queue, &maps[..plan.maps()], data_view);
+		let pipelines = self
+			.shadow_pipelines
+			.as_ref()
+			.expect("made when shadows are on");
+
+		for (i, layer_view) in self.csm_layer_views.iter().take(count).enumerate() {
+			if !is_stale[i] {
+				continue;
+			}
+
 			let offset = (i as u32) * (self.shadow_pass_stride as u32);
 			// A pass that only clears its map has no time to report.
 			let ts = profiler
 				.as_deref_mut()
 				.filter(|_| !casters.is_empty(i))
 				.and_then(|p| p.render_pass_timestamps(format!("csm_cascade_{i}")));
-			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-				label: Some("leptoskit_3d csm cascade"),
-				color_attachments: &[],
-				depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-					view: layer_view,
-					depth_ops: Some(wgpu::Operations {
-						load: wgpu::LoadOp::Clear(1.0),
-						store: wgpu::StoreOp::Store,
-					}),
-					stencil_ops: None,
-				}),
-				timestamp_writes: ts,
-				occlusion_query_set: None,
-				multiview_mask: None,
-			});
+			let mut pass = begin_map(encoder, "leptoskit_3d csm cascade", layer_view, ts);
 			pass.set_bind_group(0, &shadow_pass_bg, &[offset]);
 			casters.draw(i, &mut pass, &pipelines.sun);
+			self.held.cascades[i] = Some(cascades[i]);
+			self.maps_drawn += 1;
 		}
 
-		if !plan.spots.is_empty() {
+		if is_atlas_stale {
 			let ts = profiler
-				.filter(|_| (cascades.count..plan.maps()).any(|map| !casters.is_empty(map)))
+				.filter(|_| (count..plan.maps()).any(|map| !casters.is_empty(map)))
 				.and_then(|p| p.render_pass_timestamps("local_shadow_atlas"));
-			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-				label: Some("leptoskit_3d local shadow atlas"),
-				color_attachments: &[],
-				depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-					view: &self.local_atlas_view,
-					depth_ops: Some(wgpu::Operations {
-						load: wgpu::LoadOp::Clear(1.0),
-						store: wgpu::StoreOp::Store,
-					}),
-					stencil_ops: None,
-				}),
-				timestamp_writes: ts,
-				occlusion_query_set: None,
-				multiview_mask: None,
-			});
+			let atlas = &self.local_atlas_view;
+			let mut pass = begin_map(encoder, "leptoskit_3d local shadow atlas", atlas, ts);
 			let tile = LOCAL_SHADOW_TILE_SIZE as f32;
 
-			for slot in 0..plan.spots.len() {
-				let map = cascades.count + slot;
+			for slot in 0..tiles.len() {
+				let map = count + slot;
 				let tx = (slot % 4) as f32 * tile;
 				let ty = (slot / 4) as f32 * tile;
 				let offset = (map as u32) * (self.shadow_pass_stride as u32);
@@ -1266,8 +1349,45 @@ impl ModernLightingState {
 				pass.set_bind_group(0, &shadow_pass_bg, &[offset]);
 				casters.draw(map, &mut pass, &pipelines.spot);
 			}
+
+			self.held.atlas.clear();
+			self.held.atlas.extend_from_slice(tiles);
+			self.maps_drawn += tiles.len() as u32;
 		}
 	}
+}
+
+/// Returns the alpha-dither pattern uniform for a shadow map, or zeros when unused.
+fn shadow_pattern(casters: Mark, origin: Vec2, phase: f32) -> [f32; 4] {
+	if casters.is_by_alpha() {
+		[origin.x, origin.y, phase, 0.0]
+	} else {
+		[0.0; 4]
+	}
+}
+
+/// Starts to draw a shadow map, with nothing in it.
+fn begin_map<'a>(
+	encoder: &'a mut wgpu::CommandEncoder,
+	label: &str,
+	map: &wgpu::TextureView,
+	timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+) -> wgpu::RenderPass<'a> {
+	encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+		label: Some(label),
+		color_attachments: &[],
+		depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+			view: map,
+			depth_ops: Some(wgpu::Operations {
+				load: wgpu::LoadOp::Clear(1.0),
+				store: wgpu::StoreOp::Store,
+			}),
+			stencil_ops: None,
+		}),
+		timestamp_writes,
+		occlusion_query_set: None,
+		multiview_mask: None,
+	})
 }
 
 /// Lets a vertex be as near as it likes.

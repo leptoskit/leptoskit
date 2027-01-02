@@ -25,6 +25,7 @@ use crate::asset::Primitive;
 use crate::asset::TextureRef;
 use crate::asset::Vertex;
 use crate::bvh::BoxTree;
+use crate::reload::Whole;
 
 /// A triangle as a ray meets it: a corner, and two edges from there.
 #[derive(Clone, Copy)]
@@ -67,7 +68,7 @@ struct Holes {
 struct Run<'a> {
 	/// The first one, in the order they were gathered in.
 	first: u32,
-	asset: &'a Asset,
+	arrays: Whole<'a>,
 	/// Where its corners are in the asset's indices, and what they count from.
 	first_index: u32,
 	base_vertex: u32,
@@ -231,8 +232,8 @@ impl<'a> Obstacles<'a> {
 		let run = self.run(face);
 		let first = (run.first_index + (face.triangle - run.first) * 3) as usize;
 		let corner = |index: usize| {
-			let vertex = run.base_vertex + run.asset.indices[first + index];
-			&run.asset.vertices[vertex as usize]
+			let vertex = run.base_vertex + run.arrays.indices[first + index];
+			&run.arrays.vertices[vertex as usize]
 		};
 		run.paint.at(&Point {
 			place: spot.place,
@@ -395,13 +396,14 @@ impl<'a> Gathered<'a> {
 			return;
 		}
 
+		let arrays = asset.whole();
 		let (holes, paint) = materials.entry(primitive.material).or_insert_with(|| {
 			let paint = Paint::new(asset, material, thing.place, &mut self.pictures);
 			(self.holes(asset, material), Arc::new(paint))
 		});
 		self.runs.push(Run {
 			first: self.cut.len() as u32,
-			asset,
+			arrays: arrays.clone(),
 			first_index: primitive.first_index,
 			base_vertex: primitive.base_vertex,
 			paint: Arc::clone(paint),
@@ -409,11 +411,11 @@ impl<'a> Gathered<'a> {
 			thin: material.thin.is_some(),
 		});
 		let first = primitive.first_index as usize;
-		let indices = &asset.indices[first..][..primitive.index_count as usize];
+		let indices = &arrays.indices[first..][..primitive.index_count as usize];
 
 		for corners in indices.as_chunks::<3>().0 {
 			let corners =
-				corners.map(|corner| &asset.vertices[(primitive.base_vertex + corner) as usize]);
+				corners.map(|corner| &arrays.vertices[(primitive.base_vertex + corner) as usize]);
 			self.triangle(place, corners, *holes);
 		}
 	}

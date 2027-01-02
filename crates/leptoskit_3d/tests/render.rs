@@ -4271,9 +4271,19 @@ fn every_pass_of_a_timed_frame_reports_how_long_it_took() {
 		);
 	};
 
+	// Its shadow maps are only drawn in a frame in which it has moved.
+	let step = |renderer: &mut Renderer, frame: u8| {
+		renderer.world_mut().apply([Op::SetTransform {
+			node: NodeId(1),
+			transform: Transform::from_translation(f32::from(frame) * 0.001, 0.0, 0.0),
+		}]);
+		renderer.advance(0.0);
+	};
+
 	renderer.set_gpu_profiling(true);
 
-	for _ in 0..8 {
+	for frame in 0..8 {
+		step(&mut renderer, frame);
 		renderer.render(&target).unwrap();
 		assert_timed(&renderer.last_frame_profile().gpu_timings);
 	}
@@ -4281,7 +4291,8 @@ fn every_pass_of_a_timed_frame_reports_how_long_it_took() {
 	assert!(renderer.set_gpu_timing(true));
 	let mut measured: Vec<u64> = Vec::new();
 
-	for _ in 0..64 {
+	for frame in 8..72 {
+		step(&mut renderer, frame);
 		renderer.render(&target).unwrap();
 		let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
 
@@ -4790,6 +4801,48 @@ fn procedural_primitives_and_projected_decal_render_and_raycast() {
 		.raycast([0.0, 2.0, 0.0], [0.0, -1.0, 0.0], 10.0);
 	assert!(!hits.is_empty(), "raycast must hit decal/floor");
 	assert_eq!(hits[0].node, NodeId(2));
+}
+
+/// Two models in one encoder, of which the second has fewer vertices.
+#[test]
+fn a_compute_skinner_deforms_each_model_by_its_own_numbers() {
+	let Some(gpu) = gpu() else { return };
+	let Some(mut skinner) = ComputeSkinner::new(gpu) else {
+		return;
+	};
+	let device = gpu.device();
+	let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+	let copies = [6, 2].map(|joints| {
+		let asset = Arc::new(Asset::from_slice(&fixture::character(joints)).unwrap());
+		let pose = vec![Mat4::from_translation(Vec3::X * 100.0); joints];
+		let (moved, count) = skinner
+			.deform_asset_primitive(gpu, &mut encoder, &asset, 0, 0, &pose)
+			.unwrap();
+		assert_eq!(count as usize, asset.vertex_count());
+		let size = u64::from(count) * 48;
+		let copy = device.create_buffer(&wgpu::BufferDescriptor {
+			label: Some("test moved vertices"),
+			size,
+			usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+			mapped_at_creation: false,
+		});
+		encoder.copy_buffer_to_buffer(moved, 0, &copy, 0, size);
+		copy
+	});
+	gpu.queue().submit([encoder.finish()]);
+
+	for copy in copies {
+		copy.slice(..)
+			.map_async(wgpu::MapMode::Read, Result::unwrap);
+		let _ = device.poll(wgpu::PollType::wait_indefinitely());
+		let mapped = copy.slice(..).get_mapped_range().unwrap();
+		let vertices: &[[f32; 12]] = bytemuck::cast_slice(&mapped);
+
+		// The character is less than half a metre across.
+		for (index, [x, ..]) in vertices.iter().enumerate() {
+			assert!((x - 100.0).abs() < 0.5, "vertex {index} is at {x}");
+		}
+	}
 }
 
 #[test]

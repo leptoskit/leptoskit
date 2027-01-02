@@ -15,10 +15,12 @@ use super::NONE;
 use super::Use;
 use super::send;
 use crate::asset::AlphaMode;
+use crate::asset::MaskShadow;
 use crate::asset::Vertex;
 use crate::casters::Caster;
 use crate::casters::CasterList;
 use crate::casters::CasterRecord;
+use crate::casters::Mark;
 use crate::gpu::Gpu;
 use crate::morph_sums::MorphSource;
 
@@ -41,12 +43,18 @@ impl Group {
 	/// What its parts are to a shadow map, which knows nothing of colours.
 	fn caster(&self, uses: &[Use]) -> Caster {
 		let material = self.batch.material;
-		let alpha = uses[self.slot].asset.materials[material].alpha;
+		let asset = &uses[self.slot].asset;
+		let (alpha, shadow) = (
+			asset.materials[material].alpha,
+			asset.materials[material].mask_shadow,
+		);
+		let is_cut_out = matches!(alpha, AlphaMode::Mask(_));
 
 		Caster {
 			maps: 0,
 			asset: self.slot,
-			cutout: matches!(alpha, AlphaMode::Mask(_)).then_some(material),
+			cutout: is_cut_out.then_some(material),
+			by_alpha: is_cut_out && shadow == MaskShadow::ByAlpha,
 			first_index: self.batch.first_index,
 			index_count: self.index_count,
 			vertex_offset: u64::from(self.batch.base_vertex) * size_of::<Vertex>() as u64,
@@ -78,6 +86,20 @@ impl Kept {
 		}
 
 		self.casting.list.set_kinds(kinds);
+	}
+
+	/// What the part at `place` adds to the marks of its shadow maps, where its asset
+	/// has this `id`.
+	pub(super) fn mark_part(&mut self, place: usize, id: u64) {
+		let tag = self.tags[place];
+
+		if tag.casts {
+			let caster = Caster {
+				record: self.caster_record(place as u32),
+				..self.groups[tag.group as usize].caster(&self.uses)
+			};
+			self.marks[place] = Mark::of(&caster, id);
+		}
 	}
 
 	/// Lists what casts into each of `maps` shadow maps, and has the instances on
@@ -125,10 +147,12 @@ impl Kept {
 
 		instances.resize(list.lay_out(maps, next), NONE);
 		let mut missing = Missing::among(instances.len());
+		let marks = list.marks(maps);
 
 		for (place, maps) in &*parts {
 			let kind = kind(*place);
 			let changed = self.changed_in[*place as usize] == self.frames;
+			let mark = self.marks[*place as usize];
 
 			each_map(*maps, |map| {
 				let next = &mut next[map * kinds + kind];
@@ -136,6 +160,7 @@ impl Kept {
 				*next += 1;
 				let before = std::mem::replace(&mut instances[instance], *place);
 				missing.add_if(before != *place || changed, instance);
+				marks[map] = marks[map].and(mark);
 			});
 		}
 

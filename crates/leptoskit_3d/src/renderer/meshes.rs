@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use super::Renderer;
+use super::Still;
 use crate::gpu::MeshClass;
 use crate::gpu::Pipelines;
 use crate::gpu::Variant;
@@ -43,7 +44,7 @@ impl Renderer {
 		let usual = usual_classes(styled);
 		let probes = self.probes.is_some();
 		let is_new = pipelines.is_new();
-		let is_kept = capture || self.still;
+		let is_kept = capture || self.still != Still::No;
 		let waits = is_kept || is_new || self.frames == 0;
 		// The web has no threads.
 		let goes_on = !waits && cfg!(not(target_arch = "wasm32"));

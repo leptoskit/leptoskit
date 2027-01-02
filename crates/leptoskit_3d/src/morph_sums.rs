@@ -5,17 +5,17 @@
 //! most of what the face costs. A part with more than a few is added up here
 //! instead, into one target which the shader reads like any other.
 
-use std::collections::HashMap;
 use std::ops::Range;
 
 use half::f16;
 use half::slice::HalfFloatSliceExt as _;
+use xxhash_rust::xxh3::xxh3_128;
 
 use crate::asset::Asset;
-use crate::asset::MorphRange;
 use crate::asset::Primitive;
 use crate::gpu::Gpu;
 use crate::gpu::Shared;
+use crate::morphs::Targets;
 use crate::surface::Slopes;
 use crate::upload::MORPH_WIDTH;
 use crate::upload::pack_morphs;
@@ -35,74 +35,6 @@ const MOST_ROWS: u32 = 1024;
 /// How many vertices are added up at a time. Their sums stay in the fastest part of
 /// the cache while one target after another is added.
 const BLOCK: usize = 512;
-
-/// Spans of moved vertices closer than this are read as one.
-const GAP: usize = 16;
-
-/// The vertices each morph target of an asset moves. A target of a face moves
-/// a small part of it, and the rest need not be read.
-#[derive(Debug, Default)]
-pub(crate) struct Moved {
-	/// Spans of vertices for each target of a part, by [`MorphRange::base`].
-	parts: HashMap<u32, Vec<Spans>>,
-}
-
-type Spans = Vec<Range<usize>>;
-
-impl Moved {
-	pub fn new(asset: &Asset) -> Self {
-		let parts = asset
-			.meshes
-			.iter()
-			.flat_map(|mesh| &mesh.primitives)
-			.filter_map(|primitive| Some((primitive, primitive.morph?)))
-			.filter(|(_, range)| range.targets as usize >= FEWEST)
-			.map(|(primitive, range)| {
-				let count = primitive.vertex_count as usize;
-				let targets = 0..range.targets as usize;
-				let targets = targets.map(|target| match &primitive.slopes {
-					Some(slopes) => spans(slopes.target(target)),
-					None => spans(deltas(asset, range, count, target)),
-				});
-				let targets = targets.collect();
-				(range.base, targets)
-			})
-			.collect();
-		Self { parts }
-	}
-}
-
-/// What one target does to each of a part's `count` vertices: a position and a
-/// normal.
-pub(crate) fn deltas(
-	asset: &Asset,
-	range: MorphRange,
-	count: usize,
-	target: usize,
-) -> &[[[f32; 4]; 2]] {
-	let pairs = asset.morph_deltas[range.base as usize..].as_chunks::<2>().0;
-	&pairs[target * count..(target + 1) * count]
-}
-
-/// The spans of vertices that `deltas` move.
-fn spans<T: bytemuck::Pod>(deltas: &[T]) -> Spans {
-	let mut spans = Spans::new();
-
-	for (vertex, delta) in deltas.iter().enumerate() {
-		let values: &[f32] = bytemuck::cast_slice(std::slice::from_ref(delta));
-
-		if values.iter().all(|value| *value == 0.0) {
-			continue;
-		}
-
-		match spans.last_mut().filter(|last| vertex < last.end + GAP) {
-			Some(last) => last.end = vertex + 1,
-			None => spans.push(vertex..vertex + 1),
-		}
-	}
-
-	spans
-}
 
 /// Where the shader finds the slopes of a part, whose normals follow its surface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,7 +77,7 @@ pub(crate) struct MorphSums {
 	/// What they were in the last frame, if that is still wanted.
 	last: Vec<[u32; 4]>,
 	/// The part being added up.
-	sum: Vec<[f32; 8]>,
+	sum: Vec<[f32; 6]>,
 	/// The same for a part whose normals follow its surface, and that as halves.
 	surface: Vec<[f32; 9]>,
 	halves: Vec<f16>,
@@ -190,13 +122,8 @@ impl MorphSums {
 	///
 	/// One whose normals follow its surface has two texels a vertex: all the first
 	/// ones, and then all the second. See `moved_directions` in `vertex.wgsl`.
-	pub fn add(
-		&mut self,
-		asset: &Asset,
-		moved: &Moved,
-		primitive: &Primitive,
-		weights: &[f32],
-	) -> Option<u32> {
+	pub fn add(&mut self, asset: &Asset, primitive: &Primitive, weights: &[f32]) -> Option<u32> {
+		let range = primitive.morph?;
 		let active = weights.iter().filter(|weight| **weight != 0.0).count();
 		let first = self.texels.len();
 		let count = primitive.vertex_count as usize;
@@ -209,25 +136,28 @@ impl MorphSums {
 			return None;
 		}
 
-		let range = primitive.morph?;
-		let targets = moved.parts.get(&range.base)?;
-
 		if let Some(slopes) = &primitive.slopes {
-			self.add_surface(slopes, targets, weights);
+			self.add_surface(slopes, weights);
 			return Some(first as u32);
 		}
 
-		let deltas = |target| bytemuck::cast_slice(deltas(asset, range, count, target));
-		add_up(&mut self.sum, count, targets, weights, deltas);
-		pack_morphs(bytemuck::cast_slice(&self.sum), &mut self.texels);
+		add_up(
+			&mut self.sum,
+			count,
+			&asset.morphs,
+			range.targets(),
+			weights,
+		);
+		self.texels.resize(first + count, [0; 4]);
+		pack_morphs(&self.sum, &mut self.texels[first..]);
 		Some(first as u32)
 	}
 
 	/// Adds up the targets of a part whose normals follow its surface.
-	fn add_surface(&mut self, slopes: &Slopes, targets: &[Spans], weights: &[f32]) {
+	fn add_surface(&mut self, slopes: &Slopes, weights: &[f32]) {
 		let count = slopes.weights.len();
-		let deltas = |target| slopes.target(target);
-		add_up(&mut self.surface, count, targets, weights, deltas);
+		let targets = &slopes.targets;
+		add_up(&mut self.surface, count, targets, 0..targets.len(), weights);
 
 		// Eight of the nine numbers fill the first texel. The last goes where that
 		// of the weights has room.
@@ -244,6 +174,11 @@ impl MorphSums {
 			let last = u32::from(sum[8].to_bits()) << 16;
 			[*x, *y | last, *z, *w]
 		}));
+	}
+
+	/// Tells this frame's sums from any others.
+	pub fn hash(&self) -> u128 {
+		xxh3_128(bytemuck::cast_slice(&self.texels))
 	}
 
 	/// Sends the frame's parts to the GPU, in a texture that grows as needed.
@@ -312,37 +247,29 @@ impl Uploaded {
 	}
 }
 
-/// Makes `sums` what the `targets` at work do to each of `count` vertices, which
-/// is `N` numbers.
-fn add_up<'a, const N: usize>(
+/// Makes `sums` what those of `targets` in `range` do to each of `count` vertices by
+/// these `weights`.
+fn add_up<const N: usize>(
 	sums: &mut Vec<[f32; N]>,
 	count: usize,
-	targets: &[Spans],
+	targets: &Targets<N>,
+	range: Range<usize>,
 	weights: &[f32],
-	deltas: impl Fn(usize) -> &'a [[f32; N]],
 ) {
 	sums.clear();
 	sums.resize(count, [0.0; N]);
 
 	for (block, sums) in sums.chunks_mut(BLOCK).enumerate() {
-		let first = block * BLOCK;
+		let among = block * BLOCK..block * BLOCK + sums.len();
 
-		for (target, (spans, weight)) in targets.iter().zip(weights).enumerate() {
+		for (target, weight) in range.clone().zip(weights) {
 			if *weight == 0.0 {
 				continue;
 			}
 
-			let deltas = deltas(target);
-
-			for span in spans {
-				let start = span.start.max(first);
-				let end = span.end.min(first + sums.len());
-
-				if start < end {
-					let sums = &mut sums[start - first..end - first];
-					add_scaled(sums, &deltas[start..end], *weight);
-				}
-			}
+			targets.visit(target, among.clone(), |first, deltas| {
+				add_scaled(&mut sums[first - among.start..], deltas, *weight);
+			});
 		}
 	}
 }
@@ -370,29 +297,30 @@ mod tests {
 		(asset, count)
 	}
 
-	fn add(sums: &mut MorphSums, asset: &Asset, moved: &Moved, weights: &[f32]) -> Option<u32> {
-		sums.add(asset, moved, &asset.meshes[0].primitives[0], weights)
+	fn add(sums: &mut MorphSums, asset: &Asset, weights: &[f32]) -> Option<u32> {
+		sums.add(asset, &asset.meshes[0].primitives[0], weights)
 	}
 
 	/// Every target of `range` times its weight, also where it moves nothing.
-	fn slowly(asset: &Asset, range: MorphRange, count: u32, weights: &[f32]) -> Vec<[u32; 4]> {
-		let mut packed = Vec::new();
-		let mut sum = vec![[0.0; 8]; count as usize];
+	fn slowly(asset: &Asset, count: u32, weights: &[f32]) -> Vec<[u32; 4]> {
+		let mut packed = vec![[0; 4]; count as usize];
+		let mut sum = vec![[0.0; 6]; count as usize];
 
 		for (target, weight) in weights.iter().enumerate() {
-			let deltas = deltas(asset, range, count as usize, target);
-			let deltas = bytemuck::cast_slice(deltas);
-			add_scaled(&mut sum, deltas, *weight);
+			add_scaled(
+				&mut sum,
+				&asset.morphs.whole(target, count as usize),
+				*weight,
+			);
 		}
 
-		pack_morphs(bytemuck::cast_slice(&sum), &mut packed);
+		pack_morphs(&sum, &mut packed);
 		packed
 	}
 
 	#[test]
 	fn parts_are_added_up_one_after_another() {
 		let (asset, count) = bumpy(BUMPS);
-		let moved = Moved::new(&asset);
 		let mut sums = MorphSums::default();
 		let faces = [
 			[0.9, 0.2, 0.5, 0.7, 0.1, 0.4],
@@ -401,16 +329,15 @@ mod tests {
 		let mut expected = Vec::new();
 
 		for (index, weights) in faces.iter().enumerate() {
-			let first = add(&mut sums, &asset, &moved, weights);
+			let first = add(&mut sums, &asset, weights);
 			assert_eq!(first, Some(index as u32 * count));
-			let range = asset.meshes[0].primitives[0].morph.unwrap();
-			expected.extend(slowly(&asset, range, count, weights));
+			expected.extend(slowly(&asset, count, weights));
 		}
 
 		assert_eq!(sums.texels, expected);
 		sums.turn(false);
 		assert_eq!(
-			add(&mut sums, &asset, &moved, &faces[1]),
+			add(&mut sums, &asset, &faces[1]),
 			Some(0),
 			"the next frame starts again"
 		);
@@ -420,9 +347,8 @@ mod tests {
 	#[test]
 	fn the_last_frame_can_be_had_again() {
 		let (asset, count) = bumpy(BUMPS);
-		let moved = Moved::new(&asset);
 		let mut sums = MorphSums::default();
-		let add = |sums: &mut MorphSums, weight| add(sums, &asset, &moved, &[weight; BUMPS]);
+		let add = |sums: &mut MorphSums, weight| add(sums, &asset, &[weight; BUMPS]);
 		add(&mut sums, 0.1);
 		add(&mut sums, 0.5);
 		let before = sums.texels.clone();
@@ -444,51 +370,24 @@ mod tests {
 	#[test]
 	fn a_part_with_few_shapes_reads_its_own() {
 		let (asset, _) = bumpy(BUMPS);
-		let moved = Moved::new(&asset);
 		let mut sums = MorphSums::default();
 
 		let mut weights = [0.5; BUMPS];
 		weights[FEWEST - 1..].fill(0.0);
-		assert_eq!(add(&mut sums, &asset, &moved, &weights), None);
+		assert_eq!(add(&mut sums, &asset, &weights), None);
 		weights[BUMPS - 1] = 0.5;
-		assert_eq!(add(&mut sums, &asset, &moved, &weights), Some(0));
-
-		// A model that never has enough is not even looked through.
-		let (asset, ..) = bumpy(FEWEST - 1);
-		assert!(Moved::new(&asset).parts.is_empty());
+		assert_eq!(add(&mut sums, &asset, &weights), Some(0));
 	}
 
 	#[test]
 	fn a_full_frame_leaves_the_rest_to_the_gpu() {
 		let (asset, count) = bumpy(BUMPS);
-		let moved = Moved::new(&asset);
 		let mut sums = MorphSums::default();
 		let room = (MOST_ROWS * MORPH_WIDTH) as usize - count as usize;
 		sums.texels.resize(room + 1, [0; 4]);
-		assert_eq!(add(&mut sums, &asset, &moved, &[0.5; BUMPS]), None);
+		assert_eq!(add(&mut sums, &asset, &[0.5; BUMPS]), None);
 		assert_eq!(sums.texels.len(), room + 1);
 		sums.texels.pop();
-		assert_eq!(
-			add(&mut sums, &asset, &moved, &[0.5; BUMPS]),
-			Some(room as u32)
-		);
-	}
-
-	#[test]
-	fn spans_hold_what_moves_and_little_else() {
-		let still = [[0.0; 4]; 2];
-		let turned = [[0.0; 4], [0.0, 0.1, 0.0, 0.0]];
-		let mut deltas = vec![still; 100];
-		assert_eq!(spans(&deltas), []);
-		// Two that are close, one further on, and the very last.
-		let far = 10 + GAP;
-
-		for vertex in [2, 10, far + 1, 99] {
-			deltas[vertex] = turned;
-		}
-
-		assert_eq!(spans(&deltas), [2..11, far + 1..far + 2, 99..100]);
-		deltas[far] = turned;
-		assert_eq!(spans(&deltas), [2..far + 2, 99..100]);
+		assert_eq!(add(&mut sums, &asset, &[0.5; BUMPS]), Some(room as u32));
 	}
 }

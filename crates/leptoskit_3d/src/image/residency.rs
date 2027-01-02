@@ -57,7 +57,7 @@ fn measure_image_residency() {
 		"images={} vertices={vertices} indices={} morphs={}",
 		super::resident_bytes([model.clone()]),
 		size_of_val(&model.indices[..]),
-		size_of_val(&model.morph_deltas[..])
+		model.morphs.bytes()
 	);
 	let weak: Vec<_> = model
 		.all_images()

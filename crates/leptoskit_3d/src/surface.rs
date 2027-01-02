@@ -19,11 +19,12 @@ use glam::Vec3;
 use glam::Vec4;
 
 use crate::asset::Asset;
+use crate::asset::MorphRange;
 use crate::asset::Primitive;
 use crate::asset::SkinVertex;
 use crate::asset::Vertex;
 use crate::gltf::LoadError;
-use crate::morph_sums::deltas;
+use crate::morphs::Targets;
 use crate::tangent::fallback_tangent;
 use crate::tangent::pack_tangent;
 use crate::upload::pack_morphs;
@@ -47,7 +48,9 @@ impl Asset {
 	/// for each vertex and each shape at work, and there 16 bytes for each vertex
 	/// and again for each of its shapes. Parts that are not named cost nothing.
 	///
-	/// Parts go by the names in [`Self::node_names`].
+	/// Parts go by the names in [`Self::node_names`]. A model that is
+	/// [`Self::reloadable`] keeps its meshes from then on, unless this is a part of how
+	/// it loads.
 	///
 	/// ```no_run
 	/// # fn load(bytes: &[u8]) -> Result<(), leptoskit_3d::gltf::LoadError> {
@@ -65,6 +68,8 @@ impl Asset {
 		mut self,
 		parts: impl IntoIterator<Item = impl AsRef<str>>,
 	) -> Result<Self, LoadError> {
+		self.keep();
+
 		for part in parts {
 			let mesh = self.skinned_mesh(part.as_ref())?;
 
@@ -109,31 +114,35 @@ impl Asset {
 			let joints = skin[vertex].joints;
 			let own = weights_of(&skin[vertex], joints);
 			let slopes = surface.slopes(vertex, |other| weights_of(&skin[other], joints));
-			slopes.map(|slope| balanced(slope, own).to_array())
+			both(slopes.map(|slope| balanced(slope, own).truncate()))
 		});
-		let mut packed = Vec::with_capacity(count);
+		let mut packed = vec![[0; 4]; count];
 		pack_morphs(&weights.collect::<Vec<_>>(), &mut packed);
 
-		let shapes = morph.into_iter().flat_map(|range| {
-			let targets = 0..range.targets as usize;
-			targets.map(move |target| (range, target))
-		});
-		let mut targets = Vec::new();
+		let shapes = morph.map_or(0..0, MorphRange::targets);
+		let mut targets = Targets::default();
 
-		for (range, target) in shapes {
-			let moves = deltas(self, range, count, target);
-			let moves = |vertex: usize| Vec4::from_array(moves[vertex][0]);
-			targets.extend((0..count).map(|vertex| {
-				let [along, across] = surface.slopes(vertex, moves);
-				let [x, y, z, _] = moves(vertex).to_array();
-				[
-					x, y, z, along.x, along.y, along.z, across.x, across.y, across.z,
-				]
-			}));
+		for target in shapes {
+			let moves = self.morphs.whole(target, count);
+			let moves = |vertex: usize| {
+				let [x, y, z, ..] = moves[vertex];
+				Vec4::new(x, y, z, 0.0)
+			};
+			let slopes: Vec<[f32; 9]> = (0..count)
+				.map(|vertex| {
+					let [along, across] = surface.slopes(vertex, moves);
+					let [x, y, z, _] = moves(vertex).to_array();
+					[
+						x, y, z, along.x, along.y, along.z, across.x, across.y, across.z,
+					]
+				})
+				.collect();
+			targets.push(&slopes);
 		}
 
+		targets.shrink();
 		let after = self.slopes().map(|slopes| slopes.first + slopes.texels());
-		let first = after.max().unwrap_or(self.morph_deltas.len() as u32 / 2);
+		let first = after.max().unwrap_or(self.morphs.vertices() as u32);
 		self.meshes[mesh].primitives[index].slopes = Some(Slopes {
 			first,
 			weights: packed,
@@ -154,27 +163,34 @@ pub(crate) struct Slopes {
 	pub weights: Vec<[u32; 4]>,
 	/// For each vertex, target after target: where the target takes it, and how
 	/// that changes along both directions of the surface.
-	targets: Vec<[f32; 9]>,
+	pub targets: Targets<9>,
+}
+
+fn both([along, across]: [Vec3; 2]) -> [f32; 6] {
+	[along.x, along.y, along.z, across.x, across.y, across.z]
 }
 
 impl Slopes {
-	/// What one target does to each vertex.
-	pub fn target(&self, target: usize) -> &[[f32; 9]] {
-		let count = self.weights.len();
-		&self.targets[target * count..][..count]
-	}
-
 	fn texels(&self) -> u32 {
-		(self.weights.len() + self.targets.len()) as u32
+		(self.weights.len() * (1 + self.targets.len())) as u32
 	}
 
 	/// Adds its texels to `texels`.
 	pub fn pack(&self, texels: &mut Vec<[u32; 4]>) {
+		let count = self.weights.len();
 		texels.extend(&self.weights);
-		let slopes = self.targets.iter();
-		let slopes =
-			slopes.map(|[_, _, _, a, b, c, d, e, f]| [[*a, *b, *c, 0.0], [*d, *e, *f, 0.0]]);
-		pack_morphs(&slopes.collect::<Vec<_>>(), texels);
+
+		for target in 0..self.targets.len() {
+			let start = texels.len();
+			texels.resize(start + count, [0; 4]);
+			self.targets.visit(target, 0..count, |first, deltas| {
+				let slopes: Vec<[f32; 6]> = deltas
+					.iter()
+					.map(|[_, _, _, slopes @ ..]| *slopes)
+					.collect();
+				pack_morphs(&slopes, &mut texels[start + first..][..slopes.len()]);
+			});
+		}
 	}
 }
 

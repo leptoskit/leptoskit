@@ -29,6 +29,7 @@ use crate::asset::InkVertex;
 use crate::asset::Primitive;
 use crate::asset::Vertex;
 use crate::casters::CasterVolumes;
+use crate::casters::Mark;
 use crate::casters::Within;
 use crate::changes::NodeMap;
 use crate::changes::Viewer;
@@ -80,6 +81,8 @@ pub(super) struct Kept {
 	bounds: Vec<Aabb>,
 	tags: Vec<Tag>,
 	records: Vec<InstanceRecord>,
+	/// What each part that casts adds to the marks of its shadow maps.
+	marks: Vec<Mark>,
 	blocks: Vec<Block>,
 	/// The blocks a part changed in.
 	stale_blocks: Vec<u32>,
@@ -216,6 +219,8 @@ struct Limb<'a> {
 	asset: &'a Arc<Asset>,
 	/// Where the asset is in [`FrameScratch::assets`].
 	slot: usize,
+	/// [`GpuAsset::id`](crate::upload::GpuAsset::id) there.
+	asset_id: u64,
 	/// The asset's materials there.
 	materials: &'a [GpuMaterial],
 	/// Which of the asset's nodes it is.
@@ -308,6 +313,7 @@ impl Kept {
 		self.bounds.resize(end, Aabb::EMPTY);
 		self.tags.resize(end, Tag::EMPTY);
 		self.records.resize(end, InstanceRecord::default());
+		self.marks.resize(end, Mark::default());
 		self.changed_in.resize(end, 0);
 		self.seen_by.resize(end, 0);
 		self.blocks.resize(end.div_ceil(BLOCK), Block::EMPTY);
@@ -367,6 +373,7 @@ impl Kept {
 		self.put(place, tag, primitive.bounds.transformed(&world));
 		self.records[place] =
 			instance_record(overrides, material, world, [limb.plot, NONE], [0.0; 4], 0.0);
+		self.mark_part(place, limb.asset_id);
 	}
 
 	/// The group that the part at `place` is in, or [`NONE`].
@@ -734,6 +741,7 @@ impl FrameScratch {
 				instance,
 				asset,
 				slot,
+				asset_id: self.assets[slot].id,
 				materials: &self.assets[slot].materials,
 				index,
 				plot,
@@ -976,6 +984,7 @@ pub(super) mod tests {
 
 	use super::*;
 	use crate::Asset;
+	use crate::FrameStats;
 	use crate::PartPose;
 	use crate::ProceduralMaterial;
 	use crate::asset::Ground;
@@ -1343,8 +1352,8 @@ pub(super) mod tests {
 		}
 	}
 
-	/// Two renderers of the same scene, one of which keeps nothing, as all of
-	/// them did before there was anything to keep.
+	/// Two renderers of the same scene, one of which keeps nothing and does all of
+	/// every frame, as all of them did before there was anything to keep.
 	struct Twins {
 		keeps: Renderer,
 		forgets: Renderer,
@@ -1354,6 +1363,7 @@ pub(super) mod tests {
 		fn new(gpu: &Gpu, models: &[Arc<Asset>]) -> Self {
 			let mut forgets = renderer(gpu, models);
 			forgets.scratch.keeps_nothing = true;
+			forgets.spares_nothing = true;
 
 			Self {
 				keeps: renderer(gpu, models),
@@ -1384,7 +1394,15 @@ pub(super) mod tests {
 			let [ours, theirs] = [&mut self.keeps, &mut self.forgets]
 				.map(|renderer| renderer.render_to_rgba(width, height).unwrap());
 			assert_eq!(drawn(&self.keeps), drawn(&self.forgets), "{moment}");
-			assert_eq!(self.keeps.stats, self.forgets.stats, "{moment}");
+			let but_for_maps = |renderer: &Renderer| FrameStats {
+				shadow_maps: 0,
+				..renderer.stats
+			};
+			assert_eq!(
+				but_for_maps(&self.keeps),
+				but_for_maps(&self.forgets),
+				"{moment}"
+			);
 			assert!(ours == theirs, "{moment}: the pictures differ");
 			assert!(!self.forgets.scratch.keeps);
 		}

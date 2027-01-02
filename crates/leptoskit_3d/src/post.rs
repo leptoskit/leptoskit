@@ -318,6 +318,89 @@ impl HdrPostProcessor {
 		encoder.copy_buffer_to_buffer(exposure, 0, &self.exposure_buf, 0, 4);
 	}
 
+	/// Takes the exposure a step toward the brightness of a frame, where the scene has
+	/// it read from a histogram and nothing has `exposed` the frame already. All the
+	/// rest of [`execute`](Self::execute) knows nothing of earlier frames, so a frame
+	/// that nobody sees needs only this.
+	#[allow(clippy::too_many_arguments)]
+	pub fn meter(
+		&mut self,
+		gpu: &Gpu,
+		encoder: &mut wgpu::CommandEncoder,
+		hdr_view: &wgpu::TextureView,
+		size: [u32; 2],
+		dt: f32,
+		config: &PostProcessConfig,
+		exposed: bool,
+		profiler: Option<&mut GpuTimestampProfiler>,
+	) {
+		if !config.auto_exposure.enabled || exposed {
+			self.exposure_initialized = false;
+			return;
+		}
+
+		let device = gpu.device();
+		let min_log = config.auto_exposure.min_ev;
+		let max_log = config.auto_exposure.max_ev.max(min_log + 0.1);
+		let params = HistogramParams {
+			bounds: [
+				min_log,
+				1.0 / (max_log - min_log),
+				size[0] as f32,
+				size[1] as f32,
+			],
+			adapt: [
+				dt.clamp(0.0, 0.25),
+				config.auto_exposure.adaptation_speed_up,
+				config.auto_exposure.adaptation_speed_down,
+				config.auto_exposure.key_value,
+			],
+			limits: [
+				f32::exp2(-max_log).max(1.0e-3),
+				f32::exp2(-min_log).min(64.0),
+				1.0,
+				if self.exposure_initialized { 0.0 } else { 1.0 },
+			],
+		};
+		self.exposure_initialized = true;
+		gpu.queue()
+			.write_buffer(&self.hist_params_buf, 0, bytemuck::bytes_of(&params));
+
+		let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+			label: Some("leptoskit_3d hist bg"),
+			layout: &self.hist_bgl,
+			entries: &[
+				wgpu::BindGroupEntry {
+					binding: 0,
+					resource: self.hist_params_buf.as_entire_binding(),
+				},
+				wgpu::BindGroupEntry {
+					binding: 1,
+					resource: wgpu::BindingResource::TextureView(hdr_view),
+				},
+				wgpu::BindGroupEntry {
+					binding: 2,
+					resource: self.histogram_buf.as_entire_binding(),
+				},
+				wgpu::BindGroupEntry {
+					binding: 3,
+					resource: self.exposure_buf.as_entire_binding(),
+				},
+			],
+		});
+
+		let ts = profiler.and_then(|p| p.compute_pass_timestamps("auto_exposure_histogram"));
+		let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+			label: Some("leptoskit_3d auto exposure"),
+			timestamp_writes: ts,
+		});
+		cpass.set_pipeline(&self.hist_build_pipeline);
+		cpass.set_bind_group(0, &bg, &[]);
+		cpass.dispatch_workgroups(size[0].div_ceil(16), size[1].div_ceil(16), 1);
+		cpass.set_pipeline(&self.hist_avg_pipeline);
+		cpass.dispatch_workgroups(1, 1, 1);
+	}
+
 	/// Executes auto-exposure, Dual-Kawase bloom pyramid, and filmic composite
 	/// from `hdr_view` into `target_view`. What [`Self::expose`] was given, if it is
 	/// `exposed`, takes the place of auto-exposure.
@@ -341,72 +424,9 @@ impl HdrPostProcessor {
 		mut profiler: Option<&mut GpuTimestampProfiler>,
 	) {
 		let device = gpu.device();
-		let queue = gpu.queue();
 		// 1. Optional GPU histogram auto-exposure.
-		if config.auto_exposure.enabled && !exposed {
-			let min_log = config.auto_exposure.min_ev;
-			let max_log = config.auto_exposure.max_ev.max(min_log + 0.1);
-			let params = HistogramParams {
-				bounds: [
-					min_log,
-					1.0 / (max_log - min_log),
-					size[0] as f32,
-					size[1] as f32,
-				],
-				adapt: [
-					dt.clamp(0.0, 0.25),
-					config.auto_exposure.adaptation_speed_up,
-					config.auto_exposure.adaptation_speed_down,
-					config.auto_exposure.key_value,
-				],
-				limits: [
-					f32::exp2(-max_log).max(1.0e-3),
-					f32::exp2(-min_log).min(64.0),
-					1.0,
-					if self.exposure_initialized { 0.0 } else { 1.0 },
-				],
-			};
-			self.exposure_initialized = true;
-			queue.write_buffer(&self.hist_params_buf, 0, bytemuck::bytes_of(&params));
-
-			let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-				label: Some("leptoskit_3d hist bg"),
-				layout: &self.hist_bgl,
-				entries: &[
-					wgpu::BindGroupEntry {
-						binding: 0,
-						resource: self.hist_params_buf.as_entire_binding(),
-					},
-					wgpu::BindGroupEntry {
-						binding: 1,
-						resource: wgpu::BindingResource::TextureView(hdr_view),
-					},
-					wgpu::BindGroupEntry {
-						binding: 2,
-						resource: self.histogram_buf.as_entire_binding(),
-					},
-					wgpu::BindGroupEntry {
-						binding: 3,
-						resource: self.exposure_buf.as_entire_binding(),
-					},
-				],
-			});
-
-			let ts = profiler
-				.as_deref_mut()
-				.and_then(|p| p.compute_pass_timestamps("auto_exposure_histogram"));
-			let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-				label: Some("leptoskit_3d auto exposure"),
-				timestamp_writes: ts,
-			});
-			cpass.set_pipeline(&self.hist_build_pipeline);
-			cpass.set_bind_group(0, &bg, &[]);
-			cpass.dispatch_workgroups(size[0].div_ceil(16), size[1].div_ceil(16), 1);
-			cpass.set_pipeline(&self.hist_avg_pipeline);
-			cpass.dispatch_workgroups(1, 1, 1);
-		} else {
-			self.exposure_initialized = false;
-		}
+		let meters = profiler.as_deref_mut();
+		self.meter(gpu, encoder, hdr_view, size, dt, config, exposed, meters);
 
 		// 2. Dual-Kawase bloom downsample + tent upsample pyramid.
 		let down_count = bloom_resources.len().div_ceil(2);

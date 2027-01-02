@@ -158,6 +158,25 @@ Keep the files unchanged. Renderers sharing a GPU reuse its textures. A new GPU 
 
 `Renderer::texture_stats()` reports the bytes of images still held by uploaded models and the bytes of their GPU textures. Freeing an image makes its memory available for reuse. The process or WebAssembly heap can stay the same size.
 
+### Free the meshes after upload
+
+A town of detailed buildings also takes up memory for its triangles, and once the GPU has its own copy, your game may never look at them again. Load such a model with `Asset::reloadable`, and it lets go of them after the first frame that draws it:
+
+```rust
+use leptoskit::game::leptoskit_3d::Asset;
+use leptoskit::game::leptoskit_3d::gltf::LoadError;
+
+let tower = Asset::reloadable(|| {
+	let file = std::fs::read("assets/village/tower.glb");
+	let file = file.map_err(|error| LoadError::Resource(error.to_string()))?;
+	Asset::from_slice(&file)
+})?;
+```
+
+The closure runs now, and again whenever the triangles are needed: for a second GPU, or for a ray that comes near the model. That ray waits for the whole file to load. So use this for what nobody picks or bumps into, and keep the default for the rest. Morph targets, clips, and pictures stay in memory.
+
+Keep the file unchanged. If it is missing or has changed when it is needed again, the log says so, and the model is drawn and hit as if it had no triangles. On the web, use this only if you can supply the bytes synchronously.
+
 ### Shine
 
 Three things in the file decide how much a material shines, besides its roughness:

@@ -2,12 +2,16 @@
 //! clips, decoded once and shared by every instance in every scene.
 
 pub(crate) use crate::image::NamedImage;
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use glam::Mat4;
 use glam::Quat;
 use glam::Vec3;
 
+use crate::morphs::Targets;
+use crate::reload::Elsewhere;
 use crate::surface::Slopes;
 
 /// One vertex as the GPU reads it: 48 bytes (16-byte aligned).
@@ -57,6 +61,34 @@ pub(crate) struct InkVertex {
 	/// The line weight minus one, as a signed normalized byte: -127 draws no
 	/// line, 0 the part's line, 127 one twice as heavy.
 	pub weight: i8,
+}
+
+impl InkVertex {
+	/// What a vertex says by itself, which no other at its place has another normal
+	/// than, and no file another line.
+	pub fn of(vertex: &Vertex) -> Self {
+		Self {
+			normal: snorm(vertex.normal.into()),
+			weight: 0,
+		}
+	}
+}
+
+impl From<&SkinVertex> for SkinVertex8 {
+	fn from(skin: &SkinVertex) -> Self {
+		Self {
+			joints0: skin.joints,
+			weights0: skin.weights,
+			..Self::default()
+		}
+	}
+}
+
+/// A unit vector as signed normalized bytes.
+pub(crate) fn snorm(vector: Vec3) -> [i8; 3] {
+	vector
+		.to_array()
+		.map(|value| (value.clamp(-1.0, 1.0) * 127.0).round() as i8)
 }
 
 /// An axis-aligned box.
@@ -112,13 +144,22 @@ impl Aabb {
 	}
 }
 
-/// Where a primitive's morph targets live in [`Asset::morph_deltas`]. Target
-/// `t` of vertex `v` has its position delta at index
-/// `base + (t * vertex_count + v) * 2`, and its normal delta right after it.
+/// Where a primitive's morph targets are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MorphRange {
-	pub base: u32,
+	/// The first of them in [`Asset::morphs`].
+	pub first: u32,
 	pub targets: u32,
+	/// Where they start on the GPU, which has a texel for each vertex of each target:
+	/// that of target `t` and vertex `v` is `texel + t * vertex_count + v`.
+	pub texel: u32,
+}
+
+impl MorphRange {
+	/// Its targets' places in [`Asset::morphs`].
+	pub fn targets(self) -> std::ops::Range<usize> {
+		self.first as usize..(self.first + self.targets) as usize
+	}
 }
 
 /// A drawable piece of a mesh with one material. Its indices count from its
@@ -531,16 +572,17 @@ impl<'a> Piece<'a> {
 			place,
 			..
 		} = *self;
+		let arrays = asset.whole();
 		let first = primitive.first_index as usize;
-		let indices = &asset.indices[first..first + primitive.index_count as usize];
-		let vertices = &asset.vertices[primitive.base_vertex as usize..];
-		let corner = move |index| {
-			let vertex: &Vertex = &vertices[index as usize];
-			place.transform_point3(Vec3::from(vertex.position))
-		};
+		let base = primitive.base_vertex as usize;
 
-		let triangles = indices.as_chunks::<3>().0.iter();
-		triangles.map(move |triangle| triangle.map(corner))
+		(0..primitive.index_count as usize / 3).map(move |triangle| {
+			[0, 1, 2].map(|corner| {
+				let index = arrays.indices[first + triangle * 3 + corner] as usize;
+				let vertex: &Vertex = &arrays.vertices[base + index];
+				place.transform_point3(Vec3::from(vertex.position))
+			})
+		})
 	}
 }
 
@@ -563,14 +605,17 @@ pub struct Asset {
 	pub(crate) vertices: Vec<Vertex>,
 	pub(crate) skin_vertices: Vec<SkinVertex>,
 	/// Full 8-bone skinning influences (parallel to `skin_vertices`) for Modern GPU compute skinning.
+	/// Empty unless some vertex follows more than four bones: see [`Asset::eight_bones`].
 	pub(crate) skin_vertices_8: Vec<SkinVertex8>,
-	/// One per vertex, in [`Asset::vertices`]' order.
+	/// One per vertex, in [`Asset::vertices`]' order. Empty if each is what its vertex
+	/// alone says: see [`Asset::ink`].
 	pub(crate) ink_vertices: Vec<InkVertex>,
 	/// Optional per-vertex knockout normals for assets that contain open
 	/// single-sided sheets; empty when every mesh in the asset is closed.
 	pub(crate) knockout_vertices: Vec<InkVertex>,
 	pub(crate) indices: Vec<u32>,
-	pub(crate) morph_deltas: Vec<[f32; 4]>,
+	/// How far each morph target moves each vertex, and then how it turns its normal.
+	pub(crate) morphs: Targets<6>,
 	pub(crate) names: HashMap<String, usize>,
 	/// Per node, how long a unit of its mesh's space is in the rest pose, in
 	/// the model's metres.
@@ -578,6 +623,10 @@ pub struct Asset {
 	/// Per node, IEEE CRC-32 of its name, for deterministic per-part line
 	/// wobble seeds.
 	pub(crate) seeds: Vec<u32>,
+	/// Where the arrays of its meshes are, if it has none itself. Whoever reads
+	/// [`Self::vertices`] and the others, or the tree of a primitive, goes by
+	/// [`Self::whole`].
+	pub(crate) elsewhere: Option<Arc<Elsewhere>>,
 }
 
 impl Asset {
@@ -662,12 +711,12 @@ impl Asset {
 
 	/// How many vertices its meshes hold.
 	pub fn vertex_count(&self) -> usize {
-		self.vertices.len()
+		self.sizes().vertices
 	}
 
 	/// How many triangles its meshes hold.
 	pub fn triangle_count(&self) -> usize {
-		self.indices.len() / 3
+		self.sizes().indices / 3
 	}
 
 	/// How many meshes it has, and how many primitives they hold.
@@ -686,7 +735,8 @@ impl Asset {
 	/// Returns `true` if any skinned vertex uses secondary bone influences (`JOINTS_1`/`WEIGHTS_1`).
 	#[must_use]
 	pub fn has_eight_bone_skin(&self) -> bool {
-		self.skin_vertices_8.iter().any(|s| s.weights1 != [0; 4])
+		// They are only kept where there are any.
+		self.sizes().skin_vertices_8 > 0
 	}
 
 	/// A clip's length in seconds.
@@ -695,6 +745,45 @@ impl Asset {
 			.iter()
 			.find(|clip| clip.name == name)
 			.map(|clip| clip.duration)
+	}
+
+	/// What the ink line needs of each vertex. This model has to be a whole one.
+	pub(crate) fn ink(&self) -> Cow<'_, [InkVertex]> {
+		if self.ink_vertices.is_empty() {
+			self.vertices.iter().map(InkVertex::of).collect()
+		} else {
+			Cow::Borrowed(&self.ink_vertices)
+		}
+	}
+
+	/// All the bones that each skinned vertex follows. This model has to be a whole
+	/// one.
+	pub(crate) fn eight_bones(&self) -> Cow<'_, [SkinVertex8]> {
+		if self.skin_vertices_8.is_empty() {
+			self.skin_vertices.iter().map(SkinVertex8::from).collect()
+		} else {
+			Cow::Borrowed(&self.skin_vertices_8)
+		}
+	}
+
+	/// Lets go of what it can do without, once it is all there.
+	pub(crate) fn trim(&mut self) {
+		let ink = self.ink_vertices.iter().zip(&self.vertices);
+
+		if ink
+			.into_iter()
+			.all(|(ink, vertex)| *ink == InkVertex::of(vertex))
+		{
+			self.ink_vertices = Vec::new();
+		}
+
+		self.vertices.shrink_to_fit();
+		self.skin_vertices.shrink_to_fit();
+		self.skin_vertices_8.shrink_to_fit();
+		self.ink_vertices.shrink_to_fit();
+		self.knockout_vertices.shrink_to_fit();
+		self.indices.shrink_to_fit();
+		self.morphs.shrink();
 	}
 
 	/// Those of its primitives whose normals follow their surface.

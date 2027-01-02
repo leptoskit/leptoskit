@@ -79,6 +79,8 @@ mod morph;
 #[cfg(feature = "renderer")]
 mod morph_sums;
 #[cfg(feature = "renderer")]
+mod morphs;
+#[cfg(feature = "renderer")]
 mod post;
 #[cfg(feature = "renderer")]
 mod probes;
@@ -87,6 +89,8 @@ pub mod procedural;
 #[cfg(feature = "renderer")]
 mod raycast;
 
+#[cfg(feature = "renderer")]
+mod reload;
 #[cfg(feature = "renderer")]
 mod renderer;
 #[cfg(feature = "renderer")]

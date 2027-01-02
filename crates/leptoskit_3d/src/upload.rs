@@ -3,8 +3,11 @@
 //! per device serves every instance in every scene.
 
 use std::sync::Arc;
+use std::sync::OnceLock;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 
-use half::slice::HalfBitsSliceExt as _;
+use half::f16;
 use half::slice::HalfFloatSliceExt as _;
 use wgpu::util::DeviceExt as _;
 
@@ -19,7 +22,6 @@ use crate::gpu::Shared;
 use crate::mips::Cover;
 use crate::mips::TextureUse;
 use crate::morph_sums::MorphSource;
-use crate::morph_sums::Moved;
 use crate::textures::GroundTextures;
 use crate::textures::Spread;
 use crate::textures::Texture;
@@ -308,7 +310,12 @@ impl GpuGround {
 	}
 }
 
+/// The next [`GpuAsset::id`].
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
 pub(crate) struct GpuAsset {
+	/// Its own, among all there ever were. An address is soon taken again.
+	pub id: u64,
 	pub vertices: wgpu::Buffer,
 	/// Each vertex's [`InkVertex`](crate::asset::InkVertex), read only by
 	/// the outline pipelines.
@@ -318,13 +325,13 @@ pub(crate) struct GpuAsset {
 	pub knockout: Option<wgpu::Buffer>,
 	pub skin: Option<wgpu::Buffer>,
 	/// Optional 8-bone skinning storage buffer for Modern GPU compute skinning.
-	pub skin8: Option<wgpu::Buffer>,
+	/// See [`Self::skin8`].
+	skin8: OnceLock<wgpu::Buffer>,
 	pub indices: wgpu::Buffer,
 	pub morphs: Option<wgpu::BindGroup>,
 	/// Raw morph texture view for Modern GPU compute skinning pre-pass.
 	pub morphs_view: Option<wgpu::TextureView>,
 	/// What its morph targets move, for [`MorphSums`](crate::morph_sums::MorphSums).
-	pub moved: Moved,
 	pub materials: Vec<GpuMaterial>,
 	/// What its materials read. Nothing else keeps the textures in the
 	/// device's store.
@@ -334,15 +341,54 @@ pub(crate) struct GpuAsset {
 	pub unreadable_textures: u32,
 }
 
-/// Adds a texel to `texels` for each vertex of a morph target: what the target
-/// does to its position and to its normal, as eight halves.
-pub(crate) fn pack_morphs(deltas: &[[[f32; 4]; 2]], texels: &mut Vec<[u32; 4]>) {
-	let start = texels.len();
-	texels.resize(start + deltas.len(), [0; 4]);
-	let halves: &mut [u16] = bytemuck::cast_slice_mut(&mut texels[start..]);
-	halves
-		.reinterpret_cast_mut::<half::f16>()
-		.convert_from_f32_slice(deltas.as_flattened().as_flattened());
+/// Makes each of `texels` what a morph target does to the position and to the normal
+/// of a vertex, as eight halves of which the fourth and the last are zero.
+pub(crate) fn pack_morphs(deltas: &[[f32; 6]], texels: &mut [[u32; 4]]) {
+	/// How many vertices are turned into halves at a time.
+	const BLOCK: usize = 64;
+
+	for (deltas, texels) in deltas.chunks(BLOCK).zip(texels.chunks_mut(BLOCK)) {
+		let mut halves = [[f16::ZERO; 6]; BLOCK];
+		let halves = &mut halves[..deltas.len()];
+		halves
+			.as_flattened_mut()
+			.convert_from_f32_slice(deltas.as_flattened());
+
+		for (texel, half) in texels.iter_mut().zip(halves) {
+			let mut padded = [[f16::ZERO; 4]; 2];
+			padded[0][..3].copy_from_slice(&half[..3]);
+			padded[1][..3].copy_from_slice(&half[3..]);
+			*texel = bytemuck::cast(padded.map(|half| half.map(f16::to_bits)));
+		}
+	}
+}
+
+/// The texels of every morph target of `asset`, and then those of its slopes.
+fn morph_texels(asset: &Asset) -> Vec<[u32; 4]> {
+	let mut slopes: Vec<_> = asset.slopes().collect();
+	slopes.sort_unstable_by_key(|slopes| slopes.first);
+	let mut texels = vec![[0; 4]; asset.morphs.vertices()];
+
+	for primitive in asset.meshes.iter().flat_map(|mesh| &mesh.primitives) {
+		let Some(range) = primitive.morph else {
+			continue;
+		};
+		let count = primitive.vertex_count as usize;
+		let targets = texels[range.texel as usize..].chunks_mut(count.max(1));
+
+		for (target, texels) in (0..range.targets).zip(targets) {
+			let target = (range.first + target) as usize;
+			asset.morphs.visit(target, 0..count, |first, deltas| {
+				pack_morphs(deltas, &mut texels[first..][..deltas.len()]);
+			});
+		}
+	}
+
+	for slopes in slopes {
+		slopes.pack(&mut texels);
+	}
+
+	texels
 }
 
 fn upload_morphs(
@@ -351,19 +397,10 @@ fn upload_morphs(
 	shared: &Shared,
 	asset: &Asset,
 ) -> (Option<wgpu::BindGroup>, Option<wgpu::TextureView>) {
-	let mut slopes: Vec<_> = asset.slopes().collect();
+	let mut texels = morph_texels(asset);
 
-	if asset.morph_deltas.is_empty() && slopes.is_empty() {
+	if texels.is_empty() {
 		return (None, None);
-	}
-
-	let (vertices, _) = asset.morph_deltas.as_chunks::<2>();
-	let mut texels = Vec::new();
-	pack_morphs(vertices, &mut texels);
-	slopes.sort_unstable_by_key(|slopes| slopes.first);
-
-	for slopes in slopes {
-		slopes.pack(&mut texels);
 	}
 
 	let rows = (texels.len() as u32).div_ceil(MORPH_WIDTH);
@@ -411,6 +448,21 @@ impl GpuAsset {
 			.unwrap_or(sums)
 	}
 
+	/// All the bones that each skinned vertex of `asset`, which this is a copy of,
+	/// follows. Only [`ComputeSkinner`](crate::ComputeSkinner) reads them, so they are
+	/// sent when it first asks. `None` without a skin.
+	pub fn skin8(&self, device: &wgpu::Device, asset: &Asset) -> Option<&wgpu::Buffer> {
+		self.skin.as_ref()?;
+
+		Some(self.skin8.get_or_init(|| {
+			device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+				label: Some("leptoskit_3d skin8"),
+				contents: bytemuck::cast_slice(&asset.whole().eight_bones()),
+				usage: wgpu::BufferUsages::STORAGE,
+			})
+		}))
+	}
+
 	/// Uploads an asset: one buffer each for its vertices, skins, and
 	/// indices, a texture of its morph deltas, and a bind group per
 	/// material. Textures come from `store`, which uploads an image once for
@@ -443,42 +495,38 @@ impl GpuAsset {
 			wgpu::BufferUsages::VERTEX
 		};
 
+		let arrays = asset.whole();
 		let vertices = buffer(
 			"leptoskit_3d vertices",
-			bytemuck::cast_slice(&asset.vertices),
+			bytemuck::cast_slice(&arrays.vertices),
 			vertex_usage,
 		);
 		let ink = buffer(
 			"leptoskit_3d ink",
-			bytemuck::cast_slice(&asset.ink_vertices),
+			bytemuck::cast_slice(&arrays.ink()),
 			wgpu::BufferUsages::VERTEX,
 		);
-		let knockout = (!asset.knockout_vertices.is_empty()).then(|| {
+		let knockout = (!arrays.knockout_vertices.is_empty()).then(|| {
 			buffer(
 				"leptoskit_3d knockout",
-				bytemuck::cast_slice(&asset.knockout_vertices),
+				bytemuck::cast_slice(&arrays.knockout_vertices),
 				wgpu::BufferUsages::VERTEX,
 			)
 		});
-		let skin = (!asset.skin_vertices.is_empty()).then(|| {
+		let skin = (!arrays.skin_vertices.is_empty()).then(|| {
 			buffer(
 				"leptoskit_3d skin",
-				bytemuck::cast_slice(&asset.skin_vertices),
+				bytemuck::cast_slice(&arrays.skin_vertices),
 				wgpu::BufferUsages::VERTEX,
-			)
-		});
-		let skin8 = (caps.supports_compute && !asset.skin_vertices_8.is_empty()).then(|| {
-			buffer(
-				"leptoskit_3d skin8",
-				bytemuck::cast_slice(&asset.skin_vertices_8),
-				wgpu::BufferUsages::STORAGE,
 			)
 		});
 		let indices = buffer(
 			"leptoskit_3d indices",
-			bytemuck::cast_slice(&asset.indices),
+			bytemuck::cast_slice(&arrays.indices),
 			wgpu::BufferUsages::INDEX,
 		);
+		drop(arrays);
+		asset.release();
 		let (morphs, morphs_view) = upload_morphs(device, queue, shared, asset);
 
 		let mut textures = Textures::new(device, queue, caps, asset, store);
@@ -715,15 +763,15 @@ impl GpuAsset {
 		}
 
 		Self {
+			id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
 			vertices,
 			ink,
 			knockout,
 			skin,
-			skin8,
+			skin8: OnceLock::new(),
 			indices,
 			morphs,
 			morphs_view,
-			moved: Moved::new(asset),
 			materials,
 			unreadable_textures: textures.unreadable(),
 			textures: textures.into_held(),
@@ -789,22 +837,58 @@ mod tests {
 
 	#[test]
 	fn morph_deltas_pack_into_halves() {
-		let mut packed = vec![[7; 4]];
+		let mut packed = [[7; 4]; 3];
 		let deltas = [
-			[[1.0, -2.0, 0.5, 0.0], [0.0, 1.0, -1.0, 0.0]],
-			[[0.25, 0.0, 0.0, 3.0], [0.0, 0.0, 0.0, -8.0]],
+			[1.0, -2.0, 0.5, 0.0, 1.0, -1.0],
+			[0.25, 0.0, 0.0, 0.0, 0.0, -8.0],
 		];
-		pack_morphs(&deltas, &mut packed);
+		pack_morphs(&deltas, &mut packed[1..]);
 		let unpack = |word: u32| {
-			[word as u16, (word >> 16) as u16].map(|half| half::f16::from_bits(half).to_f32())
+			[word as u16, (word >> 16) as u16].map(|half| f16::from_bits(half).to_f32())
 		};
-		assert_eq!(packed[0], [7; 4], "they go after what is there");
+		assert_eq!(packed[0], [7; 4], "they go where they belong");
 		assert_eq!(
 			[packed[1].map(unpack), packed[2].map(unpack)],
 			[
 				[[1.0, -2.0], [0.5, 0.0], [0.0, 1.0], [-1.0, 0.0]],
-				[[0.25, 0.0], [0.0, 3.0], [0.0, 0.0], [0.0, -8.0]],
+				[[0.25, 0.0], [0.0, 0.0], [0.0, 0.0], [-8.0, 0.0]],
 			]
 		);
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn each_target_has_a_texel_for_every_vertex_of_its_part() {
+		let mut builder = crate::renderer::fixture::Builder::default();
+		let position = builder.floats(&[0., 0., 0., 1., 0., 0., 0., 1., 0.], 3, true);
+		// What moves which vertex, and how far: the first part has two targets.
+		let mut target = |vertex: usize, by: f32| {
+			let mut deltas = [0.0; 9];
+			deltas[vertex * 3] = by;
+			builder.floats(&deltas, 3, true)
+		};
+		let targets = [target(1, 0.1), target(2, 0.5), target(0, 0.3)];
+		let [a, b, c] = targets.map(|target| format!(r#"{{"POSITION":{target}}}"#));
+		let part = format!(r#""attributes":{{"POSITION":{position}}}"#);
+		let file = builder.glb(&format!(
+			r#""asset":{{"version":"2.0"}},
+"scenes":[{{"nodes":[0,1]}}],
+"nodes":[{{"mesh":0}},{{"mesh":1}}],
+"meshes":[{{"primitives":[{{{part},"targets":[{a},{b}]}},{{{part}}}]}},{{"primitives":[{{{part},"targets":[{c}]}}]}}]"#
+		));
+		let asset = Asset::from_slice(&file).unwrap();
+		let texels = morph_texels(&asset);
+		let moved = texels
+			.iter()
+			.enumerate()
+			.filter(|(_, texel)| **texel != [0; 4]);
+		let moved: Vec<_> = moved
+			.map(|(at, [x, ..])| (at, f16::from_bits(*x as u16)))
+			.collect();
+		let expected = [(1, 0.1), (5, 0.5), (6, 0.3)];
+		assert_eq!(texels.len(), 9);
+		assert_eq!(moved, expected.map(|(at, by)| (at, f16::from_f32(by))));
+		let first = asset.meshes[1].primitives[0].morph.unwrap();
+		assert_eq!([first.first, first.targets, first.texel], [2, 1, 6]);
 	}
 }
