@@ -15,6 +15,7 @@ use crate::casters::MAX_SHADOW_MAPS;
 use crate::casters::Mark;
 use crate::gpu::Gpu;
 use crate::gpu::shadow_vertex_layouts;
+use crate::gpu::shadow_vertex_layouts_packed;
 use crate::graph::GpuTimestampProfiler;
 use crate::protocol::PunctualLight;
 use crate::protocol::PunctualLightKind;
@@ -463,6 +464,8 @@ impl ShadowPlan {
 		let (near, far) = extract_near_far(main.projection);
 		self.cascades =
 			compute_csm_cascades(main.view, main.projection, near, far, light_toward, config);
+		self.volumes
+			.set_cascade_texels(self.cascades.count, self.cascades.texels);
 		self.spots.extend(
 			punctual_lights
 				.iter()
@@ -590,17 +593,37 @@ impl ShadowPipelines {
 			})
 		});
 		let set = |unclipped: bool| {
-			let pipeline = |layout, entry, fragment, skinned| {
-				caster_pipeline(device, &shader, layout, entry, fragment, skinned, unclipped)
+			let pipeline = |layout, entry, fragment, skinned, packed, cull_mode| {
+				caster_pipeline(
+					device, &shader, layout, entry, fragment, skinned, packed, unclipped, cull_mode,
+				)
 			};
+			let cull_modes = [None, Some(wgpu::Face::Back), Some(wgpu::Face::Front)];
 			CasterPipelines {
-				solid: [
-					pipeline(&solid, "vs_shadow_static", None, false),
-					pipeline(&solid, "vs_shadow_skinned", None, true),
-				],
+				solid: cull_modes.map(|cull| {
+					[
+						pipeline(&solid, "vs_shadow_static", None, false, true, cull),
+						pipeline(&solid, "vs_shadow_skinned", None, true, true, cull),
+						pipeline(&solid, "vs_shadow_static", None, false, false, cull),
+					]
+				}),
 				cutout: [
-					pipeline(&cutout, "vs_cutout_static", Some("fs_cutout"), false),
-					pipeline(&cutout, "vs_cutout_skinned", Some("fs_cutout"), true),
+					pipeline(
+						&cutout,
+						"vs_cutout_static",
+						Some("fs_cutout"),
+						false,
+						false,
+						None,
+					),
+					pipeline(
+						&cutout,
+						"vs_cutout_skinned",
+						Some("fs_cutout"),
+						true,
+						false,
+						None,
+					),
 				],
 			}
 		};
@@ -634,8 +657,24 @@ struct Held {
 	lights: Vec<GpuPunctualLight>,
 	/// The sun's maps.
 	cascades: [Option<DrawnMap>; MAX_CASCADES],
+	/// Static-only cascade keys seen on the previous frame; only cascades whose
+	/// static casters stay stable across consecutive frames promote to the static
+	/// cache, avoiding extra blit/reload work during continuous camera panning.
+	last_static_cascades: [Option<DrawnMap>; MAX_CASCADES],
+	/// Consecutive frames each cascade's static key has remained unchanged.
+	static_stable: [u8; MAX_CASCADES],
+	/// Cached static-only sun cascade layers when dynamic casters also draw.
+	static_cascades: [Option<DrawnMap>; MAX_CASCADES],
 	/// The lamps' tiles, which are drawn all at once.
 	atlas: Vec<DrawnMap>,
+}
+
+/// Lazily allocated shadow depth array holding static-only cascades so dynamic
+/// characters can composite on top via texture copy + `LoadOp::Load` without
+/// re-rasterizing millions of static triangles.
+struct CsmStaticCache {
+	texture: wgpu::Texture,
+	layer_views: [wgpu::TextureView; MAX_CASCADES],
 }
 
 /// Persistent GPU state for 4-cascade CSM, local spotlight shadow atlas, and
@@ -660,6 +699,7 @@ pub(crate) struct ModernLightingState {
 	csm_texture: wgpu::Texture,
 	csm_array_view: wgpu::TextureView,
 	csm_layer_views: [wgpu::TextureView; 4],
+	csm_static: Option<CsmStaticCache>,
 	_local_atlas_texture: wgpu::Texture,
 	local_atlas_view: wgpu::TextureView,
 	shadow_cmp_sampler: wgpu::Sampler,
@@ -960,6 +1000,7 @@ impl ModernLightingState {
 			csm_texture,
 			csm_array_view,
 			csm_layer_views,
+			csm_static: None,
 			_local_atlas_texture: local_atlas_texture,
 			local_atlas_view,
 			shadow_cmp_sampler,
@@ -990,7 +1031,11 @@ impl ModernLightingState {
 		self.csm_texture = tex;
 		self.csm_array_view = array_view;
 		self.csm_layer_views = layer_views;
+		self.csm_static = None;
 		self.held.cascades = [None; MAX_CASCADES];
+		self.held.last_static_cascades = [None; MAX_CASCADES];
+		self.held.static_stable = [0; MAX_CASCADES];
+		self.held.static_cascades = [None; MAX_CASCADES];
 		self.cached_group3_contacts = [None, None];
 		self.bind_group3(device);
 	}
@@ -1341,6 +1386,33 @@ impl ModernLightingState {
 		}
 
 		self.prepare_shadow_pass_bg(device, queue, &maps[..plan.maps()], data_view);
+		let static_keys: [Option<DrawnMap>; MAX_CASCADES] = std::array::from_fn(|i| {
+			(i < count
+				&& is_stale[i]
+				&& !casters.anew
+				&& casters.has_list(0, i)
+				&& casters.has_list(1, i)
+				&& !casters.lists[1].mark_of(i).is_by_alpha())
+			.then(|| DrawnMap {
+				casters: casters.lists[1].mark_of(i),
+				from: ShadowPassUniform {
+					pattern: [0.0; 4],
+					..cascades[i].from
+				},
+			})
+		});
+		let use_static_cache: [bool; MAX_CASCADES] = std::array::from_fn(|i| {
+			static_keys[i].is_some_and(|key| {
+				self.held.static_cascades[i] == Some(key)
+					|| (self.held.last_static_cascades[i] == Some(key)
+						&& self.held.static_stable[i] >= 3)
+			})
+		});
+
+		if use_static_cache.iter().any(|&use_it| use_it) && self.csm_static.is_none() {
+			self.csm_static = Some(create_csm_static_cache(device, self.csm_resolution));
+		}
+
 		let shadow_pass_bg = &self.cached_shadow_pass_bg.as_ref().expect("cached above").1;
 		let pipelines = self
 			.shadow_pipelines
@@ -1353,24 +1425,57 @@ impl ModernLightingState {
 			}
 
 			let offset = (i as u32) * (self.shadow_pass_stride as u32);
-			// A pass that only clears its map has no time to report.
-			let ts = profiler
-				.as_deref_mut()
-				.filter(|_| !casters.is_empty(i))
-				.and_then(|p| p.render_pass_timestamps(format!("csm_cascade_{i}")));
-			let mut pass = begin_map(encoder, "leptoskit_3d csm cascade", layer_view, ts);
-			pass.set_bind_group(0, shadow_pass_bg, &[offset]);
-			casters.draw(i, &mut pass, &pipelines.sun);
+
+			if let Some(static_key) = static_keys[i]
+				&& use_static_cache[i]
+			{
+				let static_cache = self.csm_static.as_ref().expect("created above");
+				record_cached_csm_cascade(
+					encoder,
+					static_cache,
+					&self.csm_texture,
+					self.csm_resolution,
+					layer_view,
+					shadow_pass_bg,
+					&pipelines.sun,
+					casters,
+					i,
+					offset,
+					static_key,
+					&mut self.held,
+					profiler.as_deref_mut(),
+				);
+			} else {
+				record_full_csm_cascade(
+					encoder,
+					layer_view,
+					shadow_pass_bg,
+					&pipelines.sun,
+					casters,
+					i,
+					offset,
+					static_keys[i],
+					&mut self.held,
+					profiler.as_deref_mut(),
+				);
+			}
+
 			self.held.cascades[i] = Some(cascades[i]);
 			self.maps_drawn += 1;
 		}
 
 		if is_atlas_stale {
-			let ts = profiler
+			let timestamps = profiler
 				.filter(|_| (count..plan.maps()).any(|map| !casters.is_empty(map)))
 				.and_then(|p| p.render_pass_timestamps("local_shadow_atlas"));
 			let atlas = &self.local_atlas_view;
-			let mut pass = begin_map(encoder, "leptoskit_3d local shadow atlas", atlas, ts);
+			let mut pass = begin_map(
+				encoder,
+				"leptoskit_3d local shadow atlas",
+				atlas,
+				wgpu::LoadOp::Clear(1.0),
+				timestamps,
+			);
 			let tile = LOCAL_SHADOW_TILE_SIZE as f32;
 
 			for slot in 0..tiles.len() {
@@ -1397,6 +1502,121 @@ impl ModernLightingState {
 	}
 }
 
+/// Renders all casters into `cascade` in a single pass and tracks consecutive
+/// static-key stability so still cameras promote to [`record_cached_csm_cascade`].
+#[allow(clippy::too_many_arguments)]
+fn record_full_csm_cascade(
+	encoder: &mut wgpu::CommandEncoder,
+	layer_view: &wgpu::TextureView,
+	shadow_pass_bg: &wgpu::BindGroup,
+	pipelines: &CasterPipelines,
+	casters: FrameCasters<'_>,
+	cascade: usize,
+	offset: u32,
+	static_key: Option<DrawnMap>,
+	held: &mut Held,
+	profiler: Option<&mut GpuTimestampProfiler>,
+) {
+	// A pass that only clears its map has no time to report.
+	let timestamps = profiler
+		.filter(|_| !casters.is_empty(cascade))
+		.and_then(|p| p.render_pass_timestamps(format!("csm_cascade_{cascade}")));
+	let mut pass = begin_map(
+		encoder,
+		"leptoskit_3d csm cascade",
+		layer_view,
+		wgpu::LoadOp::Clear(1.0),
+		timestamps,
+	);
+	pass.set_bind_group(0, shadow_pass_bg, &[offset]);
+	casters.draw(cascade, &mut pass, pipelines);
+
+	if static_key.is_some() && held.last_static_cascades[cascade] == static_key {
+		held.static_stable[cascade] = held.static_stable[cascade].saturating_add(1);
+	} else {
+		held.static_stable[cascade] = 0;
+	}
+
+	held.last_static_cascades[cascade] = static_key;
+}
+
+/// Updates `static_cache` layer `cascade` when stale, blits it into `csm_texture`,
+/// and overlays only dynamic casters via `LoadOp::Load`.
+#[allow(clippy::too_many_arguments)]
+fn record_cached_csm_cascade(
+	encoder: &mut wgpu::CommandEncoder,
+	static_cache: &CsmStaticCache,
+	csm_texture: &wgpu::Texture,
+	csm_resolution: u32,
+	layer_view: &wgpu::TextureView,
+	shadow_pass_bg: &wgpu::BindGroup,
+	pipelines: &CasterPipelines,
+	casters: FrameCasters<'_>,
+	cascade: usize,
+	offset: u32,
+	static_key: DrawnMap,
+	held: &mut Held,
+	mut profiler: Option<&mut GpuTimestampProfiler>,
+) {
+	if held.static_cascades[cascade] != Some(static_key) {
+		let timestamps = profiler
+			.as_deref_mut()
+			.and_then(|p| p.render_pass_timestamps(format!("csm_static_{cascade}")));
+		let mut pass = begin_map(
+			encoder,
+			"leptoskit_3d csm static",
+			&static_cache.layer_views[cascade],
+			wgpu::LoadOp::Clear(1.0),
+			timestamps,
+		);
+		pass.set_bind_group(0, shadow_pass_bg, &[offset]);
+		casters.draw_only(1, cascade, &mut pass, pipelines);
+		held.static_cascades[cascade] = Some(static_key);
+	}
+
+	encoder.copy_texture_to_texture(
+		wgpu::TexelCopyTextureInfo {
+			texture: &static_cache.texture,
+			mip_level: 0,
+			origin: wgpu::Origin3d {
+				x: 0,
+				y: 0,
+				z: cascade as u32,
+			},
+			aspect: wgpu::TextureAspect::All,
+		},
+		wgpu::TexelCopyTextureInfo {
+			texture: csm_texture,
+			mip_level: 0,
+			origin: wgpu::Origin3d {
+				x: 0,
+				y: 0,
+				z: cascade as u32,
+			},
+			aspect: wgpu::TextureAspect::All,
+		},
+		wgpu::Extent3d {
+			width: csm_resolution,
+			height: csm_resolution,
+			depth_or_array_layers: 1,
+		},
+	);
+
+	let timestamps =
+		profiler.and_then(|p| p.render_pass_timestamps(format!("csm_cascade_{cascade}")));
+	let mut pass = begin_map(
+		encoder,
+		"leptoskit_3d csm dynamic",
+		layer_view,
+		wgpu::LoadOp::Load,
+		timestamps,
+	);
+	pass.set_bind_group(0, shadow_pass_bg, &[offset]);
+	casters.draw_only(0, cascade, &mut pass, pipelines);
+	held.last_static_cascades[cascade] = Some(static_key);
+	held.static_stable[cascade] = held.static_stable[cascade].saturating_add(1);
+}
+
 /// Returns the alpha-dither pattern uniform for a shadow map, or zeros when unused.
 fn shadow_pattern(casters: Mark, origin: Vec2, phase: f32) -> [f32; 4] {
 	if casters.is_by_alpha() {
@@ -1406,11 +1626,12 @@ fn shadow_pattern(casters: Mark, origin: Vec2, phase: f32) -> [f32; 4] {
 	}
 }
 
-/// Starts to draw a shadow map, with nothing in it.
+/// Starts to draw a shadow map with `load` (`Clear(1.0)` or `Load`).
 fn begin_map<'a>(
 	encoder: &'a mut wgpu::CommandEncoder,
 	label: &str,
 	map: &wgpu::TextureView,
+	load: wgpu::LoadOp<f32>,
 	timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
 ) -> wgpu::RenderPass<'a> {
 	encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1419,7 +1640,7 @@ fn begin_map<'a>(
 		depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
 			view: map,
 			depth_ops: Some(wgpu::Operations {
-				load: wgpu::LoadOp::Clear(1.0),
+				load,
 				store: wgpu::StoreOp::Store,
 			}),
 			stencil_ops: None,
@@ -1455,6 +1676,7 @@ fn sun_least_depth(device: &wgpu::Device) -> f32 {
 ///
 /// It has no depth bias. Receivers are moved instead, by the size of the map's
 /// own texels: see `shader/shadows_cascaded.wgsl`.
+#[allow(clippy::too_many_arguments)]
 fn caster_pipeline(
 	device: &wgpu::Device,
 	shader: &wgpu::ShaderModule,
@@ -1462,9 +1684,15 @@ fn caster_pipeline(
 	vertex: &str,
 	fragment: Option<&str>,
 	skinned: bool,
+	packed: bool,
 	unclipped_depth: bool,
+	cull_mode: Option<wgpu::Face>,
 ) -> wgpu::RenderPipeline {
-	let (vertices, skin, instances) = shadow_vertex_layouts(fragment.is_some());
+	let (vertices, skin, instances) = if packed {
+		shadow_vertex_layouts_packed()
+	} else {
+		shadow_vertex_layouts(fragment.is_some())
+	};
 	let buffers = [Some(vertices), Some(instances), Some(skin)];
 	device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 		label: Some(vertex),
@@ -1476,7 +1704,7 @@ fn caster_pipeline(
 			buffers: if skinned { &buffers } else { &buffers[..2] },
 		},
 		primitive: wgpu::PrimitiveState {
-			cull_mode: None,
+			cull_mode,
 			unclipped_depth,
 			..wgpu::PrimitiveState::default()
 		},
@@ -1514,7 +1742,9 @@ fn create_csm_texture(
 		sample_count: 1,
 		dimension: wgpu::TextureDimension::D2,
 		format: DEPTH_FORMAT,
-		usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+		usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+			| wgpu::TextureUsages::TEXTURE_BINDING
+			| wgpu::TextureUsages::COPY_DST,
 		view_formats: &[],
 	});
 	let array_view = texture.create_view(&wgpu::TextureViewDescriptor {
@@ -1532,6 +1762,35 @@ fn create_csm_texture(
 		})
 	});
 	(texture, array_view, layer_views)
+}
+
+fn create_csm_static_cache(device: &wgpu::Device, resolution: u32) -> CsmStaticCache {
+	let texture = device.create_texture(&wgpu::TextureDescriptor {
+		label: Some("leptoskit_3d csm static cache"),
+		size: wgpu::Extent3d {
+			width: resolution,
+			height: resolution,
+			depth_or_array_layers: MAX_CASCADES as u32,
+		},
+		mip_level_count: 1,
+		sample_count: 1,
+		dimension: wgpu::TextureDimension::D2,
+		format: DEPTH_FORMAT,
+		usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+		view_formats: &[],
+	});
+	let layer_views = std::array::from_fn(|layer| {
+		texture.create_view(&wgpu::TextureViewDescriptor {
+			dimension: Some(wgpu::TextureViewDimension::D2),
+			base_array_layer: layer as u32,
+			array_layer_count: Some(1),
+			..wgpu::TextureViewDescriptor::default()
+		})
+	});
+	CsmStaticCache {
+		texture,
+		layer_views,
+	}
 }
 
 #[allow(clippy::too_many_arguments)]

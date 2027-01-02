@@ -56,6 +56,45 @@ fn print_shade(in: Varyings, front: bool) -> vec4<f32> {
 		// glass, hair cards and decals stay clear.
 		alpha *= base_alpha(base_uv);
 	}
+	return finish_print_shade(in, extra, hatch_per_m, u1, fw1, u2, fw2, n, l, n_dot_l, band_edge, alpha);
+}
+
+// Same as `print_shade`, without alpha-mask `discard` for solid pipelines.
+fn print_shade_solid(in: Varyings, front: bool) -> vec4<f32> {
+	let extra = data_texel(in.print_meta & 0x00ffffffu);
+	let hatch_per_m = extra.w;
+	let u1 = dot(in.local, PRINT_HATCH_DIR) * hatch_per_m;
+	let fw1 = max(fwidth(u1), 1.0e-5);
+	let u2 = dot(in.local, PRINT_CROSS_DIR) * hatch_per_m * 1.1;
+	let fw2 = max(fwidth(u2), 1.0e-5);
+	let n = select(-1.0, 1.0, front) * safe_normalize(in.normal, vec3<f32>(0.0, 1.0, 0.0));
+	let l = globals.light_direction.xyz;
+	let n_dot_l = dot(n, l);
+	let band_edge = 0.5 * max(fwidth(n_dot_l), 1.0e-5);
+	let base_uv = slot_uv(in.uv, material.flags.z, 256u);
+
+	var alpha = in.tint.a;
+	if (material.flags.x == 2u) {
+		alpha *= material.base_color.a * in.color.a;
+		alpha *= base_alpha(base_uv);
+	}
+	return finish_print_shade(in, extra, hatch_per_m, u1, fw1, u2, fw2, n, l, n_dot_l, band_edge, alpha);
+}
+
+fn finish_print_shade(
+	in: Varyings,
+	extra: vec4<f32>,
+	hatch_per_m: f32,
+	u1: f32,
+	fw1: f32,
+	u2: f32,
+	fw2: f32,
+	n: vec3<f32>,
+	l: vec3<f32>,
+	n_dot_l: f32,
+	band_edge: f32,
+	alpha: f32,
+) -> vec4<f32> {
 
 	let flags = in.print_meta >> 24u;
 	let flat_mode = (flags & 1u) != 0u;
@@ -71,8 +110,9 @@ fn print_shade(in: Varyings, front: bool) -> vec4<f32> {
 		// each rising over about a pixel at its edge.
 		let t_lit = globals.print_bands.x;
 		let t_deep = globals.print_bands.y;
-		let lit_w = smoothstep(t_lit - band_edge, t_lit + band_edge, n_dot_l);
-		let deep_w = 1.0 - smoothstep(t_deep - band_edge, t_deep + band_edge, n_dot_l);
+		let edge = max(band_edge, 1.0e-5);
+		let lit_w = smoothstep(t_lit - edge, t_lit + edge, n_dot_l);
+		let deep_w = 1.0 - smoothstep(t_deep - edge, t_deep + edge, n_dot_l);
 		color = mix(mix(in.emissive.rgb, in.tint.rgb, lit_w), in.rim.rgb, deep_w);
 
 		if (deep_w > 0.0 && in.rim.w > 0.0 && hatch_per_m > 0.0) {

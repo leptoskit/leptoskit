@@ -37,6 +37,7 @@ use crate::casters::Mark;
 use crate::casters::Within;
 use crate::changes::NodeMap;
 use crate::changes::Viewer;
+use crate::gpu::Coverage;
 use crate::gpu::Gpu;
 use crate::gpu::MeshClass;
 use crate::gpu::Shared;
@@ -44,7 +45,6 @@ use crate::gpu::Variant;
 use crate::morph_sums::MorphSource;
 use crate::protocol::Ink;
 use crate::protocol::NodeId;
-use crate::upload::GpuMaterial;
 use crate::upload::Growable;
 use crate::upload::InstanceRecord;
 use crate::world::Instance;
@@ -161,6 +161,7 @@ pub(super) struct Kept {
 	viewports: Vec<[f32; 4]>,
 	casts: CasterVolumes,
 	soft_shadow: f32,
+	reflection_min_px: f32,
 	ink: Option<Ink>,
 	/// Fine-grained invalidation flags separating static geometry from posed updates.
 	pub(super) dirty: Dirty,
@@ -217,6 +218,8 @@ struct Group {
 	index_count: u32,
 	/// Where the asset is in [`FrameScratch::assets`].
 	slot: usize,
+	/// Whether the primitive has boundary edges (cannot back-face cull shadows).
+	open_edges: bool,
 	/// Its place in the order that groups are drawn in.
 	rank: u32,
 	/// Which of [`Casting::list`]'s kinds its parts are.
@@ -292,10 +295,8 @@ struct Limb<'a> {
 	asset: &'a Arc<Asset>,
 	/// Where the asset is in [`FrameScratch::assets`].
 	slot: usize,
-	/// [`GpuAsset::id`](crate::upload::GpuAsset::id) there.
-	asset_id: u64,
-	/// The asset's materials there.
-	materials: &'a [GpuMaterial],
+	/// Uploaded GPU asset for per-primitive plain-colour and material queries.
+	gpu_asset: &'a crate::upload::GpuAsset,
 	/// Which of the asset's nodes it is.
 	index: usize,
 	/// What [`Plots::of`](super::plots::Plots::of) says of the model.
@@ -359,11 +360,18 @@ impl Kept {
 
 	/// Whether a frame of `views`, with shadow maps around `casts` and soft
 	/// shadow opacity `soft_shadow`, would come out as the last one did.
-	fn is_still(&mut self, views: &[ViewParams], casts: &CasterVolumes, soft_shadow: f32) -> bool {
+	fn is_still(
+		&mut self,
+		views: &[ViewParams],
+		casts: &CasterVolumes,
+		soft_shadow: f32,
+		reflection_min_px: f32,
+	) -> bool {
 		let matrices = views.iter().map(|view| [view.view, view.projection]);
 		let viewports = views.iter().map(|view| view.viewport);
 		let views_changed = !matrices.clone().eq(self.views.iter().copied())
-			|| !viewports.clone().eq(self.viewports.iter().copied());
+			|| !viewports.clone().eq(self.viewports.iter().copied())
+			|| self.reflection_min_px.to_bits() != reflection_min_px.to_bits();
 		let casts_changed = self.casts != *casts;
 		let shadow_changed = self.soft_shadow.to_bits() != soft_shadow.to_bits();
 
@@ -376,6 +384,7 @@ impl Kept {
 			self.views.extend(matrices);
 			self.viewports.clear();
 			self.viewports.extend(viewports);
+			self.reflection_min_px = reflection_min_px;
 			self.dirty.set(Dirty::VIEWS);
 		}
 
@@ -437,23 +446,13 @@ impl Kept {
 		let world = limb.instance.world[limb.index];
 		let overrides = &limb.instance.overrides[limb.index];
 		let material = &limb.asset.materials[primitive.material];
+		let gpu_material = &limb.gpu_asset.materials[primitive.material];
 		let blend = is_blended(material, overrides);
-		let batch = Batch {
-			variant: Variant {
-				class: MeshClass::of(material, &limb.materials[primitive.material]),
-				skinned: false,
-				blend,
-				double_sided: material.double_sided,
-				mirrored: world.determinant() < 0.0,
-				covers_samples: false,
-				probes: false,
-			},
-			asset: Arc::as_ptr(limb.asset) as usize,
-			material: primitive.material,
-			first_index: primitive.first_index,
-			base_vertex: primitive.base_vertex,
-			skin_base: None,
-			morphs: MorphSource::None,
+		let class = MeshClass::of(material, gpu_material);
+		let coverage = if !blend && !class.is_ground() && gpu_material.masked {
+			Coverage::Masked
+		} else {
+			Coverage::Solid
 		};
 		let last = self.tags[place].group;
 		let ink = part_ink(overrides, material, blend, self.ink.as_ref());
@@ -462,8 +461,41 @@ impl Kept {
 		} else {
 			0.0
 		};
+		let record = instance_record(overrides, material, world, [limb.plot, NONE], ink, units);
+		let varyings = if class.is_ground() {
+			crate::gpu::Varyings::Full
+		} else {
+			let plain_colors = limb
+				.gpu_asset
+				.primitive_plain_colors(primitive.base_vertex, primitive.vertex_count);
+			gpu_material.varyings(plain_colors, record.is_plain())
+		};
+		let batch = Batch {
+			variant: Variant {
+				coverage,
+				class,
+				skinned: false,
+				blend,
+				double_sided: material.double_sided,
+				mirrored: world.determinant() < 0.0,
+				probes: false,
+				varyings,
+			},
+			asset: Arc::as_ptr(limb.asset) as usize,
+			material: primitive.material,
+			first_index: primitive.first_index,
+			base_vertex: primitive.base_vertex,
+			skin_base: None,
+			morphs: MorphSource::None,
+		};
 		let tag = Tag {
-			group: self.group(last, batch, primitive.index_count, limb.slot),
+			group: self.group(
+				last,
+				batch,
+				primitive.index_count,
+				limb.slot,
+				primitive.has_open_edges,
+			),
 			node: limb.id,
 			casts: limb.instance.cast_shadow && !blend,
 			can_outline: !blend
@@ -474,9 +506,8 @@ impl Kept {
 		self.put(place, tag, bounds);
 		self.base_ink[place] = if blend { 0.0 } else { ink[3] };
 		self.outlined[place] = false;
-		self.records[place] =
-			instance_record(overrides, material, world, [limb.plot, NONE], ink, units);
-		self.mark_part(place, limb.asset_id);
+		self.records[place] = record;
+		self.mark_part(place, limb.gpu_asset.id);
 		bounds
 	}
 
@@ -499,7 +530,14 @@ impl Kept {
 	}
 
 	/// The group of `batch`, which is `last` more often than not.
-	fn group(&mut self, last: u32, batch: Batch, index_count: u32, slot: usize) -> u32 {
+	fn group(
+		&mut self,
+		last: u32,
+		batch: Batch,
+		index_count: u32,
+		slot: usize,
+		open_edges: bool,
+	) -> u32 {
 		if self
 			.groups
 			.get(last as usize)
@@ -516,6 +554,7 @@ impl Kept {
 			batch,
 			index_count,
 			slot,
+			open_edges,
 			rank: 0,
 			casts_as: 0,
 		};
@@ -645,7 +684,11 @@ impl Kept {
 				continue;
 			}
 
-			let views = wholly | sight.seen_by(partly, &bounds);
+			let mut views = wholly | sight.seen_by(partly, &bounds);
+
+			if views & 0b10 != 0 && !sight.reflection_keeps(&bounds) {
+				views &= !0b10;
+			}
 
 			if views == 0 {
 				continue;
@@ -661,8 +704,9 @@ impl Kept {
 				self.static_transparent
 					.push(key(0, !depth, tag.node, place as u32));
 			} else {
+				let rank = (group.rank << 4) | u32::from(views & 0x0f);
 				self.static_opaque
-					.push(key(group.rank, depth, tag.node, place as u32));
+					.push(key(rank, depth, tag.node, place as u32));
 			}
 		}
 	}
@@ -688,14 +732,15 @@ impl Kept {
 	}
 
 	/// Lists a posed item of `group` that is in view.
-	fn list_posed(&mut self, group: u32, depth: f32, node: NodeId, index: u32) {
+	fn list_posed(&mut self, group: u32, views: u8, depth: f32, node: NodeId, index: u32) {
 		let group = &self.groups[group as usize];
 		let depth = in_order(depth);
 
 		if group.batch.variant.blend {
 			self.posed_transparent.push(key(0, !depth, node, index));
 		} else {
-			self.posed_opaque.push(key(group.rank, depth, node, index));
+			let rank = (group.rank << 4) | u32::from(views & 0x0f);
+			self.posed_opaque.push(key(rank, depth, node, index));
 		}
 	}
 
@@ -712,7 +757,8 @@ impl Kept {
 				continue;
 			}
 
-			let maps = wholly | casts.holding_of(partly, &self.bounds[place]);
+			let bounds = &self.bounds[place];
+			let maps = (wholly | casts.holding_of(partly, bounds)) & casts.large_enough(bounds);
 
 			if maps != 0 {
 				self.casting.parts.push((place as u32, maps));
@@ -748,6 +794,7 @@ impl FrameScratch {
 		gpu: &Gpu,
 		views: &[ViewParams],
 		casts: &CasterVolumes,
+		reflection_min_px: f32,
 	) -> bool {
 		let mut changed = std::mem::take(&mut self.kept.changed);
 		let style_ink = world.settings.style.ink;
@@ -793,7 +840,9 @@ impl FrameScratch {
 			0.0
 		};
 		self.kept.changed = changed;
-		!self.kept.is_still(views, casts, soft_shadow)
+		!self
+			.kept
+			.is_still(views, casts, soft_shadow, reflection_min_px)
 	}
 
 	/// Works out the model at `id`.
@@ -955,8 +1004,7 @@ impl FrameScratch {
 				instance,
 				asset,
 				slot,
-				asset_id: self.assets[slot].id,
-				materials: &self.assets[slot].materials,
+				gpu_asset: &self.assets[slot],
 				index,
 				plot,
 			};
@@ -999,9 +1047,14 @@ impl FrameScratch {
 
 		for index in 0..self.items.len() {
 			let (node, group) = self.kept.posed_groups[index];
-			let depth = self.items[index].depth;
-			self.kept
-				.list_posed(group, depth, node, index as u32 | POSED);
+			let item = &self.items[index];
+			self.kept.list_posed(
+				group,
+				item.view_mask,
+				item.depth,
+				node,
+				index as u32 | POSED,
+			);
 		}
 
 		self.kept.posed_opaque.sort_unstable();
@@ -1093,7 +1146,9 @@ impl FrameScratch {
 						.map(|offset| (offset / size_of::<SkinVertex>() as u64) as u32),
 					morphs: item.morphs,
 				};
-				let group = self.kept.group(NONE, batch, item.index_count, item.asset);
+				let group = self
+					.kept
+					.group(NONE, batch, item.index_count, item.asset, false);
 				groups.push((id, group));
 			}
 		}
@@ -1168,11 +1223,10 @@ impl FrameScratch {
 				record_dirty_run(&mut dirty_runs, at);
 			}
 
-			if open == Some(group)
+			if open == Some((group, view_mask))
 				&& let Some(last) = self.draws.last_mut()
 			{
 				last.instances.end += 1;
-				last.view_mask |= view_mask;
 				last.outlined |= outlined;
 				continue;
 			}
@@ -1181,7 +1235,7 @@ impl FrameScratch {
 			let mut draw = kind.draw(instance, view_mask);
 			draw.outlined = outlined;
 			self.draws.push(draw);
-			open = (!kind.batch.variant.blend).then_some(group);
+			open = (!kind.batch.variant.blend).then_some((group, view_mask));
 		}
 
 		self.items = items;
@@ -1677,7 +1731,15 @@ pub(super) mod tests {
 		let (scratch, world) = (&mut renderer.scratch, &mut renderer.world);
 		let casts = &renderer.shadow_plan.volumes;
 
-		if scratch.build(world, &renderer.shared, &renderer.gpu, &views, casts, None) {
+		if scratch.build(
+			world,
+			&renderer.shared,
+			&renderer.gpu,
+			&views,
+			casts,
+			None,
+			0.0,
+		) {
 			let maps = renderer.shadow_plan.maps();
 			scratch.batch(&mut renderer.instances, maps, &renderer.gpu);
 		}
@@ -1989,7 +2051,15 @@ pub(super) mod tests {
 			let (scratch, world) = (&mut renderer.scratch, &mut renderer.world);
 			let casts = CasterVolumes::default();
 			scratch
-				.build(world, &renderer.shared, &renderer.gpu, &views, &casts, None)
+				.build(
+					world,
+					&renderer.shared,
+					&renderer.gpu,
+					&views,
+					&casts,
+					None,
+					0.0,
+				)
 				.then(|| scratch.draw_kept())
 		};
 		assert_eq!(frame(&mut renderer, vec![]), Some(0..2), "all in view");

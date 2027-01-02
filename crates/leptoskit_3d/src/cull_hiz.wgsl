@@ -64,24 +64,29 @@ fn hiz_occluded(center: vec3<f32>, radius: f32) -> bool {
 	if (cull.counts.y == 0u || cull.counts.z == 0u) {
 		return false;
 	}
-	// Project conservative AABB corners of the bounding sphere into NDC.
+	// Project conservative AABB corners incrementally (1 mat4 mul + 3 basis offsets
+	// instead of 8 full mat4 * vec4 multiplies).
+	let base = cull.view_projection * vec4<f32>(center - vec3<f32>(radius), 1.0);
+	let dx = cull.view_projection[0] * (2.0 * radius);
+	let dy = cull.view_projection[1] * (2.0 * radius);
+	let dz = cull.view_projection[2] * (2.0 * radius);
 	var min_uv = vec2<f32>(1.0, 1.0);
 	var max_uv = vec2<f32>(0.0, 0.0);
 	var min_depth = 1.0;
 	for (var corner = 0u; corner < 8u; corner += 1u) {
-		let sx = select(-radius, radius, (corner & 1u) != 0u);
-		let sy = select(-radius, radius, (corner & 2u) != 0u);
-		let sz = select(-radius, radius, (corner & 4u) != 0u);
-		let clip = cull.view_projection * vec4<f32>(center + vec3<f32>(sx, sy, sz), 1.0);
+		let clip = base
+			+ select(vec4<f32>(0.0), dx, (corner & 1u) != 0u)
+			+ select(vec4<f32>(0.0), dy, (corner & 2u) != 0u)
+			+ select(vec4<f32>(0.0), dz, (corner & 4u) != 0u);
 		if (clip.w <= 1.0e-4) {
 			// Straddles near plane -> conservatively visible.
 			return false;
 		}
-		let ndc = clip.xyz / clip.w;
-		let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+		let inv_w = 1.0 / clip.w;
+		let uv = vec2<f32>(clip.x * inv_w * 0.5 + 0.5, 0.5 - clip.y * inv_w * 0.5);
 		min_uv = min(min_uv, uv);
 		max_uv = max(max_uv, uv);
-		min_depth = min(min_depth, ndc.z);
+		min_depth = min(min_depth, clip.z * inv_w);
 	}
 	min_uv = clamp(min_uv, vec2<f32>(0.0), vec2<f32>(1.0));
 	max_uv = clamp(max_uv, vec2<f32>(0.0), vec2<f32>(1.0));

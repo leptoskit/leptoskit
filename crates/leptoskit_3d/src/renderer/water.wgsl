@@ -271,22 +271,55 @@ fn scene_reflection(point:vec3f,r:vec3f) -> vec4f {
     let dims=vec2f(textureDimensions(scene));
     var stride=0.052;
     var distance=0.04;
-    for(var i=0u; i<17u; i++){
+    var prev_dist=0.0;
+    for(var i=0u; i<26u; i++){
         let probe=point+r*distance;
         let clip=p.projection*vec4f(probe,1.);
         let uv=project(clip);
         if clip.w<=0. || any(abs(uv-0.5)>=vec2f(0.5)) {break;}
         let z=textureLoad(depths,vec2i(uv*dims),0);
-        if z<clip.z/clip.w {
-            let hit=position(uv,z);
-            if hit.y>p.eye.w && length(probe-hit)<stride*1.65 {
-                let edge=min(uv,1.-uv);
+        if z<1. && z<clip.z/clip.w {
+            // Refine the crossing with two bisection steps so distant banks
+            // hit accurately without thickening thin foreground silhouettes.
+            var lo=prev_dist;
+            var hi=distance;
+            var best_uv=uv;
+            var best_z=z;
+            var best_probe=probe;
+            for(var step=0u; step<2u; step++){
+                let mid=0.5*(lo+hi);
+                let mp=point+r*mid;
+                let mc=p.projection*vec4f(mp,1.);
+                let muv=project(mc);
+                if mc.w>0. && all(abs(muv-0.5)<vec2f(0.5)) {
+                    let mz=textureLoad(depths,vec2i(muv*dims),0);
+                    if mz<1. && mz<mc.z/mc.w {
+                        hi=mid;
+                        best_uv=muv;
+                        best_z=mz;
+                        best_probe=mp;
+                    } else {
+                        lo=mid;
+                    }
+                } else {
+                    lo=mid;
+                }
+            }
+            let hit=position(best_uv,best_z);
+            if hit.y>p.eye.w && length(best_probe-hit)<stride*1.65 {
+                let edge=min(best_uv,1.-best_uv);
                 let confidence=smoothstep(0.,0.07,min(edge.x,edge.y));
-                return vec4f(textureSampleLevel(scene,linear,uv,0.).rgb*confidence,confidence);
+                let sample=textureSampleLevel(scene,linear,best_uv,0.).rgb;
+                // Undo the hit pixel's own atmospheric leg rather than the water
+                // point's, preventing channel clipping on near-bank edges.
+                let hit_air=any_air_before(hit,best_uv*dims);
+                let un_aired=max(sample-hit_air.rgb,vec3f(0.))/max(hit_air.a,0.02);
+                return vec4f(un_aired*confidence,confidence);
             }
         }
+        prev_dist=distance;
         distance+=stride;
-        stride*=1.29;
+        stride*=1.28;
     }
     return vec4f(0.);
 }
@@ -467,7 +500,7 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
     } else {
         live=scene_reflection(point,r);
     }
-    let through=max(live.rgb-air.rgb*live.a,vec3f(0.))*undo;
+    let through=select(live.rgb,max(live.rgb-air.rgb*live.a,vec3f(0.))*undo,planar);
     let mirror_light=through+sky_light*(1.-live.a);
     let complete=complete_reflection(point,tilted,sky_light,vec4f(mirror_light,live.a));
     let reflected=complete.rgb;

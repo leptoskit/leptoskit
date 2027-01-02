@@ -188,6 +188,10 @@ impl Within {
 pub(crate) struct CasterVolumes {
 	/// How many maps there are.
 	maps: usize,
+	/// World-space texel size for each sun cascade (used to skip sub-texel specks
+	/// in coarse outer cascades without affecting geometric `holding` queries).
+	cascade_count: usize,
+	cascade_texels: [f32; MAX_CASCADES],
 	/// The volumes, each with the map it is for. A map can have several.
 	volumes: Vec<(usize, CasterVolume)>,
 }
@@ -195,7 +199,35 @@ pub(crate) struct CasterVolumes {
 impl CasterVolumes {
 	pub fn clear(&mut self) {
 		self.maps = 0;
+		self.cascade_count = 0;
+		self.cascade_texels = [0.0; MAX_CASCADES];
 		self.volumes.clear();
+	}
+
+	/// Records the sun cascades' world-space texel sizes for sub-texel culling.
+	pub fn set_cascade_texels(&mut self, count: usize, texels: [f32; MAX_CASCADES]) {
+		self.cascade_count = count.min(MAX_CASCADES);
+		self.cascade_texels = texels;
+	}
+
+	/// One bit per map where `bounds` spans at least one shadow texel in its
+	/// largest dimension (spot maps are always kept). Sub-texel specks in coarse
+	/// outer cascades cannot reliably cover a texel center and only add aliasing.
+	pub fn large_enough(&self, bounds: &Aabb) -> u32 {
+		if bounds.is_empty() {
+			return 0;
+		}
+
+		let extent = (bounds.max - bounds.min).max_element();
+		let mut keep = self.all();
+
+		for (index, &texel) in self.cascade_texels[..self.cascade_count].iter().enumerate() {
+			if texel > 0.0 && extent < texel {
+				keep &= !(1 << index);
+			}
+		}
+
+		keep
 	}
 
 	/// Adds the next map, for nothing yet.
@@ -223,6 +255,8 @@ impl CasterVolumes {
 	/// Becomes what `other` is, in the room it has.
 	pub fn copy_from(&mut self, other: &Self) {
 		self.maps = other.maps;
+		self.cascade_count = other.cascade_count;
+		self.cascade_texels = other.cascade_texels;
 		self.volumes.clone_from(&other.volumes);
 	}
 
@@ -321,6 +355,9 @@ pub(crate) struct Caster {
 	pub asset: usize,
 	/// The material whose alpha cuts it out, or `None` where it is solid.
 	pub cutout: Option<usize>,
+	/// Face culling mode index for solid casters (`0`: none, `1`: back, `2`: front).
+	/// Closed single-sided solid meshes cull their back faces to halve raster work.
+	pub hidden: u8,
 	/// Whether its shadow is as thin as its alpha says, which a pattern does that
 	/// differs between frames.
 	pub by_alpha: bool,
@@ -350,6 +387,7 @@ impl Caster {
 			maps,
 			asset,
 			cutout,
+			hidden: 0,
 			by_alpha: false,
 			first_index: primitive.first_index,
 			index_count: primitive.index_count,
@@ -375,6 +413,7 @@ impl Caster {
 		let key = |caster: &Self| {
 			(
 				caster.cutout.is_some(),
+				caster.hidden,
 				caster.skin_offset.is_some(),
 				caster.asset,
 				caster.cutout,
@@ -414,7 +453,7 @@ impl Mark {
 			caster.vertex_offset,
 			u64::from(caster.first_index) << 32 | u64::from(caster.index_count),
 			id,
-			caster.morphs as u64,
+			(caster.morphs as u64) | (u64::from(caster.hidden) << 8),
 		];
 		let mut bytes = [0; size_of::<CasterRecord>() + size_of::<[u64; 6]>()];
 		let (record, rest) = bytes.split_at_mut(size_of::<CasterRecord>());
@@ -469,8 +508,8 @@ pub(crate) struct CasterDraw {
 /// The pipelines that draw casters into a depth map.
 #[derive(Clone, Debug)]
 pub(crate) struct CasterPipelines {
-	/// Without a fragment stage: static, then skinned.
-	pub solid: [wgpu::RenderPipeline; 2],
+	/// Without a fragment stage: `[hidden_side][static_packed_12b, skinned_packed_12b, deformed_48b]`.
+	pub solid: [[wgpu::RenderPipeline; 3]; 3],
 	/// With one that drops what the material cuts out: static, then skinned.
 	pub cutout: [wgpu::RenderPipeline; 2],
 }
@@ -717,13 +756,29 @@ impl FrameCasters<'_> {
 		self.lists.iter().all(|list| list.draws(map).is_empty())
 	}
 
+	/// Whether `lists[list_index]` has any draws for `map`.
+	pub fn has_list(&self, list_index: usize, map: usize) -> bool {
+		!self.lists[list_index].draws(map).is_empty()
+	}
+
 	/// Draws what casts into `map`. Group 0 is the map's own and is bound
 	/// already.
 	pub fn draw(&self, map: usize, pass: &mut wgpu::RenderPass<'_>, pipelines: &CasterPipelines) {
-		for (list_index, list) in self.lists.into_iter().enumerate() {
-			let deformed = (list_index == 0).then_some(self.deformed).flatten();
-			self.draw_list(list, map, pass, pipelines, deformed);
+		for list_index in 0..self.lists.len() {
+			self.draw_only(list_index, map, pass, pipelines);
 		}
+	}
+
+	/// Draws only `lists[list_index]` into `map`.
+	pub fn draw_only(
+		&self,
+		list_index: usize,
+		map: usize,
+		pass: &mut wgpu::RenderPass<'_>,
+		pipelines: &CasterPipelines,
+	) {
+		let deformed = (list_index == 0).then_some(self.deformed).flatten();
+		self.draw_list(self.lists[list_index], map, pass, pipelines, deformed);
 	}
 
 	/// Draws what of `list` casts into `map`, and binds only what differs from
@@ -775,16 +830,18 @@ impl FrameCasters<'_> {
 /// Tracks redundant GPU state bindings across draws in one shadow map pass.
 #[derive(Default)]
 struct CasterBindState {
-	pipe: Option<(bool, bool)>,
+	pipe: Option<(bool, u8, u8)>,
 	morphs: Option<(usize, MorphSource)>,
 	asset: Option<usize>,
 	cutout: Option<(usize, usize)>,
-	vb0: Option<(usize, u64)>,
+	vb0: Option<(usize, u64, bool)>,
 	vb1_deformed: Option<bool>,
 	skin: Option<(usize, u64)>,
 }
 
 impl CasterBindState {
+	/// Binds pipeline, morph bind group, index buffer, and cutout material only
+	/// when they differ from the previous caster draw in this shadow map pass.
 	fn bind_common(
 		&mut self,
 		pass: &mut wgpu::RenderPass<'_>,
@@ -794,18 +851,10 @@ impl CasterBindState {
 		morph_sums: &wgpu::BindGroup,
 		use_deformed: bool,
 	) {
-		let pipe_key = (
-			caster.cutout.is_some(),
-			caster.skin_offset.is_some() && !use_deformed,
-		);
+		let pipe_key = caster_pipeline_key(caster, use_deformed);
 
 		if self.pipe != Some(pipe_key) {
-			let set = if pipe_key.0 {
-				&pipelines.cutout
-			} else {
-				&pipelines.solid
-			};
-			pass.set_pipeline(&set[usize::from(pipe_key.1)]);
+			pass.set_pipeline(caster_pipeline_for(pipelines, pipe_key));
 			self.pipe = Some(pipe_key);
 		}
 
@@ -839,9 +888,9 @@ impl CasterBindState {
 			self.vb1_deformed = Some(true);
 		}
 
-		if self.vb0 != Some((usize::MAX, 0)) {
+		if self.vb0 != Some((usize::MAX, 0, true)) {
 			pass.set_vertex_buffer(0, frame.cur_buf.slice(..));
-			self.vb0 = Some((usize::MAX, 0));
+			self.vb0 = Some((usize::MAX, 0, true));
 		}
 
 		let indices = caster.first_index..caster.first_index + caster.index_count;
@@ -859,14 +908,19 @@ impl CasterBindState {
 		instances: &wgpu::Buffer,
 		range: Range<u32>,
 	) {
+		let is_cutout = caster.cutout.is_some();
+
 		if self.vb1_deformed != Some(false) {
 			pass.set_vertex_buffer(1, instances.slice(..));
 			self.vb1_deformed = Some(false);
 		}
 
-		if self.vb0 != Some((caster.asset, caster.vertex_offset)) {
-			pass.set_vertex_buffer(0, asset.vertices.slice(caster.vertex_offset..));
-			self.vb0 = Some((caster.asset, caster.vertex_offset));
+		if self.vb0 != Some((caster.asset, caster.vertex_offset, is_cutout)) {
+			pass.set_vertex_buffer(
+				0,
+				caster_vertex_slice(asset, caster.vertex_offset, is_cutout),
+			);
+			self.vb0 = Some((caster.asset, caster.vertex_offset, is_cutout));
 		}
 
 		if let (Some(offset), Some(skin)) = (caster.skin_offset, &asset.skin)
@@ -884,6 +938,44 @@ impl CasterBindState {
 	}
 }
 
+/// Computes `(is_cutout, hidden_side, variant)` for selecting a caster pipeline.
+fn caster_pipeline_key(caster: &Caster, use_deformed: bool) -> (bool, u8, u8) {
+	let is_cutout = caster.cutout.is_some();
+	let hidden = if is_cutout { 0 } else { caster.hidden };
+	let variant = match (is_cutout, use_deformed) {
+		(false, true) => 2,
+		(true, true) => 0,
+		(_, false) => u8::from(caster.skin_offset.is_some()),
+	};
+	(is_cutout, hidden, variant)
+}
+
+/// Resolves the shadow-map render pipeline for `pipe_key`.
+fn caster_pipeline_for(
+	pipelines: &CasterPipelines,
+	(is_cutout, hidden, variant): (bool, u8, u8),
+) -> &wgpu::RenderPipeline {
+	if is_cutout {
+		&pipelines.cutout[usize::from(variant)]
+	} else {
+		&pipelines.solid[usize::from(hidden)][usize::from(variant)]
+	}
+}
+
+/// Returns the vertex buffer slice for a regular shadow caster (48 B for cutouts,
+/// packed 12 B position-only for solid casters).
+fn caster_vertex_slice(asset: &GpuAsset, offset: u64, is_cutout: bool) -> wgpu::BufferSlice<'_> {
+	const POSITION_STRIDE_RATIO: u64 = 4;
+	const _: () =
+		assert!(size_of::<Vertex>() == POSITION_STRIDE_RATIO as usize * size_of::<[f32; 3]>());
+
+	if is_cutout {
+		asset.vertices.slice(offset..)
+	} else {
+		asset.positions.slice(offset / POSITION_STRIDE_RATIO..)
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -893,6 +985,7 @@ mod tests {
 			maps,
 			asset: 0,
 			cutout: None,
+			hidden: 0,
 			first_index,
 			index_count: 30,
 			vertex_count: 30,

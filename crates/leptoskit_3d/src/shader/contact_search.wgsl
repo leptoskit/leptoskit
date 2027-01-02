@@ -341,14 +341,19 @@ fn fs_even(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 	let at_2 = (texel + vec2<f32>(0.0, 2.0)) / size;
 	let at_3 = (texel + 2.0) / size;
 	let seen_0 = textureGather(0, looks, nearest, at_0);
+	let far_0 = abs(seen_0);
+	let distance = far_0.y;
+	// Sky / out-of-range pixels have no surface to filter or temporally reproject;
+	// skip the remaining 15 textureGathers and 4x4 bilateral math immediately.
+	if (distance >= FURTHEST) {
+		return vec4<f32>(FURTHEST, 1.0, 1.0, 1.5);
+	}
 	let seen_1 = textureGather(0, looks, nearest, at_1);
 	let seen_2 = textureGather(0, looks, nearest, at_2);
 	let seen_3 = textureGather(0, looks, nearest, at_3);
-	let far_0 = abs(seen_0);
 	let far_1 = abs(seen_1);
 	let far_2 = abs(seen_2);
 	let far_3 = abs(seen_3);
-	let distance = far_0.y;
 	let slope = vec2<f32>(
 		smaller(far_1.x - distance, distance - far_0.x),
 		smaller(far_2.z - distance, distance - far_0.z),

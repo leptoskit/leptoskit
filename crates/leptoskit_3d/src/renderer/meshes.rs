@@ -51,13 +51,13 @@ impl Renderer {
 		let appears = !capture && self.awaited.drain(..).any(|variant| pipelines.has(variant));
 
 		for (draw_idx, draw) in self.scratch.draws.iter().enumerate() {
-			let variant = self.effective_draw_variant(draw_idx, draw.variant);
+			let variant = self.effective_draw_variant(pipelines, draw_idx, draw);
 
 			if pipelines.has(variant) {
 				continue;
 			}
 
-			if goes_on {
+			if goes_on && !pipelines.has_compact_sibling(variant) {
 				waiting += draw.instances.len() as u32;
 				start_pending_variant(
 					&self.gpu,
@@ -75,30 +75,54 @@ impl Renderer {
 		}
 
 		self.prewarm_mesh_pipelines(pipelines, capture);
-
-		if !capture {
-			self.waiting = waiting;
-		}
-
+		self.record_waiting(capture, pipelines.is_reflection(), waiting);
 		appears
 	}
 
+	/// Tracks pending mesh instances for this frame, accumulating reflection
+	/// companion waits on top of the main pass count.
+	fn record_waiting(&mut self, capture: bool, is_reflection: bool, waiting: u32) {
+		if capture {
+			return;
+		}
+
+		if is_reflection {
+			self.waiting += waiting;
+		} else {
+			self.waiting = waiting;
+		}
+	}
+
 	/// Resolves the pipeline variant needed for `draw_idx`, switching compute-skinned
-	/// draws onto their matching non-skinned static variant.
-	fn effective_draw_variant(&self, draw_idx: usize, variant: Variant) -> Variant {
+	/// draws onto their matching non-skinned static variant and promoting plain
+	/// normal-mapped draws to `Compact` inside quarter-height planar water reflections.
+	fn effective_draw_variant(
+		&self,
+		pipelines: &Pipelines,
+		draw_idx: usize,
+		draw: &super::Draw,
+	) -> Variant {
 		let deformed = self
 			.frame_skinner
 			.as_ref()
 			.is_some_and(|skinner| skinner.is_draw_deformed(draw_idx));
-
-		if deformed {
+		let mut variant = if deformed {
 			Variant {
 				skinned: false,
-				..variant
+				..draw.variant
 			}
 		} else {
-			variant
+			draw.variant
+		};
+
+		if pipelines.is_reflection()
+			&& variant.varyings == crate::gpu::Varyings::CompactNormal
+			&& !self.scratch.assets[draw.asset].materials[draw.material].needs_aniso
+		{
+			variant.varyings = crate::gpu::Varyings::Compact;
 		}
+
+		variant
 	}
 
 	fn prewarm_mesh_pipelines(&self, pipelines: &Arc<Pipelines>, capture: bool) {

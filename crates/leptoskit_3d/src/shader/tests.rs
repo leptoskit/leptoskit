@@ -31,6 +31,7 @@ use super::MeshShader;
 use super::Module;
 use super::SurfaceKind;
 use super::join;
+use crate::gpu::Coverage;
 use crate::gpu::MeshClass;
 use crate::gpu::Variant;
 use crate::renderer::GLOBALS_STRIDE;
@@ -303,13 +304,13 @@ fn shaders_translate_for_every_backend() {
 /// what its pipelines tell that.
 fn each_set(shader: MeshShader) -> impl Iterator<Item = (String, String, PipelineConstants)> {
 	let sets = MeshClass::ALL.into_iter().flat_map(|class| {
-		[false, true].map(|covers_samples| Variant {
-			covers_samples,
+		[Coverage::Solid, Coverage::Covered].map(|coverage| Variant {
+			coverage,
 			..Variant::simplest(class)
 		})
 	});
 	// Ground is never cut out.
-	let sets = sets.filter(|set| !(set.class.is_ground() && set.covers_samples));
+	let sets = sets.filter(|set| !(set.class.is_ground() && set.coverage == Coverage::Covered));
 
 	sets.map(move |set| {
 		let surface = if set.class.is_ground() {
@@ -526,7 +527,7 @@ fn only_what_is_drawn_twice_has_exact_positions() {
 	for variant in MeshShader::ALL {
 		for surface in SurfaceKind::ALL {
 			let source = variant.source(surface);
-			let exact = usize::from(variant == MeshShader::Contact);
+			let exact = if variant == MeshShader::Contact { 4 } else { 0 };
 			assert_eq!(source.matches("@invariant").count(), exact, "{variant:?}");
 		}
 	}
@@ -850,21 +851,21 @@ fn inner_line_is_only_called_when_facing_is_enabled() {
 		.iter()
 		.find(|(_, func)| func.name.as_deref() == Some("inner_line"))
 		.expect("the mesh shader defines inner_line");
-	let (_, mesh_fragment) = module
+	let (_, shade_mesh) = module
 		.functions
 		.iter()
-		.find(|(_, func)| func.name.as_deref() == Some("mesh_fragment"))
-		.expect("the mesh shader defines mesh_fragment");
+		.find(|(_, func)| func.name.as_deref() == Some("shade_mesh"))
+		.expect("the mesh shader defines shade_mesh");
 
-	let call = innermost_if_around_call(&mesh_fragment.body, inner_line, None)
-		.expect("mesh_fragment calls inner_line");
+	let call = innermost_if_around_call(&shade_mesh.body, inner_line, None)
+		.expect("shade_mesh calls inner_line");
 	let condition = call
 		.condition
 		.expect("inner_line call must be guarded by an if");
 
 	assert!(
 		matches!(
-			mesh_fragment.expressions[condition],
+			shade_mesh.expressions[condition],
 			Expression::Binary {
 				op: BinaryOperator::Greater,
 				..
@@ -874,7 +875,7 @@ fn inner_line_is_only_called_when_facing_is_enabled() {
 	);
 
 	if let Some(result) = call.result {
-		let discarded_by_select = mesh_fragment.expressions.iter().any(|(_, expr)| {
+		let discarded_by_select = shade_mesh.expressions.iter().any(|(_, expr)| {
 			matches!(
 				*expr,
 				Expression::Select { accept, reject, .. } if accept == result || reject == result
@@ -885,5 +886,50 @@ fn inner_line_is_only_called_when_facing_is_enabled() {
 			"inner_line result is fed into eager select(), wasting 3D noise and fwidth when \
 			 facing == 0"
 		);
+	}
+}
+
+/// Ensures `fs_mesh_solid` contains zero `discard` statements anywhere in its
+/// static call graph so Apple Silicon TBDR hardware HSR and Early-Z stay active.
+#[test]
+fn solid_mesh_fragment_has_no_discard_in_msl() {
+	fn has_discard(module: &naga::Module, block: &Block) -> bool {
+		block.iter().any(|stmt| match stmt {
+			Statement::Kill => true,
+			Statement::Call { function, .. } => {
+				has_discard(module, &module.functions[*function].body)
+			}
+			Statement::Block(inner) => has_discard(module, inner),
+			Statement::If { accept, reject, .. } => {
+				has_discard(module, accept) || has_discard(module, reject)
+			}
+			Statement::Switch { cases, .. } => cases.iter().any(|c| has_discard(module, &c.body)),
+			Statement::Loop {
+				body, continuing, ..
+			} => has_discard(module, body) || has_discard(module, continuing),
+			_ => false,
+		})
+	}
+
+	for shader in MeshShader::ALL {
+		for surface in SurfaceKind::ALL {
+			let (module, _) = compile_for(shader, surface);
+			for name in [
+				"fs_mesh_solid",
+				"fs_mesh_solid_slim",
+				"fs_mesh_solid_compact",
+				"fs_mesh_solid_compact_normal",
+			] {
+				let entry = module
+					.entry_points
+					.iter()
+					.find(|e| e.name == name)
+					.expect("solid fragment entry point");
+				assert!(
+					!has_discard(&module, &entry.function.body),
+					"{shader:?} ({surface:?}) {name} must not contain discard"
+				);
+			}
+		}
 	}
 }

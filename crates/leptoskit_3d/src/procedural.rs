@@ -283,6 +283,30 @@ impl Asset {
 		indices: &[u32],
 		material: ProceduralMaterial,
 	) -> Self {
+		// Arbitrary caller geometry (planes, heightfields, cards) may be open.
+		Self::from_mesh_data_with_edges(name, positions, normals, uvs, indices, material, true)
+	}
+
+	fn from_mesh_data_closed(
+		name: impl Into<String>,
+		positions: &[Vec3],
+		normals: &[Vec3],
+		uvs: &[Vec2],
+		indices: &[u32],
+		material: ProceduralMaterial,
+	) -> Self {
+		Self::from_mesh_data_with_edges(name, positions, normals, uvs, indices, material, false)
+	}
+
+	fn from_mesh_data_with_edges(
+		name: impl Into<String>,
+		positions: &[Vec3],
+		normals: &[Vec3],
+		uvs: &[Vec2],
+		indices: &[u32],
+		material: ProceduralMaterial,
+		has_open_edges: bool,
+	) -> Self {
 		let count = positions.len().min(normals.len()).min(uvs.len());
 		let tangents = generate_tangents(
 			&positions[..count],
@@ -328,7 +352,7 @@ impl Asset {
 			skin_base: None,
 			morph: None,
 			slopes: None,
-			has_open_edges: false,
+			has_open_edges,
 			bvh,
 		};
 		Self {
@@ -408,7 +432,7 @@ impl Asset {
 			}
 		}
 
-		Self::from_mesh_data("sphere", &positions, &normals, &uvs, &indices, material)
+		Self::from_mesh_data_closed("sphere", &positions, &normals, &uvs, &indices, material)
 	}
 
 	/// Generates an axis-aligned box with full dimensions `extents = [width, height, depth]`.
@@ -494,7 +518,7 @@ impl Asset {
 			indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 		}
 
-		Self::from_mesh_data("box", &positions, &normals, &uvs, &indices, material)
+		Self::from_mesh_data_closed("box", &positions, &normals, &uvs, &indices, material)
 	}
 
 	/// Generates a subdivided horizontal plane in the XZ plane facing `+Y`.
@@ -625,7 +649,7 @@ impl Asset {
 			}
 		}
 
-		Self::from_mesh_data("cylinder", &positions, &normals, &uvs, &indices, material)
+		Self::from_mesh_data_closed("cylinder", &positions, &normals, &uvs, &indices, material)
 	}
 
 	/// Generates a Y-axis capsule (`total_height = 2 * (half_height + radius)`).
@@ -684,7 +708,7 @@ impl Asset {
 			}
 		}
 
-		Self::from_mesh_data("capsule", &positions, &normals, &uvs, &indices, material)
+		Self::from_mesh_data_closed("capsule", &positions, &normals, &uvs, &indices, material)
 	}
 
 	/// Generates a torus in the XZ plane with `major_radius` and tube `minor_radius`.

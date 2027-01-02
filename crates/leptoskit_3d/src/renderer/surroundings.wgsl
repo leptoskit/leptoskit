@@ -28,7 +28,7 @@ fn complete_reflection(point:vec3f, ray:vec3f, sky_light:vec3f, live:vec4f) -> v
     let uv=clamp(vec2f(0.5+0.5*across,1.-elevation*1.22474487),vec2f(edge),vec2f(1.-edge));
     let bank=textureSampleLevel(surroundings,linear,vec2f((face+uv.x)*0.25,uv.y),0.);
     // At the cylinder wall the projected bank would collapse onto a line.
-    let inside=smoothstep(0.,0.52,-c/(cylinder.w*cylinder.w));
+    let inside=smoothstep(0.,0.22,-c/(cylinder.w*cylinder.w));
     let weight=inside*gap*(1.-smoothstep(0.5,0.57735027,angle));
     // The stored light includes the camera exposure at capture. Coverage
     // is geometric and stays unchanged when the aperture changes.

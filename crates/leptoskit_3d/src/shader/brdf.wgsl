@@ -15,7 +15,9 @@ struct Reflectance {
 
 // Schlick's fit of how reflections grow towards a glancing angle.
 fn fresnel_schlick(specular: vec3<f32>, edge: f32, cosine: f32) -> vec3<f32> {
-	return specular + (edge - specular) * pow(1.0 - cosine, 5.0);
+	let f = 1.0 - cosine;
+	let f2 = f * f;
+	return specular + (edge - specular) * (f2 * f2 * f);
 }
 
 // Karis's fit of the split-sum environment BRDF, for mobile.
@@ -65,6 +67,9 @@ fn reflection_occlusion(
 	// Smooth normals face away from the viewer at a model's outline. That is
 	// no bump, so it does not count.
 	let above = clamp(1.0 + dot(r, geo_n) - min(dot(v, geo_n), 0.0), 0.0, 1.0);
+	if (ao >= 1.0) {
+		return above * above;
+	}
 	let alpha = roughness * roughness;
 	// No narrower than 0.25 radians: what covers a surface has no edge so sharp.
 	let lobe_cos = min(exp2(-3.321928 * alpha * alpha), 0.9689124);
@@ -73,7 +78,7 @@ fn reflection_occlusion(
 	let gap = vec2<f32>(fast_acos(gap_cos), gap_cos);
 	let apart = fast_acos(n_dot_v);
 	let seen = shared_cone(gap, lobe, apart) / shared_cone(vec2<f32>(0.5 * PI, 0.0), lobe, apart);
-	return select(seen, 1.0, ao >= 1.0) * above * above;
+	return seen * above * above;
 }
 
 // What of a reflection gets past a surface's own hollows and what is close, for contact

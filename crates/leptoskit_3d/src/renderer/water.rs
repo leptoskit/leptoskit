@@ -769,27 +769,18 @@ impl ScenePass for Water {
 
 		// A blank mirror pixel must stay transparent. An opaque sky there
 		// would hide the banks and put a second sun in the reflection.
+		// Reflections never apply screen-space contact shadows (`contact.wgsl`
+		// checks `camera == contact.eye`), so use non-contact pipelines and
+		// skip the redundant `reflection_depth_first` prepass completely.
 		let reflected = FramePass {
+			pipelines: frame.reflection_pipelines.unwrap_or(frame.pipelines),
+			depth_first: None,
 			sky: None,
 			background: None,
 			marks: None,
 			clear: wgpu::Color::TRANSPARENT,
 			..*frame
 		};
-
-		if let (Some(depth_first), true) = (frame.depth_first, frame.views.len() > 1) {
-			depth_first.record(
-				encoder,
-				&reflected,
-				1,
-				instances,
-				morphs,
-				&targets.reflection.attachments.depth,
-				profiler
-					.as_deref_mut()
-					.and_then(|p| p.render_pass_timestamps("reflection_depth_first")),
-			);
-		}
 
 		for (index, name, pass) in [
 			(0, "scene_main", &targets.scene),

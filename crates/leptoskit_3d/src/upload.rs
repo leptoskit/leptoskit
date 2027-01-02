@@ -52,6 +52,19 @@ pub(crate) struct InstanceRecord {
 	pub ink: [f32; 4],
 }
 
+impl InstanceRecord {
+	/// Whether this instance uses default white tint, no emissive/rim overrides,
+	/// no additive/wetness flags, and no surface-following morph normals, so it
+	/// can use the minimal 52-byte `CompactVaryings` vertex/fragment path.
+	#[inline]
+	pub fn is_plain(&self) -> bool {
+		self.tint == [1.0, 1.0, 1.0, 1.0]
+			&& self.emissive[3] < 0.0
+			&& self.rim[3] <= 0.0
+			&& self.params[3].trailing_zeros() >= 10
+	}
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct MaterialUniform {
@@ -243,8 +256,28 @@ pub(crate) struct GpuMaterial {
 	pub bind_group: wgpu::BindGroup,
 	/// Whether its texture cuts parts of it out.
 	pub masked: bool,
+	/// Whether the material uses tangent-frame anisotropy (must keep tangents even
+	/// in planar reflections).
+	pub needs_aniso: bool,
+	/// Narrowest varying layout supported by this material's texture slots when
+	/// vertex colours and per-instance parameters are default.
+	varyings_base: crate::gpu::Varyings,
 	/// What it binds instead to draw as ground, if it is that.
 	pub ground: Option<wgpu::BindGroup>,
+}
+
+impl GpuMaterial {
+	/// Chooses the narrowest varying layout sufficient for this material given
+	/// whether the primitive has uniform white vertex colours and default
+	/// instance parameters.
+	#[inline]
+	pub fn varyings(&self, plain_colors: bool, plain_instance: bool) -> crate::gpu::Varyings {
+		if plain_colors && plain_instance {
+			self.varyings_base
+		} else {
+			crate::gpu::Varyings::Full
+		}
+	}
 }
 
 /// What the materials of one [`Ground`] bind alike.
@@ -317,6 +350,15 @@ pub(crate) struct GpuAsset {
 	/// Its own, among all there ever were. An address is soon taken again.
 	pub id: u64,
 	pub vertices: wgpu::Buffer,
+	/// Packed 12-byte `[f32; 3]` position-only vertex stream (4x denser than
+	/// `vertices`) for solid shadow-map and depth-first passes.
+	pub positions: wgpu::Buffer,
+	/// Whether every vertex in `vertices` has opaque white vertex colour `[255; 4]`.
+	pub plain_colors: bool,
+	/// Per-primitive `(base_vertex, vertex_count)` plain-colour lookup, populated
+	/// only when `plain_colors` is false so mixed glTF bundles still keep compact
+	/// varyings on their white-colour primitives.
+	primitive_plain_colors: std::collections::HashMap<(u32, u32), bool>,
 	/// Each vertex's [`InkVertex`](crate::asset::InkVertex), read only by
 	/// the outline pipelines.
 	pub ink: wgpu::Buffer,
@@ -341,6 +383,20 @@ pub(crate) struct GpuAsset {
 	pub textures: Vec<Arc<Texture>>,
 	/// How many of its images this GPU cannot read.
 	pub unreadable_textures: u32,
+}
+
+impl GpuAsset {
+	/// Whether every vertex in the primitive at `(base_vertex, vertex_count)` has
+	/// opaque white vertex colour `[255; 4]`.
+	#[inline]
+	pub fn primitive_plain_colors(&self, base_vertex: u32, vertex_count: u32) -> bool {
+		self.plain_colors
+			|| self
+				.primitive_plain_colors
+				.get(&(base_vertex, vertex_count))
+				.copied()
+				.unwrap_or(false)
+	}
 }
 
 /// Makes each of `texels` what a morph target does to the position and to the normal
@@ -509,10 +565,19 @@ impl GpuAsset {
 		};
 
 		let arrays = asset.whole();
+		let (plain_colors, primitive_plain_colors) =
+			collect_primitive_plain_colors(asset, &arrays.vertices);
+
 		let vertices = buffer(
 			"leptoskit_3d vertices",
 			bytemuck::cast_slice(&arrays.vertices),
 			vertex_usage,
+		);
+		let raw_positions: Vec<[f32; 3]> = arrays.vertices.iter().map(|v| v.position).collect();
+		let positions = buffer(
+			"leptoskit_3d positions",
+			bytemuck::cast_slice(&raw_positions),
+			wgpu::BufferUsages::VERTEX,
 		);
 		let ink = buffer(
 			"leptoskit_3d ink",
@@ -773,8 +838,12 @@ impl GpuAsset {
 				binding: 7,
 				resource: wgpu::BindingResource::TextureView(spread),
 			});
+
+			let (needs_aniso, varyings_base) = material_varyings_base(material, mask);
 			materials.push(GpuMaterial {
 				masked: matches!(material.alpha, AlphaMode::Mask(_)),
+				needs_aniso,
+				varyings_base,
 				bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
 					label: Some("leptoskit_3d material"),
 					layout: &shared.material_layout,
@@ -797,6 +866,9 @@ impl GpuAsset {
 		Self {
 			id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
 			vertices,
+			positions,
+			plain_colors,
+			primitive_plain_colors,
 			ink,
 			knockout,
 			skin,
@@ -810,6 +882,51 @@ impl GpuAsset {
 			textures,
 		}
 	}
+}
+
+/// Determines whether all vertices in `asset` have uniform opaque white vertex
+/// colour, and builds a per-primitive lookup table only when some vertices vary.
+fn collect_primitive_plain_colors(
+	asset: &Asset,
+	vertices: &[crate::asset::Vertex],
+) -> (bool, std::collections::HashMap<(u32, u32), bool>) {
+	let plain_colors = vertices
+		.iter()
+		.all(|vertex| vertex.color == [255, 255, 255, 255]);
+	let mut by_primitive = std::collections::HashMap::new();
+
+	if plain_colors {
+		return (true, by_primitive);
+	}
+
+	for mesh in &asset.meshes {
+		for primitive in &mesh.primitives {
+			let start = primitive.base_vertex as usize;
+			let end = start.saturating_add(primitive.vertex_count as usize);
+			let is_plain = vertices
+				.get(start..end)
+				.is_some_and(|slice| slice.iter().all(|v| v.color == [255, 255, 255, 255]));
+			by_primitive.insert((primitive.base_vertex, primitive.vertex_count), is_plain);
+		}
+	}
+
+	(false, by_primitive)
+}
+
+/// Computes `(needs_aniso, varyings_base)` for a material from its anisotropy,
+/// normal map presence, and `TEXCOORD_1` texture mask bits.
+fn material_varyings_base(material: &Material, mask: u32) -> (bool, crate::gpu::Varyings) {
+	const UV1_MASK: u32 = 0x1f00;
+	let needs_aniso = material.anisotropy.abs() > 1.0e-3;
+	let needs_tangent = material.normal_texture.is_some() || needs_aniso;
+	let varyings_base = if (mask & UV1_MASK) != 0 {
+		crate::gpu::Varyings::Full
+	} else if needs_tangent {
+		crate::gpu::Varyings::CompactNormal
+	} else {
+		crate::gpu::Varyings::Compact
+	};
+	(needs_aniso, varyings_base)
 }
 
 /// A GPU buffer that grows to fit what it is given.

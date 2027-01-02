@@ -19,9 +19,12 @@ use crate::upload::Growable;
 /// For one kind of vertex, the pipelines for each of [`HIDDEN`].
 type Sides = [wgpu::RenderPipeline; HIDDEN.len()];
 
-/// Its pipelines: first of whole parts, then of those that their material cuts
-/// parts out of. Of each, static ones come first, then skinned ones.
-pub(super) struct DepthFirst([[Sides; 2]; 2]);
+/// Its pipelines: whole parts (`[static_packed_12b, skinned_packed_12b, deformed_48b]`),
+/// then cutout parts (`[static_48b, skinned_48b]`).
+pub(super) struct DepthFirst {
+	whole: [Sides; 3],
+	cut: [Sides; 2],
+}
 
 impl DepthFirst {
 	pub fn new(gpu: &Gpu) -> Self {
@@ -74,18 +77,22 @@ impl DepthFirst {
 			})
 		};
 
-		let kinds = [
-			(false, ["vs_whole", "vs_whole_skinned"], None),
-			(true, ["vs_cut", "vs_cut_skinned"], Some("fs_cut")),
-		];
+		let packed_buffers = crate::gpu::depth_vertex_layouts_packed().map(Some);
+		let whole_full_buffers = crate::gpu::depth_vertex_layouts(false).map(Some);
+		let cut_buffers = crate::gpu::depth_vertex_layouts(true).map(Some);
 
-		Self(kinds.map(|(is_cut, [plain, skinned], fragment)| {
-			let buffers = crate::gpu::depth_vertex_layouts(is_cut).map(Some);
-			[
-				HIDDEN.map(|hidden| pipeline(plain, fragment, &buffers[..2], hidden)),
-				HIDDEN.map(|hidden| pipeline(skinned, fragment, &buffers, hidden)),
-			]
-		}))
+		Self {
+			whole: [
+				HIDDEN.map(|hidden| pipeline("vs_whole", None, &packed_buffers[..2], hidden)),
+				HIDDEN.map(|hidden| pipeline("vs_whole_skinned", None, &packed_buffers, hidden)),
+				HIDDEN.map(|hidden| pipeline("vs_whole", None, &whole_full_buffers[..2], hidden)),
+			],
+			cut: [
+				HIDDEN.map(|hidden| pipeline("vs_cut", Some("fs_cut"), &cut_buffers[..2], hidden)),
+				HIDDEN
+					.map(|hidden| pipeline("vs_cut_skinned", Some("fs_cut"), &cut_buffers, hidden)),
+			],
+		}
 	}
 
 	/// Draws the depth of all that one view of `frame` shows and nothing shines
@@ -134,29 +141,54 @@ impl DepthFirst {
 			}
 
 			let asset = &frame.assets[draw.asset];
+			let is_cut = draw.is_masked(frame.assets);
 			let skin = deformed_items
 				.is_none()
 				.then(|| draw.skin_offset.zip(asset.skin.as_ref()))
 				.flatten();
-			let pipeline = [
-				usize::from(draw.is_masked(frame.assets)),
-				usize::from(skin.is_some()),
-				hidden_side(draw.variant),
-			];
+			let key = depth_pipeline_key(is_cut, deformed_items.is_some(), skin.is_some(), draw);
 
-			if state.pipeline.replace(pipeline) != Some(pipeline) {
-				let [cut, skinned, hidden] = pipeline;
-				pass.set_pipeline(&self.0[cut][skinned][hidden]);
+			if state.pipeline.replace(key) != Some(key) {
+				pass.set_pipeline(self.pipeline_for(key));
 			}
 
+			let target = DepthDraw {
+				asset,
+				draw,
+				morph_sums,
+			};
+
 			if let (Some(deformed), Some(items)) = (frame.deformed, deformed_items) {
-				state.draw_deformed(&mut pass, asset, draw, morph_sums, deformed, items);
+				state.draw_deformed(&mut pass, target, deformed, items);
 				continue;
 			}
 
-			state.draw_regular(&mut pass, asset, draw, morph_sums, instances, skin);
+			state.draw_regular(&mut pass, target, instances, skin, is_cut);
 		}
 	}
+
+	/// Selects the depth-first pipeline matching `key = [is_cut, variant, hidden]`.
+	fn pipeline_for(&self, [cut, kind, hidden]: [usize; 3]) -> &wgpu::RenderPipeline {
+		if cut == 0 {
+			&self.whole[kind][hidden]
+		} else {
+			&self.cut[kind][hidden]
+		}
+	}
+}
+
+/// Builds the `[is_cut, variant, hidden]` pipeline lookup key for a depth-first draw.
+fn depth_pipeline_key(
+	is_cut: bool,
+	deformed: bool,
+	skinned: bool,
+	draw: &super::Draw,
+) -> [usize; 3] {
+	let variant = match (is_cut, deformed) {
+		(false, true) => 2,
+		_ => usize::from(skinned),
+	};
+	[usize::from(is_cut), variant, hidden_side(draw.variant)]
 }
 
 /// Whether `draw` contributes opaque depth to `view` once its pipeline is ready.
@@ -178,14 +210,23 @@ fn is_depth_draw_seen(
 	} else {
 		draw.variant
 	};
+
 	frame.pipelines.mesh(effective).is_some()
+}
+
+/// Per-draw asset and bind-group references shared by regular and deformed depth draws.
+#[derive(Clone, Copy)]
+struct DepthDraw<'a> {
+	asset: &'a crate::upload::GpuAsset,
+	draw: &'a super::Draw,
+	morph_sums: &'a wgpu::BindGroup,
 }
 
 /// Tracks redundant GPU state bindings across draws in one depth-first pass.
 #[derive(Default)]
 struct DepthBindState {
 	pipeline: Option<[usize; 3]>,
-	part: Option<(usize, usize, crate::morph_sums::MorphSource, u64)>,
+	part: Option<(usize, usize, crate::morph_sums::MorphSource, u64, bool)>,
 	vb1_deformed: Option<bool>,
 }
 
@@ -193,13 +234,16 @@ impl DepthBindState {
 	fn draw_deformed<'a>(
 		&mut self,
 		pass: &mut wgpu::RenderPass<'a>,
-		asset: &'a crate::upload::GpuAsset,
-		draw: &super::Draw,
-		morph_sums: &'a wgpu::BindGroup,
+		target: DepthDraw<'a>,
 		deformed: &'a crate::compute_skin::DeformedFrame<'a>,
 		items: &[(u32, u32)],
 	) {
-		let part = (draw.asset, draw.material, draw.morphs, u64::MAX);
+		let DepthDraw {
+			asset,
+			draw,
+			morph_sums,
+		} = target;
+		let part = (draw.asset, draw.material, draw.morphs, u64::MAX, true);
 
 		if self.part.replace(part) != Some(part) {
 			pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
@@ -226,19 +270,29 @@ impl DepthBindState {
 	fn draw_regular<'a>(
 		&mut self,
 		pass: &mut wgpu::RenderPass<'a>,
-		asset: &'a crate::upload::GpuAsset,
-		draw: &super::Draw,
-		morph_sums: &'a wgpu::BindGroup,
+		target: DepthDraw<'a>,
 		instances: &'a wgpu::Buffer,
 		skin: Option<(u64, &'a wgpu::Buffer)>,
+		is_cut: bool,
 	) {
-		let part = (draw.asset, draw.material, draw.morphs, draw.vertex_offset);
+		let DepthDraw {
+			asset,
+			draw,
+			morph_sums,
+		} = target;
+		let part = (
+			draw.asset,
+			draw.material,
+			draw.morphs,
+			draw.vertex_offset,
+			is_cut,
+		);
 
 		if self.part.replace(part) != Some(part) {
 			pass.set_bind_group(1, &asset.materials[draw.material].bind_group, &[]);
 			pass.set_bind_group(2, asset.morphs(draw.morphs, morph_sums), &[]);
 			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
-			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
+			pass.set_vertex_buffer(0, depth_vertex_slice(asset, draw.vertex_offset, is_cut));
 		}
 
 		if self.vb1_deformed.replace(false) != Some(false) {
@@ -254,5 +308,24 @@ impl DepthBindState {
 			0,
 			draw.instances.clone(),
 		);
+	}
+}
+
+/// Returns the vertex buffer slice for a depth-first draw (full 48 B for cutouts,
+/// packed 12 B position-only for whole opaque draws).
+fn depth_vertex_slice(
+	asset: &crate::upload::GpuAsset,
+	offset: u64,
+	is_cut: bool,
+) -> wgpu::BufferSlice<'_> {
+	const POSITION_STRIDE_RATIO: u64 = 4;
+	const _: () = assert!(
+		size_of::<crate::asset::Vertex>() == POSITION_STRIDE_RATIO as usize * size_of::<[f32; 3]>()
+	);
+
+	if is_cut {
+		asset.vertices.slice(offset..)
+	} else {
+		asset.positions.slice(offset / POSITION_STRIDE_RATIO..)
 	}
 }

@@ -12,14 +12,101 @@ fn vs_skinned(vertex: Vertex, skin: Skin, instance: Instance) -> Varyings {
 	return on_ground(skinned_vertex(vertex, skin, instance), NONE);
 }
 
+@vertex
+fn vs_static_slim(vertex: Vertex, instance: SlimInstance) -> SlimVaryings {
+	return static_vertex_slim(vertex, instance);
+}
+
+@vertex
+fn vs_skinned_slim(vertex: Vertex, skin: Skin, instance: SlimInstance) -> SlimVaryings {
+	return skinned_vertex_slim(vertex, skin, instance);
+}
+
+@vertex
+fn vs_static_compact(vertex: CompactVertex, instance: CompactInstance) -> CompactVaryings {
+	return static_vertex_compact(vertex, instance);
+}
+
+@vertex
+fn vs_skinned_compact(vertex: CompactVertex, skin: Skin, instance: CompactInstance) -> CompactVaryings {
+	return skinned_vertex_compact(vertex, skin, instance);
+}
+
+@vertex
+fn vs_static_compact_normal(
+	vertex: CompactNormalVertex,
+	instance: CompactInstance,
+) -> CompactNormalVaryings {
+	return static_vertex_compact_normal(vertex, instance);
+}
+
+@vertex
+fn vs_skinned_compact_normal(
+	vertex: CompactNormalVertex,
+	skin: Skin,
+	instance: CompactInstance,
+) -> CompactNormalVaryings {
+	return skinned_vertex_compact_normal(vertex, skin, instance);
+}
+
 @fragment
 fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
 	return mesh_fragment(in, front);
 }
 
 @fragment
+fn fs_mesh_solid(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+	return mesh_fragment_solid(in, front);
+}
+
+@fragment
 fn fs_mesh_covered(in: Varyings, @builtin(front_facing) front: bool) -> Covered {
 	return covered_samples(mesh_fragment(in, front));
+}
+
+@fragment
+fn fs_mesh_slim(in: SlimVaryings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+	return mesh_fragment(unpack_slim(in), front);
+}
+
+@fragment
+fn fs_mesh_solid_slim(in: SlimVaryings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+	return mesh_fragment_solid(unpack_slim(in), front);
+}
+
+@fragment
+fn fs_mesh_covered_slim(in: SlimVaryings, @builtin(front_facing) front: bool) -> Covered {
+	return covered_samples(mesh_fragment(unpack_slim(in), front));
+}
+
+@fragment
+fn fs_mesh_compact(in: CompactVaryings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+	return mesh_fragment(unpack_compact(in), front);
+}
+
+@fragment
+fn fs_mesh_solid_compact(in: CompactVaryings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+	return mesh_fragment_solid(unpack_compact(in), front);
+}
+
+@fragment
+fn fs_mesh_covered_compact(in: CompactVaryings, @builtin(front_facing) front: bool) -> Covered {
+	return covered_samples(mesh_fragment(unpack_compact(in), front));
+}
+
+@fragment
+fn fs_mesh_compact_normal(in: CompactNormalVaryings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+	return mesh_fragment(unpack_compact_normal(in), front);
+}
+
+@fragment
+fn fs_mesh_solid_compact_normal(in: CompactNormalVaryings, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+	return mesh_fragment_solid(unpack_compact_normal(in), front);
+}
+
+@fragment
+fn fs_mesh_covered_compact_normal(in: CompactNormalVaryings, @builtin(front_facing) front: bool) -> Covered {
+	return covered_samples(mesh_fragment(unpack_compact_normal(in), front));
 }
 
 @vertex

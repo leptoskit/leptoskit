@@ -165,8 +165,10 @@ fn deform_vertex(job: SkinDispatchParams, local_v: u32) {
 			vec3<f32>(rows.r0.y, rows.r1.y, rows.r2.y),
 			vec3<f32>(rows.r0.z, rows.r1.z, rows.r2.z),
 		);
-		let det_sign = select(1.0, -1.0, dot(lin[0], cross(lin[1], lin[2])) < 0.0);
-		norm = safe_norm(cofactor_mat3(lin) * norm, vec3<f32>(0.0, 1.0, 0.0));
+		let c0 = cross(lin[1], lin[2]);
+		let det_sign = select(1.0, -1.0, dot(lin[0], c0) < 0.0);
+		let cof = mat3x3<f32>(c0 * det_sign, cross(lin[2], lin[0]) * det_sign, cross(lin[0], lin[1]) * det_sign);
+		norm = safe_norm(cof * norm, vec3<f32>(0.0, 1.0, 0.0));
 		tan_dir = safe_norm(lin * tan_dir, vec3<f32>(1.0, 0.0, 0.0));
 		// Re-orthogonalize tangent against deformed normal and flip handedness on mirrored skins.
 		tan_dir = safe_norm(tan_dir - norm * dot(norm, tan_dir), vec3<f32>(1.0, 0.0, 0.0));

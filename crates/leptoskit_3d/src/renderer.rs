@@ -26,6 +26,7 @@ use crate::casters::Mark;
 use crate::compute_skin::DeformedFrame;
 use crate::compute_skin::FrameSkinner;
 use crate::contact_shadows::ContactShadows;
+use crate::gpu::Coverage;
 use crate::gpu::Error;
 use crate::gpu::ForwardPlus;
 use crate::gpu::Gpu;
@@ -772,6 +773,9 @@ impl Draw {
 struct FramePass<'a> {
 	views: &'a [ViewParams],
 	pipelines: &'a Pipelines,
+	/// Non-contact pipelines for secondary passes (such as planar water
+	/// reflections) that do not use main-view screen-space contact shadows.
+	reflection_pipelines: Option<&'a Pipelines>,
 	outlines: Option<&'a [wgpu::RenderPipeline; 4]>,
 	knockout_solid: Option<&'a [wgpu::RenderPipeline; 6]>,
 	knockout_discard: Option<&'a [wgpu::RenderPipeline; 6]>,
@@ -816,11 +820,32 @@ struct Sight<'a> {
 	print: Option<Print>,
 	scales: [ViewScale; MAX_VIEWS],
 	views: usize,
+	/// Minimum projected diameter (in reflection pixels) for view 1 when it is a
+	/// blurred planar water reflection (`0.0` disables sub-pixel reflection culling).
+	reflection_min_px: f32,
 	/// What can cast into each shadow map; no maps when shadows are off.
 	casts: &'a CasterVolumes,
 }
 
 impl Sight<'_> {
+	/// Whether `bounds` projects large enough in the planar water reflection
+	/// viewport (view 1) to contribute a visible sample after wave blurring.
+	fn reflection_keeps(&self, bounds: &Aabb) -> bool {
+		if self.reflection_min_px <= 0.0 || self.views < 2 || bounds.is_empty() {
+			return true;
+		}
+
+		let radius = (bounds.max - bounds.min).length() * 0.5;
+		let scale = &self.scales[1];
+		let depth = -(scale.view * bounds.center().extend(1.0)).z;
+
+		if depth <= radius {
+			return true;
+		}
+
+		2.0 * radius * scale.focal >= self.reflection_min_px * depth
+	}
+
 	/// The mirror and main view can see different geometry. Batched
 	/// instances take the union of their views, and so does a part whose bounds
 	/// can't be trusted.
@@ -832,12 +857,18 @@ impl Sight<'_> {
 		if self.views == 1 {
 			return u8::from(self.frustums[0].sees(bounds));
 		}
-		self.frustums[..self.views]
+		let mut mask = self.frustums[..self.views]
 			.iter()
 			.enumerate()
 			.fold(0u8, |mask, (index, frustum)| {
 				mask | (u8::from(frustum.sees(bounds)) << index)
-			})
+			});
+
+		if mask & 0b10 != 0 && !self.reflection_keeps(bounds) {
+			mask &= !0b10;
+		}
+
+		mask
 	}
 
 	/// The shadow maps that something at `bounds` may shade, one bit each, or all
@@ -846,7 +877,7 @@ impl Sight<'_> {
 		if unbounded {
 			self.casts.all()
 		} else {
-			self.casts.holding(bounds)
+			self.casts.holding(bounds) & self.casts.large_enough(bounds)
 		}
 	}
 
@@ -1149,6 +1180,7 @@ struct OpaqueKey {
 	vertex_offset: u64,
 	skin_offset: Option<u64>,
 	morphs: MorphSource,
+	view_mask: u8,
 	depth: u32,
 	order: u32,
 }
@@ -1305,6 +1337,7 @@ impl FrameScratch {
 	/// `world` with zero clones, culling what no view sees.
 	///
 	/// Returns `false` when the last frame's draws are still the ones to make.
+	#[allow(clippy::too_many_arguments)]
 	fn build(
 		&mut self,
 		world: &mut World,
@@ -1313,6 +1346,7 @@ impl FrameScratch {
 		views: &[ViewParams],
 		casts: &CasterVolumes,
 		selection: Option<surroundings::Selection<'_>>,
+		reflection_min_px: f32,
 	) -> bool {
 		for asset in world.take_prepared() {
 			shared.asset(gpu.device(), gpu.queue(), gpu.capabilities(), &asset);
@@ -1338,7 +1372,7 @@ impl FrameScratch {
 					self.plots.put(*id, instance);
 				}
 			}
-		} else if !self.follow(world, shared, gpu, views, casts) {
+		} else if !self.follow(world, shared, gpu, views, casts, reflection_min_px) {
 			self.moved.rest();
 			return false;
 		} else {
@@ -1389,6 +1423,7 @@ impl FrameScratch {
 			print,
 			scales,
 			views: views.len(),
+			reflection_min_px,
 			casts,
 		};
 
@@ -1561,8 +1596,24 @@ impl FrameScratch {
 		let cutout = matches!(material.alpha, AlphaMode::Mask(_)).then_some(primitive.material);
 		let skinned = primitive.skin_base.is_some() && part.skinned_bounds.is_some();
 		let world = &part.instance.world[part.index];
+		let mirrored = part
+			.skin_mirrored
+			.filter(|_| skinned)
+			.unwrap_or_else(|| world.determinant() < 0.0);
+		let hidden = if cutout.is_some()
+			|| material.double_sided
+			|| primitive.has_open_edges
+			|| morph != NONE
+		{
+			0
+		} else if mirrored {
+			2
+		} else {
+			1
+		};
 		let record = CasterRecord::new(world, [part.joints, morph]);
 		self.casters.push(Caster {
+			hidden,
 			morphs: source,
 			by_alpha: cutout.is_some() && material.mask_shadow == MaskShadow::ByAlpha,
 			..Caster::new(maps, part.slot, primitive, skinned, cutout, record)
@@ -1719,16 +1770,32 @@ impl FrameScratch {
 			figure.knockout = true;
 		}
 
+		let class = self.class(part, primitive.material, sight);
+		let coverage = if !blend && !class.is_ground() && masked {
+			Coverage::Masked
+		} else {
+			Coverage::Solid
+		};
+		let record = record.following(primitive.slopes.is_some() && skinned && morph != NONE);
+		let uploaded_asset = &self.assets[part.slot];
+		let varyings = if sight.print.is_none() && !class.is_ground() {
+			let plain_colors = uploaded_asset
+				.primitive_plain_colors(primitive.base_vertex, primitive.vertex_count);
+			uploaded_asset.materials[primitive.material].varyings(plain_colors, record.is_plain())
+		} else {
+			crate::gpu::Varyings::Full
+		};
 		let item = Item {
 			view_mask,
 			variant: Variant {
-				class: self.class(part, primitive.material, sight),
+				coverage,
+				class,
 				skinned,
 				blend,
 				double_sided: material.double_sided,
 				mirrored,
-				covers_samples: false,
 				probes: false,
+				varyings,
 			},
 			asset: part.slot,
 			material: primitive.material,
@@ -1751,7 +1818,7 @@ impl FrameScratch {
 			morphs,
 			batchable: true,
 			depth: sight.depth(&bounds),
-			record: record.following(primitive.slopes.is_some() && skinned && morph != NONE),
+			record,
 		};
 
 		if self.moved.on && !blend {
@@ -1896,6 +1963,7 @@ impl FrameScratch {
 					vertex_offset: item.vertex_offset,
 					skin_offset: item.skin_offset,
 					morphs: item.morphs,
+					view_mask: item.view_mask,
 					depth,
 					order,
 				});
@@ -1934,6 +2002,7 @@ impl FrameScratch {
 			&& item.batchable
 			&& !last.variant.blend
 			&& last.variant == item.variant
+			&& last.view_mask == item.view_mask
 			&& last.stencil_ref == item.stencil_ref
 			&& last.asset == item.asset
 			&& last.material == item.material
@@ -1953,6 +2022,17 @@ impl FrameScratch {
 
 		self.draws.push(item.draw(index));
 	}
+}
+
+/// Controls when GPU compute skinning pre-skins skinned meshes before rendering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SkinMode {
+	/// Styled or incompatible passes always skin in the vertex shader.
+	VertexOnly,
+	/// Compute-skin only meshes with secondary bone weights (`JOINTS_1`).
+	EightBoneOnly,
+	/// Pre-skin all skinned meshes once so multi-pass / still frames reuse them.
+	PreferCompute,
 }
 
 /// Whether frames are timed on the GPU, and how the times come back.
@@ -2609,6 +2689,11 @@ impl Renderer {
 		self.update_sky(&mut encoder);
 		self.plan_shadows(views);
 
+		let reflection_min_px = if effect.is_some() && views.len() == 2 {
+			2.0
+		} else {
+			0.0
+		};
 		let changed = self.scratch.build(
 			&mut self.world,
 			&self.shared,
@@ -2616,6 +2701,7 @@ impl Renderer {
 			views,
 			&self.shadow_plan.volumes,
 			selection,
+			reflection_min_px,
 		);
 		self.texture_stats = self.shared.sweep_uploads();
 
@@ -2782,31 +2868,41 @@ impl Renderer {
 			self.prepare_contact_shadows(contact.is_some(), target.size);
 		}
 
-		let pipelines = if use_forward_plus {
+		let (pipelines, reflection_pipelines) = if use_forward_plus {
 			let lighting = self.modern_lighting.as_ref().expect("checked above");
-			self.shared.forward_plus_pipelines(
+			let main = self.shared.forward_plus_pipelines(
 				self.gpu.device(),
 				ForwardPlus {
 					group3: lighting.group3_layout.clone(),
 					shadows: self.shadow_config.enabled,
 					contact: contact.is_some(),
+					reflection: false,
 				},
 				scene_format,
 				samples,
 				use_stencil,
-			)
+			);
+			let refl = effect
+				.is_some()
+				.then(|| self.shared.reflection_pipelines(self.gpu.device(), &main))
+				.flatten();
+			(main, refl)
 		} else {
-			self.shared.pipelines(
-				self.gpu.device(),
-				scene_format,
-				samples,
-				use_stencil,
-				multiview_mask,
+			(
+				self.shared.pipelines(
+					self.gpu.device(),
+					scene_format,
+					samples,
+					use_stencil,
+					multiview_mask,
+				),
+				None,
 			)
 		};
 
 		// Where the picture's own alpha says what shows through, an edge drawn by
 		// samples would count twice.
+		let occluded = target.occlusion.is_some();
 		let covers_samples = samples > 1 && self.hides_all(target);
 		let styled = has_style(&self.world);
 		let probes = self.probes.is_some();
@@ -2814,16 +2910,35 @@ impl Renderer {
 
 		for draw in draws {
 			draw.variant = draw.variant.in_scene(styled, probes);
-			draw.variant.covers_samples = covers_samples && draw.is_masked(assets);
+			draw.variant.coverage = if covers_samples && draw.is_masked(assets) {
+				Coverage::Covered
+			} else if occluded || draw.is_masked(assets) {
+				Coverage::Masked
+			} else {
+				Coverage::Solid
+			};
 		}
 
 		let allow_compute_skin = !styled
 			&& selection.is_none()
 			&& self.world.settings.style.ink.is_none()
 			&& !matches!(self.world.settings.style.shading, Shading::Print(_));
-		self.prepare_compute_skin(allow_compute_skin, changed, spares);
+		// Pre-skin once on GPU compute whenever geometry rests or renders across
+		// multiple scene passes (planar water reflection or depth-first contact prepass).
+		let skin_mode = if !allow_compute_skin {
+			SkinMode::VertexOnly
+		} else if self.still != Still::No || !changed || views.len() > 1 || contact.is_some() {
+			SkinMode::PreferCompute
+		} else {
+			SkinMode::EightBoneOnly
+		};
+		self.prepare_compute_skin(skin_mode, changed, spares);
 
-		let appears = self.compile_meshes(&pipelines, selection.is_some());
+		let mut appears = self.compile_meshes(&pipelines, selection.is_some());
+
+		if let Some(refl) = &reflection_pipelines {
+			appears |= self.compile_meshes(refl, selection.is_some());
+		}
 		let moved = &mut self.scratch.moved;
 		moved.is_sudden |= appears;
 		let mut is_new = moved.is_new
@@ -2844,7 +2959,6 @@ impl Renderer {
 			.iter()
 			.filter(|draw| draw.outlined && !draw.variant.blend)
 			.count() as u32;
-		let occluded = target.occlusion.is_some();
 		let outlines = (outline_count > 0).then(|| {
 			self.shared
 				.outline_pipelines(self.gpu.device(), &pipelines, occluded)
@@ -3034,6 +3148,7 @@ impl Renderer {
 		let frame = FramePass {
 			views: drawn_views,
 			pipelines: &pipelines,
+			reflection_pipelines: reflection_pipelines.as_deref(),
 			outlines,
 			knockout_solid,
 			knockout_discard,
@@ -3351,8 +3466,8 @@ impl Renderer {
 
 	/// Prepares live batched GPU compute skinning jobs for 8-bone meshes and cached
 	/// still frames when compute shaders are supported in an unstyled PBR scene.
-	fn prepare_compute_skin(&mut self, allow: bool, changed: bool, spares: bool) {
-		if !allow {
+	fn prepare_compute_skin(&mut self, mode: SkinMode, changed: bool, spares: bool) {
+		if mode == SkinMode::VertexOnly {
 			if let Some(skinner) = self.frame_skinner.as_mut() {
 				skinner.clear();
 			}
@@ -3383,7 +3498,6 @@ impl Renderer {
 		let Some(skinner) = self.frame_skinner.get_or_init(&self.gpu) else {
 			return;
 		};
-		let prefer_compute = self.still != Still::No || !changed;
 		let scratch = &self.scratch;
 		skinner.prepare(
 			&self.gpu,
@@ -3392,7 +3506,7 @@ impl Renderer {
 			|idx| scratch.instance_record_at(idx),
 			&scratch.casters,
 			&scratch.moved,
-			prefer_compute,
+			mode == SkinMode::PreferCompute,
 			changed,
 			spares,
 		);
@@ -4680,6 +4794,7 @@ fn shadow_map_lighting(
 			group3: lighting.group3_layout.clone(),
 			shadows: true,
 			contact,
+			reflection: false,
 		},
 		format,
 		samples,
@@ -5110,7 +5225,7 @@ fn draw_meshes_inner<'a>(
 		}
 
 		let deformed_items = deformed.and_then(|frame| frame.draw_items(draw_idx));
-		let variant = if deformed_items.is_some() {
+		let mut variant = if deformed_items.is_some() {
 			Variant {
 				skinned: false,
 				..draw.variant
@@ -5118,6 +5233,12 @@ fn draw_meshes_inner<'a>(
 		} else {
 			draw.variant
 		};
+		if pipelines.is_reflection()
+			&& variant.varyings == crate::gpu::Varyings::CompactNormal
+			&& !assets[draw.asset].materials[draw.material].needs_aniso
+		{
+			variant.varyings = crate::gpu::Varyings::Compact;
+		}
 
 		if current != Some(variant) {
 			let Some(pipeline) = pipelines.mesh(variant) else {
@@ -5650,6 +5771,7 @@ mod tests {
 			print: None,
 			scales,
 			views: 1,
+			reflection_min_px: 0.0,
 			casts: &CasterVolumes::default(),
 		};
 		// A tiny 2 mm cube 5 m behind the camera (z = +5.0 -> depth = -5.0).

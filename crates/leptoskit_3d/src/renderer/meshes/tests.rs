@@ -151,8 +151,17 @@ impl Screen {
 		MeshClass::ALL
 			.into_iter()
 			.map(|class| {
-				let variants = Variant::all(class);
-				(class, variants.filter(|it| pipelines.has(*it)).count())
+				let count = crate::gpu::Varyings::ALL
+					.into_iter()
+					.flat_map(|varyings| {
+						Variant::all(class).map(move |variant| Variant {
+							varyings,
+							..variant
+						})
+					})
+					.filter(|it| pipelines.has(*it))
+					.count();
+				(class, count)
 			})
 			.filter(|(_, count)| *count > 0)
 			.collect()
@@ -243,7 +252,7 @@ fn a_style_needs_full_pipelines_and_no_others() {
 /// What else a scene of plain surfaces can meet, and what draws it.
 fn newcomers() -> [(Asset, Variant); 5] {
 	let edges = Variant {
-		covers_samples: true,
+		coverage: crate::gpu::Coverage::Covered,
 		..Variant::simplest(MeshClass::Plain)
 	};
 	[

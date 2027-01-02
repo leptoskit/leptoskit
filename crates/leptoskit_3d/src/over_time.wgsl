@@ -112,13 +112,18 @@ fn fs_resolve(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> 
 	// its own past: see `water.wgsl`.
 	let drawn = textureSampleLevel(frame, nearest_sampler, place, 0.0);
 	let now = held(drawn.rgb);
-	let up = held(textureSampleLevel(frame, nearest_sampler, place, 0.0, vec2<i32>(0, -1)).rgb);
-	let left = held(textureSampleLevel(frame, nearest_sampler, place, 0.0, vec2<i32>(-1, 0)).rgb);
-	let right = held(textureSampleLevel(frame, nearest_sampler, place, 0.0, vec2<i32>(1, 0)).rgb);
-	let down = held(textureSampleLevel(frame, nearest_sampler, place, 0.0, vec2<i32>(0, 1)).rgb);
-	let mean = (now + up + left + right + down) / 5.0;
-	let square = (now * now + up * up + left * left + right * right + down * down) / 5.0;
-	let spread = sqrt(max(square - mean * mean, vec3<f32>(0.0)));
+	let still = over_time.params.z > 0.5;
+	var mean = now;
+	var spread = vec3<f32>(0.0);
+	if (!still) {
+		let up = held(textureSampleLevel(frame, nearest_sampler, place, 0.0, vec2<i32>(0, -1)).rgb);
+		let left = held(textureSampleLevel(frame, nearest_sampler, place, 0.0, vec2<i32>(-1, 0)).rgb);
+		let right = held(textureSampleLevel(frame, nearest_sampler, place, 0.0, vec2<i32>(1, 0)).rgb);
+		let down = held(textureSampleLevel(frame, nearest_sampler, place, 0.0, vec2<i32>(0, 1)).rgb);
+		mean = (now + up + left + right + down) / 5.0;
+		let square = (now * now + up * up + left * left + right * right + down * down) / 5.0;
+		spread = sqrt(max(square - mean * mean, vec3<f32>(0.0)));
+	}
 
 	// It moves with what is nearest around it, because the smooth edge of a thing
 	// reaches into the pixels behind it. Two groups of four, which both hold this
@@ -135,16 +140,23 @@ fn fs_resolve(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> 
 	let motion = textureSampleLevel(motions, nearest_sampler, place + nearest.xy * pixel, 0.0).xy;
 
 	// A hundredth of a pixel is not motion, but what rounding leaves of none.
+	// On an exact pixel center (`rests`), `sharp_history`'s cubic kernel evaluates
+	// to the center texel alone with weight 1.0, so skip the 7 zero-weight reads.
 	let rests = dot(motion, motion) < 1.0e-4;
 	let before = position.xy + select(motion, vec2<f32>(0.0), rests);
-	let kept = sharp_history(before);
+	var kept: vec4<f32>;
+	if (rests) {
+		let hist = textureLoad(history, vec2<i32>(position.xy), 0);
+		kept = vec4<f32>(held(hist.rgb), hist.a);
+	} else {
+		kept = sharp_history(before);
+	}
 	let inside = all(before >= vec2<f32>(0.0)) && all(before <= over_time.size.xy);
 
 	// Drops in the air have no past. Water has some of it.
 	let marks = pack2x16float(motion);
 	let own = (marks & 1u) != 0u;
 	let moves = (marks & 0x10000u) != 0u;
-	let still = over_time.params.z > 0.5;
 	let holds = select(select(2.0 - drawn.a, 0.0, drawn.a < 0.99), 1.0, still);
 
 	// The count is negative where something moved by itself. What is here now and

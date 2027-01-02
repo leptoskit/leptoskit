@@ -26,9 +26,23 @@ macro_rules! module {
 /// that comes to the same place as another one to the last bit. Without that, the
 /// depth drawn before the scene hides bits of what is drawn over it. WGSL has no
 /// way to choose an attribute, or to share the fields of a struct.
-const EXACT_CLIP: [&str; 2] = [
-	"struct Varyings {\n\t@builtin(position) clip:",
-	"struct Varyings {\n\t@builtin(position) @invariant clip:",
+const EXACT_CLIP: [[&str; 2]; 4] = [
+	[
+		"struct Varyings {\n\t@builtin(position) clip:",
+		"struct Varyings {\n\t@builtin(position) @invariant clip:",
+	],
+	[
+		"struct SlimVaryings {\n\t@builtin(position) clip:",
+		"struct SlimVaryings {\n\t@builtin(position) @invariant clip:",
+	],
+	[
+		"struct CompactVaryings {\n\t@builtin(position) clip:",
+		"struct CompactVaryings {\n\t@builtin(position) @invariant clip:",
+	],
+	[
+		"struct CompactNormalVaryings {\n\t@builtin(position) clip:",
+		"struct CompactNormalVaryings {\n\t@builtin(position) @invariant clip:",
+	],
 ];
 
 /// The modules every variant has.
@@ -135,14 +149,15 @@ impl MeshShader {
 
 	/// This variant's WGSL for `surface`.
 	pub fn source(self, surface: SurfaceKind) -> String {
-		let source = join(self.modules(surface));
+		let mut source = join(self.modules(surface));
 
 		if self == Self::Contact {
-			let [clip, exact] = EXACT_CLIP;
-			source.replacen(clip, exact, 1)
-		} else {
-			source
+			for [clip, exact] in EXACT_CLIP {
+				source = source.replacen(clip, exact, 1);
+			}
 		}
+
+		source
 	}
 }
 

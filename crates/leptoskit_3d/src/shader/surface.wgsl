@@ -57,10 +57,6 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 	var surface = bare_surface(in, front);
 	let mask = material.flags.z;
 	let uv_base = slot_uv(in.uv, mask, 256u);
-	let uv_surface = slot_uv(in.uv, mask, 512u);
-	let uv_normal = slot_uv(in.uv, mask, 1024u);
-	let uv_occlusion = slot_uv(in.uv, mask, 2048u);
-	let uv_emissive = slot_uv(in.uv, mask, 4096u);
 
 	var base = material.base_color * in.color * in.tint;
 	var texel = vec4<f32>(1.0);
@@ -80,6 +76,34 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 			discard;
 		}
 	}
+	return finish_surface(in, surface, base, texel);
+}
+
+// Same as `read_surface`, without any alpha-mask `discard` so opaque and
+// blended pipelines preserve hardware HSR and Early-Z on tile-based GPUs.
+fn read_surface_solid(in: Varyings, front: bool) -> Surface {
+	let surface = bare_surface(in, front);
+	let mask = material.flags.z;
+	let uv_base = slot_uv(in.uv, mask, 256u);
+
+	var base = material.base_color * in.color * in.tint;
+	var texel = vec4<f32>(1.0);
+	if ((mask & 1u) != 0u) {
+		texel = textureSample(base_texture, material_sampler, uv_base);
+		base *= texel;
+	}
+	return finish_surface(in, surface, base, texel);
+}
+
+fn finish_surface(in: Varyings, surface_in: Surface, base_in: vec4<f32>, texel: vec4<f32>) -> Surface {
+	var surface = surface_in;
+	var base = base_in;
+	let mask = material.flags.z;
+	let uv_surface = slot_uv(in.uv, mask, 512u);
+	let uv_normal = slot_uv(in.uv, mask, 1024u);
+	let uv_occlusion = slot_uv(in.uv, mask, 2048u);
+	let uv_emissive = slot_uv(in.uv, mask, 4096u);
+
 	// Opaque and masked materials ignore their own alpha; an instance's
 	// opacity still applies.
 	if (material.flags.x != 2u) {
@@ -117,7 +141,7 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 			roughness *= texel.g;
 			metallic *= texel.b;
 		}
-		if ((mask & 4u) != 0u) {
+		if (!REFLECTION && (mask & 4u) != 0u) {
 			let texel = textureSample(normal_texture, material_sampler, uv_normal).xyz;
 			let ts_n = tangent_normal(texel.xy, material.surface.z);
 			// Taken for every fragment: browsers refuse a shader that takes

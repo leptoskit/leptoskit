@@ -58,10 +58,19 @@ impl Group {
 		);
 		let is_cut_out = matches!(alpha, AlphaMode::Mask(_));
 
+		let hidden = if is_cut_out || self.batch.variant.double_sided || self.open_edges {
+			0
+		} else if self.batch.variant.mirrored {
+			2
+		} else {
+			1
+		};
+
 		Caster {
 			maps: 0,
 			asset: self.slot,
 			cutout: is_cut_out.then_some(material),
+			hidden,
 			by_alpha: is_cut_out && shadow == MaskShadow::ByAlpha,
 			first_index: self.batch.first_index,
 			index_count: self.index_count,

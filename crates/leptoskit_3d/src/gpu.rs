@@ -351,57 +351,102 @@ impl MeshClass {
 	}
 }
 
+/// Whether a pipeline's fragment shader can `discard` or write per-sample coverage.
+///
+/// Solid opaque and blended draws omit `discard` statically (`fs_mesh_solid`) so
+/// Apple Silicon TBDR hardware Hidden Surface Removal (HSR) and Early-Z stay active.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Coverage {
+	/// No alpha-mask or AR occlusion `discard`: keeps hardware HSR & Early-Z active.
+	Solid = 0,
+	/// Alpha-masked cutout or AR depth occlusion (`fs_mesh`, contains `discard`).
+	Masked = 1,
+	/// Alpha-masked cutout writing per-sample coverage (`fs_mesh_covered` / A2C).
+	Covered = 2,
+}
+
+impl Coverage {
+	pub const ALL: [Self; 3] = [Self::Solid, Self::Masked, Self::Covered];
+}
+
+/// Vertex/varying packing tier for non-styled PBR pipelines (`!STYLES && !GROUND`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Varyings {
+	/// Full (`188 B`) for styled/ground passes, or Slim (`124 B`) for non-styled
+	/// PBR meshes with vertex colours, `TEXCOORD_1`, or per-instance overrides.
+	Full,
+	/// 64-byte varyings (`clip + world + normal + uv0 + tangent`) for plain
+	/// normal-mapped or anisotropic glTF primitives.
+	CompactNormal,
+	/// 48-byte varyings (`clip + world + normal + uv0`) for plain primitives
+	/// without normal maps/anisotropy — and automatically promoted for plain
+	/// normal-mapped meshes inside quarter-height planar water reflections.
+	Compact,
+}
+
+impl Varyings {
+	pub const ALL: [Self; 3] = [Self::Full, Self::CompactNormal, Self::Compact];
+}
+
 /// A render pipeline's variant: what the shader has in it, how the mesh is
 /// skinned and blended, whether back faces are culled, whether its transform
 /// mirrors triangle winding (negative determinant), and what it covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[allow(
 	clippy::struct_excessive_bools,
-	reason = "six orthogonal pipeline flags"
+	reason = "five orthogonal pipeline flags"
 )]
 pub(crate) struct Variant {
+	/// Ordered first so solid opaque geometry fills depth before masked cutouts.
+	pub coverage: Coverage,
 	pub class: MeshClass,
 	pub skinned: bool,
 	pub blend: bool,
 	pub double_sided: bool,
 	pub mirrored: bool,
-	/// Whether it covers a share of a pixel's samples, where a texture cuts it
-	/// out. Otherwise it covers all of a pixel or nothing.
-	pub covers_samples: bool,
 	/// Whether the scene has probes that say how much of the sky a place sees.
 	pub probes: bool,
+	/// Varying layout packing tier for non-styled PBR draws.
+	pub varyings: Varyings,
 }
 
 impl Variant {
-	/// How many variants a set has. Each class has one set for what covers whole
-	/// pixels and one for what covers samples, and both again for scenes with
-	/// probes.
+	/// How many variants a set has. Each class has sets for solid, masked, and
+	/// per-sample covered draws, each with and without probes and across the
+	/// three varying packing tiers.
 	const IN_SET: usize = 16;
-	const SETS: usize = MeshClass::ALL.len() * 4;
+	const SETS: usize = MeshClass::ALL.len() * Coverage::ALL.len() * 2 * Varyings::ALL.len();
 
 	/// The one of `class` for a mesh with nothing special about it.
 	pub fn simplest(class: MeshClass) -> Self {
+		let compact = !class.is_ground() && (class.parts() & 2) == 0;
 		Self {
+			coverage: Coverage::Solid,
 			class,
 			skinned: false,
 			blend: false,
 			double_sided: false,
 			mirrored: false,
-			covers_samples: false,
 			probes: false,
+			varyings: if compact {
+				Varyings::Compact
+			} else {
+				Varyings::Full
+			},
 		}
 	}
 
-	/// The variants of `class` that cover whole pixels, the simplest first.
+	/// The variants of `class` that are solid, the simplest first.
 	pub fn all(class: MeshClass) -> impl Iterator<Item = Self> {
 		(0..Self::IN_SET).map(move |flags| Self {
+			coverage: Coverage::Solid,
 			class,
 			skinned: flags & 8 != 0,
 			blend: flags & 4 != 0,
 			double_sided: flags & 2 != 0,
 			mirrored: flags & 1 != 0,
-			covers_samples: false,
 			probes: false,
+			varyings: Varyings::Full,
 		})
 	}
 
@@ -414,9 +459,15 @@ impl Variant {
 		} else {
 			self.class
 		};
+		let allow_compact = !styled && !class.is_ground() && (class.parts() & 2) == 0;
 		Self {
 			class,
 			probes: probes && !styled,
+			varyings: if allow_compact {
+				self.varyings
+			} else {
+				Varyings::Full
+			},
 			..self
 		}
 	}
@@ -429,15 +480,17 @@ impl Variant {
 	pub fn parts(self) -> (&'static str, f64) {
 		const COVERS_SAMPLES: u32 = 8;
 		const PROBES: u32 = 64;
-		let covers = u32::from(self.covers_samples) * COVERS_SAMPLES;
+		let covers = u32::from(self.coverage == Coverage::Covered) * COVERS_SAMPLES;
 		let probes = u32::from(self.probes) * PROBES;
 		("PARTS", f64::from(self.class.parts() | covers | probes))
 	}
 
 	/// The place of its set among all sets.
 	fn set(self) -> usize {
-		let flags = [self.probes, self.covers_samples];
-		flags.into_iter().fold(self.class as usize, with_flag)
+		((self.class as usize * 2 + usize::from(self.probes)) * Varyings::ALL.len()
+			+ self.varyings as usize)
+			* Coverage::ALL.len()
+			+ self.coverage as usize
 	}
 
 	/// Its place among all variants.
@@ -556,6 +609,9 @@ pub(crate) struct Pipelines {
 	knockouts_solid: OnceLock<[wgpu::RenderPipeline; 6]>,
 	/// The sky, compiled when a scene first draws one.
 	sky: OnceLock<wgpu::RenderPipeline>,
+	/// Lazily compiled non-contact, `REFLECTION = true` companion pipelines for
+	/// quarter-height planar water reflections.
+	reflection: OnceLock<Arc<Self>>,
 }
 
 impl Pipelines {
@@ -569,21 +625,61 @@ impl Pipelines {
 		self.meshes[variant.index()].get().is_some()
 	}
 
+	/// Whether a compact varying sibling of `variant` (same class, coverage,
+	/// probes, and raster flags) is already compiled. When an existing plain mesh
+	/// gains a runtime override (e.g. emissive/tint), its `Full` (`SlimVaryings`)
+	/// pipeline must compile immediately so it does not vanish for a frame.
+	pub fn has_compact_sibling(&self, variant: Variant) -> bool {
+		variant.varyings == Varyings::Full
+			&& [Varyings::Compact, Varyings::CompactNormal]
+				.into_iter()
+				.any(|varyings| {
+					self.has(Variant {
+						varyings,
+						..variant
+					})
+				})
+	}
+
+	/// Whether this pipeline set renders a quarter-height planar water reflection.
+	pub fn is_reflection(&self) -> bool {
+		self.forward_plus.as_ref().is_some_and(|fp| fp.reflection)
+	}
+
 	/// The pipeline that draws `variant`, or one that stands in while that is
 	/// compiled, if there is any. One that covers whole pixels has rougher edges,
 	/// but draws the same surface. One without probes has too much of the sky's
 	/// light, and comes last.
 	pub fn mesh(&self, variant: Variant) -> Option<&wgpu::RenderPipeline> {
 		let classes = std::iter::once(&variant.class).chain(variant.class.stand_ins());
+		let coverages: &[Coverage] = match variant.coverage {
+			Coverage::Solid => &[Coverage::Solid, Coverage::Masked],
+			Coverage::Masked => &[Coverage::Masked, Coverage::Solid],
+			Coverage::Covered => &[Coverage::Covered, Coverage::Masked, Coverage::Solid],
+		};
+		let layouts: &[Varyings] = match variant.varyings {
+			Varyings::Compact => &[Varyings::Compact, Varyings::Full],
+			Varyings::CompactNormal => &[Varyings::CompactNormal, Varyings::Full],
+			Varyings::Full => &[Varyings::Full],
+		};
 		[variant.probes, false]
 			.into_iter()
 			.flat_map(|probes| {
 				classes.clone().flat_map(move |class| {
-					[variant.covers_samples, false].map(|covers_samples| Variant {
-						class: *class,
-						covers_samples,
-						probes,
-						..variant
+					layouts.iter().flat_map(move |&varyings| {
+						let allow_compact = !class.is_ground() && (class.parts() & 2) == 0;
+						let varyings = if allow_compact {
+							varyings
+						} else {
+							Varyings::Full
+						};
+						coverages.iter().map(move |&coverage| Variant {
+							class: *class,
+							coverage,
+							probes,
+							varyings,
+							..variant
+						})
 					})
 				})
 			})
@@ -604,13 +700,14 @@ impl Pipelines {
 
 			for variant in Variant::all(first.class) {
 				let variant = Variant {
-					covers_samples: first.covers_samples,
+					coverage: first.coverage,
 					probes: first.probes,
+					varyings: first.varyings,
 					..variant
 				};
 
 				// What is seen through is never cut out.
-				if !(variant.covers_samples && variant.blend) {
+				if !(variant.coverage == Coverage::Covered && variant.blend) {
 					shared.compile_mesh(gpu.device(), &pipelines, variant);
 				}
 			}
@@ -799,6 +896,34 @@ pub(crate) fn moved_deformed_vertex_layouts<Record>() -> [wgpu::VertexBufferLayo
 	]
 }
 
+/// Vertex, skin, and instance buffer layouts for solid shadow casters reading
+/// the packed 12-byte position-only vertex stream (`GpuAsset::positions`).
+pub(crate) fn shadow_vertex_layouts_packed() -> (
+	wgpu::VertexBufferLayout<'static>,
+	wgpu::VertexBufferLayout<'static>,
+	wgpu::VertexBufferLayout<'static>,
+) {
+	(
+		buffer_layout::<[f32; 3]>(wgpu::VertexStepMode::Vertex, &CASTER_VERTEX),
+		buffer_layout::<crate::asset::SkinVertex>(wgpu::VertexStepMode::Vertex, &CASTER_SKIN),
+		buffer_layout::<crate::casters::CasterRecord>(
+			wgpu::VertexStepMode::Instance,
+			&CASTER_INSTANCE,
+		),
+	)
+}
+
+/// Vertex, instance, and skin buffer layouts for whole depth-first parts reading
+/// the packed 12-byte position-only vertex stream (`GpuAsset::positions`).
+pub(crate) fn depth_vertex_layouts_packed() -> [wgpu::VertexBufferLayout<'static>; 3] {
+	let (vertex, skin, _) = shadow_vertex_layouts_packed();
+	let instance = buffer_layout::<crate::upload::InstanceRecord>(
+		wgpu::VertexStepMode::Instance,
+		&KNOCKOUT_INSTANCE,
+	);
+	[vertex, instance, skin]
+}
+
 /// Vertex, instance, and skin buffer layouts for the depth that is drawn before
 /// the scene, for whole parts or for those their material cuts parts out of.
 pub(crate) fn depth_vertex_layouts(is_cut: bool) -> [wgpu::VertexBufferLayout<'static>; 3] {
@@ -898,6 +1023,9 @@ pub(crate) struct ForwardPlus {
 	/// Whether they have contact shadows. The scene's depth is then drawn before
 	/// them in every view, and they draw only what is exactly as near.
 	pub contact: bool,
+	/// Whether this pipeline renders a blurred planar water reflection (`REFLECTION`
+	/// skips expensive far-blocker PCSS search while keeping close shadow filtering).
+	pub reflection: bool,
 }
 
 impl ForwardPlus {
@@ -1520,6 +1648,35 @@ impl Shared {
 		)
 	}
 
+	/// Companion non-contact, `REFLECTION = true` pipelines attached lazily to a
+	/// Forward+ `main` pipeline set for quarter-height planar water reflections.
+	pub fn reflection_pipelines(
+		&self,
+		device: &wgpu::Device,
+		main: &Pipelines,
+	) -> Option<Arc<Pipelines>> {
+		let fp = main.forward_plus.as_ref()?;
+		Some(
+			main.reflection
+				.get_or_init(|| {
+					Arc::new(self.compile(
+						device,
+						main.format,
+						main.multisample.count,
+						main.stencil,
+						None,
+						Some(ForwardPlus {
+							group3: fp.group3.clone(),
+							shadows: fp.shadows,
+							contact: false,
+							reflection: true,
+						}),
+					))
+				})
+				.clone(),
+		)
+	}
+
 	/// Compiles the pipeline that draws `variant`, or waits for a thread that is
 	/// on it, unless `pipelines` has it.
 	pub fn compile_mesh(&self, device: &wgpu::Device, pipelines: &Pipelines, variant: Variant) {
@@ -1645,6 +1802,7 @@ impl Shared {
 			knockouts: OnceLock::new(),
 			knockouts_solid: OnceLock::new(),
 			sky: OnceLock::new(),
+			reflection: OnceLock::new(),
 			meshes: (0..Variant::SETS * Variant::IN_SET)
 				.map(|_| OnceLock::new())
 				.collect(),
@@ -1671,27 +1829,22 @@ impl Shared {
 		let has_depth =
 			!variant.blend && forward_plus.is_some_and(|forward_plus| forward_plus.contact);
 		let stereo = pipelines.multiview_mask.is_some();
-		let vertex = wgpu::vertex_attr_array![
-			0 => Float32x3,
-			1 => Float32x3,
-			2 => Float32x4,
-			3 => Unorm8x4,
-			15 => Snorm8x4,
-		];
-		let instance = wgpu::vertex_attr_array![
-			4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
-			8 => Float32x4, 9 => Float32x4, 10 => Float32x4, 11 => Uint32x4,
-			14 => Float32x4,
-		];
+		let slim = !variant.class.is_ground() && (variant.class.parts() & 2) == 0;
+		let varyings = if slim {
+			variant.varyings
+		} else {
+			Varyings::Full
+		};
+		let (vertex_attrs, instance_attrs) = mesh_buffer_attrs(varyings, slim);
 		let skin = wgpu::vertex_attr_array![12 => Uint16x4, 13 => Unorm16x4];
 		let mut buffers = vec![
 			Some(buffer_layout::<crate::asset::Vertex>(
 				wgpu::VertexStepMode::Vertex,
-				&vertex,
+				vertex_attrs,
 			)),
 			Some(buffer_layout::<crate::upload::InstanceRecord>(
 				wgpu::VertexStepMode::Instance,
-				&instance,
+				instance_attrs,
 			)),
 		];
 
@@ -1705,12 +1858,8 @@ impl Shared {
 		let mut targets = color_target(pipelines.format, variant.blend);
 		// OpenGL ES 3.0 has no other way for a shader to choose samples.
 		let is_gl = device.adapter_info().backend == wgpu::Backend::Gl;
-		let alpha_covers = variant.covers_samples && is_gl;
-		let fragment_entry = if variant.covers_samples && !is_gl {
-			"fs_mesh_covered"
-		} else {
-			"fs_mesh"
-		};
+		let alpha_covers = variant.coverage == Coverage::Covered && is_gl;
+		let (vertex_entry, fragment_entry) = mesh_entry_points(varyings, slim, variant, is_gl);
 
 		// Its alpha says which samples it covers, and is not the picture's.
 		if alpha_covers {
@@ -1731,10 +1880,12 @@ impl Shared {
 
 		let mut constants = vec![variant.parts()];
 
-		// Only the Forward+ shader has this one, and WebGL2 never has that shader.
+		// Only the Forward+ shader has these, and WebGL2 never has that shader.
 		if let Some(forward_plus) = forward_plus {
 			let shadows = f64::from(u8::from(forward_plus.shadows));
+			let reflection = f64::from(u8::from(forward_plus.reflection));
 			constants.push(("SHADOW_MAPS", shadows));
+			constants.push(("REFLECTION", reflection));
 		}
 
 		device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1742,11 +1893,7 @@ impl Shared {
 			layout: Some(layout),
 			vertex: wgpu::VertexState {
 				module: shader,
-				entry_point: Some(if variant.skinned {
-					"vs_skinned"
-				} else {
-					"vs_static"
-				}),
+				entry_point: Some(vertex_entry),
 
 				compilation_options: wgpu::PipelineCompilationOptions::default(),
 				buffers: &buffers,
@@ -2157,23 +2304,154 @@ impl Shared {
 	}
 }
 
+/// Static vertex and instance attribute slices for each varying packing tier.
+fn mesh_buffer_attrs(
+	varyings: Varyings,
+	slim: bool,
+) -> (
+	&'static [wgpu::VertexAttribute],
+	&'static [wgpu::VertexAttribute],
+) {
+	const FULL_VERTEX: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+		0 => Float32x3,
+		1 => Float32x3,
+		2 => Float32x4,
+		3 => Unorm8x4,
+		15 => Snorm8x4,
+	];
+	const COMPACT_VERTEX: [wgpu::VertexAttribute; 3] = [
+		wgpu::VertexAttribute {
+			format: wgpu::VertexFormat::Float32x3,
+			offset: std::mem::offset_of!(crate::asset::Vertex, position) as u64,
+			shader_location: 0,
+		},
+		wgpu::VertexAttribute {
+			format: wgpu::VertexFormat::Float32x3,
+			offset: std::mem::offset_of!(crate::asset::Vertex, normal) as u64,
+			shader_location: 1,
+		},
+		wgpu::VertexAttribute {
+			format: wgpu::VertexFormat::Float32x2,
+			offset: std::mem::offset_of!(crate::asset::Vertex, uv) as u64,
+			shader_location: 2,
+		},
+	];
+	const COMPACT_NORMAL_VERTEX: [wgpu::VertexAttribute; 4] = [
+		COMPACT_VERTEX[0],
+		COMPACT_VERTEX[1],
+		COMPACT_VERTEX[2],
+		wgpu::VertexAttribute {
+			format: wgpu::VertexFormat::Snorm8x4,
+			offset: std::mem::offset_of!(crate::asset::Vertex, tangent) as u64,
+			shader_location: 15,
+		},
+	];
+	const FULL_INSTANCE: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
+		4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
+		8 => Float32x4, 9 => Float32x4, 10 => Float32x4, 11 => Uint32x4,
+		14 => Float32x4,
+	];
+	const COMPACT_INSTANCE: [wgpu::VertexAttribute; 5] = [
+		wgpu::VertexAttribute {
+			format: wgpu::VertexFormat::Float32x4,
+			offset: 0,
+			shader_location: 4,
+		},
+		wgpu::VertexAttribute {
+			format: wgpu::VertexFormat::Float32x4,
+			offset: 16,
+			shader_location: 5,
+		},
+		wgpu::VertexAttribute {
+			format: wgpu::VertexFormat::Float32x4,
+			offset: 32,
+			shader_location: 6,
+		},
+		wgpu::VertexAttribute {
+			format: wgpu::VertexFormat::Float32x4,
+			offset: 48,
+			shader_location: 7,
+		},
+		wgpu::VertexAttribute {
+			format: wgpu::VertexFormat::Uint32x4,
+			offset: std::mem::offset_of!(crate::upload::InstanceRecord, params) as u64,
+			shader_location: 11,
+		},
+	];
+
+	let vertex = match varyings {
+		Varyings::Compact => &COMPACT_VERTEX[..],
+		Varyings::CompactNormal => &COMPACT_NORMAL_VERTEX[..],
+		Varyings::Full => &FULL_VERTEX[..],
+	};
+	let instance = match (varyings, slim) {
+		(Varyings::Compact | Varyings::CompactNormal, _) => &COMPACT_INSTANCE[..],
+		(Varyings::Full, true) => &FULL_INSTANCE[..8],
+		(Varyings::Full, false) => &FULL_INSTANCE[..],
+	};
+	(vertex, instance)
+}
+
+/// Vertex and fragment entry-point names for a mesh pipeline variant.
+fn mesh_entry_points(
+	varyings: Varyings,
+	slim: bool,
+	variant: Variant,
+	is_gl: bool,
+) -> (&'static str, &'static str) {
+	let vertex = match (varyings, slim, variant.skinned) {
+		(Varyings::Compact, _, true) => "vs_skinned_compact",
+		(Varyings::Compact, _, false) => "vs_static_compact",
+		(Varyings::CompactNormal, _, true) => "vs_skinned_compact_normal",
+		(Varyings::CompactNormal, _, false) => "vs_static_compact_normal",
+		(Varyings::Full, true, true) => "vs_skinned_slim",
+		(Varyings::Full, true, false) => "vs_static_slim",
+		(Varyings::Full, false, true) => "vs_skinned",
+		(Varyings::Full, false, false) => "vs_static",
+	};
+	let fragment = match (varyings, slim, variant.coverage) {
+		(Varyings::Compact, _, Coverage::Solid) => "fs_mesh_solid_compact",
+		(Varyings::Compact, _, Coverage::Masked) => "fs_mesh_compact",
+		(Varyings::Compact, _, Coverage::Covered) if is_gl => "fs_mesh_compact",
+		(Varyings::Compact, _, Coverage::Covered) => "fs_mesh_covered_compact",
+		(Varyings::CompactNormal, _, Coverage::Solid) => "fs_mesh_solid_compact_normal",
+		(Varyings::CompactNormal, _, Coverage::Masked) => "fs_mesh_compact_normal",
+		(Varyings::CompactNormal, _, Coverage::Covered) if is_gl => "fs_mesh_compact_normal",
+		(Varyings::CompactNormal, _, Coverage::Covered) => "fs_mesh_covered_compact_normal",
+		(Varyings::Full, true, Coverage::Solid) => "fs_mesh_solid_slim",
+		(Varyings::Full, true, Coverage::Masked) => "fs_mesh_slim",
+		(Varyings::Full, true, Coverage::Covered) if is_gl => "fs_mesh_slim",
+		(Varyings::Full, true, Coverage::Covered) => "fs_mesh_covered_slim",
+		(Varyings::Full, false, Coverage::Solid) => "fs_mesh_solid",
+		(Varyings::Full, false, Coverage::Masked) => "fs_mesh",
+		(Varyings::Full, false, Coverage::Covered) if is_gl => "fs_mesh",
+		(Varyings::Full, false, Coverage::Covered) => "fs_mesh_covered",
+	};
+	(vertex, fragment)
+}
+
 #[cfg(test)]
 mod tests {
 	#[test]
 	fn each_variant_has_a_place_of_its_own() {
+		use super::Coverage;
 		use super::MeshClass;
 		use super::Variant;
+		use super::Varyings;
 
 		let variants = MeshClass::ALL.into_iter().flat_map(|class| {
-			[(false, false), (false, true), (true, false), (true, true)]
-				.into_iter()
-				.flat_map(move |(probes, covers_samples)| {
-					Variant::all(class).map(move |variant| Variant {
-						covers_samples,
-						probes,
-						..variant
+			[false, true].into_iter().flat_map(move |probes| {
+				Varyings::ALL.into_iter().flat_map(move |varyings| {
+					Coverage::ALL.into_iter().flat_map(move |coverage| {
+						Variant::all(class).map(move |variant| Variant {
+							coverage,
+							probes,
+							varyings,
+							..variant
+						})
 					})
 				})
+			})
 		});
 		assert!(
 			variants

@@ -37,6 +37,10 @@ fn surface_reflectance(surface: Surface) -> Reflectance {
 
 // How much of what the surface reflects from the direction `r` reaches it.
 fn reflection_past(surface: Surface, r: vec3<f32>, v: vec3<f32>, n_dot_v: f32, roughness: f32) -> f32 {
+	if (REFLECTION) {
+		let above = clamp(dot(surface.geo_n, r), 0.0, 1.0);
+		return above * above;
+	}
 	if (CONTACT_SHADOWS) {
 		let past = surface.mirrored;
 		return reflection_occlusion(r, v, surface.geo_n, n_dot_v, roughness, past.x) * past.y;
@@ -59,8 +63,9 @@ fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32
 	let v_dot_h = clamp(dot(v, h), 0.0, 1.0);
 	let fresnel = fresnel_schlick(reflectance.specular, reflectance.edge, v_dot_h);
 	let specular = distribution(n_dot_h, alpha) * visibility(n_dot_v, n_dot_l, alpha) * fresnel;
+	let bump = select(1.0, bump_light(n, surface.geo_n, l), !REFLECTION && (material.flags.z & 4u) != 0u);
 	let direct = (reflectance.diffuse * (1.0 - fresnel) / PI + specular)
-		* globals.light_color.rgb * globals.light_direction.w * n_dot_l * bump_light(n, surface.geo_n, l) * sun;
+		* globals.light_color.rgb * globals.light_direction.w * n_dot_l * bump * sun;
 	if (SKIN) {
 		sent.past = way_past(surface.thickness);
 	}

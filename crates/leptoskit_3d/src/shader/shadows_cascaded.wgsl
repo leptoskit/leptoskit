@@ -38,6 +38,10 @@ struct LightingHeader {
 // of pipelines without, for scenes that have lamps and no shadows: code that is
 // compiled in costs a frame time even where it is never run.
 override SHADOW_MAPS: bool = true;
+// Whether this pipeline draws a quarter-height blurred planar water reflection:
+// skips expensive far-blocker PCSS search/Vogel penumbra while keeping exact
+// cascade coverage and 16-texel B-spline close filtering.
+override REFLECTION: bool = false;
 
 @group(3) @binding(0) var<uniform> lighting: LightingHeader;
 @group(3) @binding(4) var csm_shadow_map: texture_depth_2d_array;
@@ -412,6 +416,33 @@ fn sun_visibility_at(
 	if (!SHADOW_MAPS || lighting.shadow_params.x < 0.5) {
 		return 1.0;
 	}
+	if (REFLECTION) {
+		let facing = (lighting.to_light * vec4<f32>(normal, 0.0)).xyz;
+		if (facing.z < 0.0) {
+			return 0.0;
+		}
+		let last = u32(lighting.shadow_extra.x + 0.5) - 1u;
+		let left = shadow_left(view_depth, last);
+		if (left <= 0.0) {
+			return 1.0;
+		}
+		let point = lit_point(world_position, facing);
+		let cascade = covering(point, cascade_at(view_depth, last, 0.0), last);
+		let at = in_cascade(point, cascade);
+		if (!is_covered(at)) {
+			return 1.0;
+		}
+		let map = lighting.cascades[cascade];
+		let bias = (facing.z * RAISE * map.scale.w + CLEAR) * map.scale.z;
+		let lit = textureSampleCompareLevel(
+			csm_shadow_map,
+			shadow_cmp_sampler,
+			at.xy,
+			i32(cascade),
+			at.z + bias,
+		);
+		return mix(1.0, lit, left);
+	}
 	let quad = floor(pixel * 0.5);
 	let place = floor(pixel) - quad * 2.0;
 	let side = (0.5 - place) * vec2<f32>(dpdxFine(place.x), dpdyFine(place.y));
@@ -448,16 +479,19 @@ fn sun_visibility_at(
 	// edge of shade, a pixel that is on it still reads for the others of its four: their
 	// own texels alone can all be too far off to count.
 	let reads = spread.z > 0.0 && left > 0.0 && is_covered(in_cascade(point, cascade));
+	let has_sun_width = !REFLECTION && lighting.shadow_extra.z > 0.0;
 	let rise = rise_over(map.scale.w, bend);
 	var found = Look(vec4<f32>(-1.0), 0.0, vec2<f32>(0.0));
 	if (reads) {
 		found = look_at(select(point, middle.xyz, together), facing, rise, cascade, base);
-		found.far += look_around(point, cascade, last, turn, SEARCH * (1.0 + noise));
+		if (has_sun_width) {
+			found.far += look_around(point, cascade, last, turn, SEARCH * (1.0 + noise));
+		}
 	}
 	let weight = f32(reads);
 	let shared_look = quad_mean(vec4<f32>(found.far, found.contact, weight), side);
 	var past = 1.0;
-	if (reads && shared_look.y > 0.0) {
+	if (has_sun_width && reads && shared_look.y > 0.0) {
 		past = filter_far(point, facing, rise / map.scale.w, cascade, last, shared_look.x / shared_look.y, turn);
 	}
 

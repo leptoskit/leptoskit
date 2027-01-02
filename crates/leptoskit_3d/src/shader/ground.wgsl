@@ -133,6 +133,11 @@ fn thickness_of(in: Varyings) -> f32 {
 	return 0.0;
 }
 
+// Ground is never cut out, so solid and masked readers are identical.
+fn read_surface_solid(in: Varyings, front: bool) -> Surface {
+	return read_surface(in, front);
+}
+
 fn read_surface(in: Varyings, front: bool) -> Surface {
 	var surface = bare_surface(in, front);
 	let at = in.local.xz;

@@ -44,6 +44,45 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 	var surface = read_surface(in, front);
 	surface.bend = bend;
 	surface.thickness = thickness;
+	return shade_mesh(in, surface, sun, toon);
+}
+
+// Same as `mesh_fragment`, with no `discard` anywhere in its call graph so
+// opaque and blended pipelines keep Apple Silicon hardware HSR and Early-Z on.
+fn mesh_fragment_solid(in: Varyings, front: bool) -> vec4<f32> {
+	if (STYLES && globals.style.x > 1.5) {
+		return print_shade_solid(in, front);
+	}
+	let toon = STYLES && globals.style.x > 0.5;
+	// Looked up before the material, which costs less: see `sun_visibility_at`.
+	var sun = 1.0;
+	var bend = 0.0;
+	var thickness = 0.0;
+	if (!toon && material.flags.y == 0u) {
+		var lit_normal = own_normal(in, front);
+		if (THIN) {
+			lit_normal *= select(-1.0, 1.0, dot(lit_normal, globals.light_direction.xyz) >= 0.0);
+		}
+		var lit_place = in.world_depth.xyz;
+		let bend_to_sun = bend_toward(lit_normal, lit_place, globals.light_direction.xyz);
+		if (SKIN) {
+			bend = bend_of(lit_normal, lit_place);
+			thickness = thickness_of(in);
+			let way = way_in(lit_normal, globals.light_direction.xyz, thickness, widest_edge(bend));
+			lit_place += globals.light_direction.xyz * way.w;
+			lit_normal = way.xyz;
+		}
+		sun = sun_visibility_at(in.clip.xy, globals.pattern, lit_place, lit_normal, bend_to_sun, in.world_depth.w);
+	}
+	var surface = read_surface_solid(in, front);
+	surface.bend = bend;
+	surface.thickness = thickness;
+	return shade_mesh(in, surface, sun, toon);
+}
+
+fn shade_mesh(in: Varyings, surface_in: Surface, sun_in: f32, toon: bool) -> vec4<f32> {
+	var surface = surface_in;
+	var sun = sun_in;
 	if (CONTACT_SHADOWS) {
 		// After the material and the sun's shadow, so that it isn't kept through all their
 		// lookups. That takes 0.05 ms less in a frame of 2560 x 1440 on an M4.

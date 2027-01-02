@@ -31,6 +31,43 @@ struct Instance {
 	@location(14) ink: vec4<f32>,
 }
 
+// Instance attributes for non-styled PBR draws (`!STYLES`), omitting `ink`.
+struct SlimInstance {
+	@location(4) model_0: vec4<f32>,
+	@location(5) model_1: vec4<f32>,
+	@location(6) model_2: vec4<f32>,
+	@location(7) model_3: vec4<f32>,
+	@location(8) tint: vec4<f32>,
+	@location(9) emissive: vec4<f32>,
+	@location(10) rim: vec4<f32>,
+	@location(11) params: vec4<u32>,
+}
+
+// Minimal vertex and instance inputs for compact PBR draws without `TEXCOORD_1`,
+// vertex colours, or per-instance tint/emissive/rim/wet overrides.
+struct CompactVertex {
+	@builtin(vertex_index) index: u32,
+	@location(0) position: vec3<f32>,
+	@location(1) normal: vec3<f32>,
+	@location(2) uv: vec2<f32>,
+}
+
+struct CompactNormalVertex {
+	@builtin(vertex_index) index: u32,
+	@location(0) position: vec3<f32>,
+	@location(1) normal: vec3<f32>,
+	@location(2) uv: vec2<f32>,
+	@location(15) tangent: vec4<f32>,
+}
+
+struct CompactInstance {
+	@location(4) model_0: vec4<f32>,
+	@location(5) model_1: vec4<f32>,
+	@location(6) model_2: vec4<f32>,
+	@location(7) model_3: vec4<f32>,
+	@location(11) params: vec4<u32>,
+}
+
 struct Vertex {
 	@builtin(vertex_index) index: u32,
 	@location(0) position: vec3<f32>,
@@ -54,9 +91,9 @@ struct Varyings {
 	@location(1) normal: vec3<f32>,
 	@location(2) uv: vec4<f32>,
 	@location(3) color: vec4<f32>,
-	@location(4) tint: vec4<f32>,
-	@location(5) emissive: vec4<f32>,
-	@location(6) rim: vec4<f32>,
+	@location(4) @interpolate(flat) tint: vec4<f32>,
+	@location(5) @interpolate(flat) emissive: vec4<f32>,
+	@location(6) @interpolate(flat) rim: vec4<f32>,
 	// x: rim power; y: additive flag (0.0 or 1.0); z: how wet the part is.
 	@location(7) @interpolate(flat) part: vec3<f32>,
 	@location(8) @interpolate(flat) ink: vec4<f32>,
@@ -68,6 +105,166 @@ struct Varyings {
 	@location(10) @interpolate(flat) print_meta: u32,
 	// World-space MikkTSpace tangent xyz and handedness w.
 	@location(11) tangent: vec4<f32>,
+}
+
+// Compact varyings for non-styled PBR draws (`!STYLES && !GROUND`): drops `ink`,
+// `local`, and `print_meta` and packs flat per-instance tint/emissive/rim into
+// f16 pairs, cutting Apple Silicon TBDR parameter buffer writes by 34%.
+struct SlimVaryings {
+	@builtin(position) clip: vec4<f32>,
+	@location(0) world_depth: vec4<f32>,
+	@location(1) normal: vec3<f32>,
+	@location(2) uv: vec4<f32>,
+	@location(3) color: vec4<f32>,
+	@location(4) tangent: vec4<f32>,
+	@location(5) @interpolate(flat) tint_emissive: vec4<u32>,
+	@location(6) @interpolate(flat) rim_params: vec4<u32>,
+}
+
+fn finish_slim(
+	world: vec4<f32>,
+	normal: vec3<f32>,
+	tangent: vec4<f32>,
+	vertex: Vertex,
+	instance: SlimInstance,
+) -> SlimVaryings {
+	var out: SlimVaryings;
+	out.clip = globals.view_projection * world;
+	out.world_depth = vec4<f32>(world.xyz, -(globals.view * world).z);
+	out.normal = normal;
+	out.uv = vertex.uv;
+	out.color = vertex.color;
+	out.tangent = tangent;
+	out.tint_emissive = vec4<u32>(
+		pack2x16float(instance.tint.xy),
+		pack2x16float(instance.tint.zw),
+		pack2x16float(instance.emissive.xy),
+		pack2x16float(instance.emissive.zw),
+	);
+	out.rim_params = vec4<u32>(
+		pack2x16float(instance.rim.xy),
+		pack2x16float(instance.rim.zw),
+		instance.params.z,
+		instance.params.w,
+	);
+	return out;
+}
+
+fn unpack_slim(s: SlimVaryings) -> Varyings {
+	var out: Varyings;
+	out.clip = s.clip;
+	out.world_depth = s.world_depth;
+	out.normal = s.normal;
+	out.uv = s.uv;
+	out.color = s.color;
+	out.tint = vec4<f32>(unpack2x16float(s.tint_emissive.x), unpack2x16float(s.tint_emissive.y));
+	out.emissive = vec4<f32>(unpack2x16float(s.tint_emissive.z), unpack2x16float(s.tint_emissive.w));
+	out.rim = vec4<f32>(unpack2x16float(s.rim_params.x), unpack2x16float(s.rim_params.y));
+	out.part = vec3<f32>(
+		bitcast<f32>(s.rim_params.z),
+		f32(s.rim_params.w & 1u),
+		f32((s.rim_params.w >> 1u) & 255u) / 255.0,
+	);
+	out.ink = vec4<f32>(0.0);
+	out.local = vec3<f32>(0.0);
+	out.print_meta = 0u;
+	out.tangent = s.tangent;
+	return out;
+}
+
+// Minimal varyings for non-styled PBR meshes without normal maps, `TEXCOORD_1`,
+// vertex colours, or per-instance overrides (3.5x smaller TBDR parameter buffer
+// than full `Varyings`). View-space depth is reconstructed in the fragment
+// shader from `world` and `globals.view` in 3 FMAs. The 4-byte flat `flags`
+// scalar keeps MSAA silhouette interpolation bit-identical with `Varyings` on
+// Apple Silicon.
+struct CompactVaryings {
+	@builtin(position) clip: vec4<f32>,
+	@location(0) world: vec3<f32>,
+	@location(1) normal: vec3<f32>,
+	@location(2) uv: vec2<f32>,
+	@location(3) @interpolate(flat) flags: u32,
+}
+
+// Compact varyings for plain normal-mapped / anisotropic glTF primitives
+// without `TEXCOORD_1`, vertex colours, or per-instance overrides (2.7x smaller
+// TBDR parameter buffer than full `Varyings`, 1.8x smaller than `SlimVaryings`).
+struct CompactNormalVaryings {
+	@builtin(position) clip: vec4<f32>,
+	@location(0) world: vec3<f32>,
+	@location(1) normal: vec3<f32>,
+	@location(2) uv: vec2<f32>,
+	@location(3) tangent: vec4<f32>,
+	@location(4) @interpolate(flat) flags: u32,
+}
+
+fn view_depth_of(world: vec3<f32>) -> f32 {
+	return -(globals.view[0].z * world.x
+		+ globals.view[1].z * world.y
+		+ globals.view[2].z * world.z
+		+ globals.view[3].z);
+}
+
+fn finish_compact(world: vec4<f32>, normal: vec3<f32>, uv: vec2<f32>) -> CompactVaryings {
+	var out: CompactVaryings;
+	out.clip = globals.view_projection * world;
+	out.world = world.xyz;
+	out.normal = normal;
+	out.uv = uv;
+	out.flags = 0u;
+	return out;
+}
+
+fn finish_compact_normal(
+	world: vec4<f32>,
+	normal: vec3<f32>,
+	uv: vec2<f32>,
+	tangent: vec4<f32>,
+) -> CompactNormalVaryings {
+	var out: CompactNormalVaryings;
+	out.clip = globals.view_projection * world;
+	out.world = world.xyz;
+	out.normal = normal;
+	out.uv = uv;
+	out.tangent = tangent;
+	out.flags = 0u;
+	return out;
+}
+
+fn unpack_compact(c: CompactVaryings) -> Varyings {
+	var out: Varyings;
+	out.clip = c.clip;
+	out.world_depth = vec4<f32>(c.world, view_depth_of(c.world));
+	out.normal = c.normal;
+	out.uv = vec4<f32>(c.uv, c.uv);
+	out.color = vec4<f32>(1.0);
+	out.tint = vec4<f32>(1.0);
+	out.emissive = vec4<f32>(0.0, 0.0, 0.0, -1.0);
+	out.rim = vec4<f32>(0.0);
+	out.part = vec3<f32>(0.0, 0.0, f32(c.flags));
+	out.ink = vec4<f32>(0.0);
+	out.local = vec3<f32>(0.0);
+	out.print_meta = 0u;
+	out.tangent = vec4<f32>(0.0);
+	return out;
+}
+
+fn unpack_compact_normal(c: CompactNormalVaryings) -> Varyings {
+	var out: Varyings;
+	out.clip = c.clip;
+	out.world_depth = vec4<f32>(c.world, view_depth_of(c.world));
+	out.normal = c.normal;
+	out.uv = vec4<f32>(c.uv, c.uv);
+	out.color = vec4<f32>(1.0);
+	out.tint = vec4<f32>(1.0);
+	out.emissive = vec4<f32>(0.0, 0.0, 0.0, -1.0);
+	out.rim = vec4<f32>(0.0);
+	out.part = vec3<f32>(0.0, 0.0, f32(c.flags));
+	out.ink = vec4<f32>(0.0);
+	out.local = vec3<f32>(0.0);
+	out.print_meta = 0u;
+	out.tangent = c.tangent;
+	return out;
 }
 
 // A joint matrix, stored as the three rows of its affine part.
@@ -161,6 +358,9 @@ fn morph(header_at: u32, vertex: u32, position: ptr<function, vec3<f32>>, normal
 // rest pose, which ink on the surface reads. `params`' high half carries
 // `log2(units)` as a half float so quantized and large scales stay normal.
 fn local_position(position: vec3<f32>, params: u32) -> vec3<f32> {
+	if ((params >> 16u) == 0u) {
+		return position;
+	}
 	return position * exp2(unpack2x16float(params).y);
 }
 
@@ -216,9 +416,10 @@ fn static_vertex(vertex: Vertex, instance: Instance) -> Varyings {
 	morph(instance.params.y, vertex.index, &position, &normal);
 	let world = model * vec4<f32>(position, 1.0);
 	let m = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz);
-	let cofactor = cofactor_matrix(m);
+	let c0 = cross(m[1], m[2]);
+	let det_sign = select(1.0, -1.0, dot(m[0], c0) < 0.0);
+	let cofactor = mat3x3<f32>(c0 * det_sign, cross(m[2], m[0]) * det_sign, cross(m[0], m[1]) * det_sign);
 	let world_n = normalize_nonzero(cofactor * normal, vec3<f32>(0.0, 1.0, 0.0));
-	let det_sign = select(1.0, -1.0, dot(m[0], cross(m[1], m[2])) < 0.0);
 	let world_t = normalize_nonzero(m * vertex.tangent.xyz, vec3<f32>(1.0, 0.0, 0.0));
 	let handedness = select(1.0, -1.0, vertex.tangent.w < 0.0) * det_sign;
 	return finish(world, world_n, vec4<f32>(world_t, handedness), vertex, instance);
@@ -261,6 +462,120 @@ fn moved_directions(vertex: Vertex, header_at: u32, m: mat3x3<f32>, joints: mat4
 		}
 	}
 	return mat2x3<f32>(m * u + joints * balanced(weights[0].xyz), m * v + joints * balanced(weights[1].xyz));
+}
+
+fn static_vertex_slim(vertex: Vertex, instance: SlimInstance) -> SlimVaryings {
+	let model = mat4x4<f32>(instance.model_0, instance.model_1, instance.model_2, instance.model_3);
+	var position = vertex.position;
+	var normal = vertex.normal;
+	morph(instance.params.y, vertex.index, &position, &normal);
+	let world = model * vec4<f32>(position, 1.0);
+	let m = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz);
+	let c0 = cross(m[1], m[2]);
+	let det_sign = select(1.0, -1.0, dot(m[0], c0) < 0.0);
+	let cofactor = mat3x3<f32>(c0 * det_sign, cross(m[2], m[0]) * det_sign, cross(m[0], m[1]) * det_sign);
+	let world_n = normalize_nonzero(cofactor * normal, vec3<f32>(0.0, 1.0, 0.0));
+	let world_t = normalize_nonzero(m * vertex.tangent.xyz, vec3<f32>(1.0, 0.0, 0.0));
+	let handedness = select(1.0, -1.0, vertex.tangent.w < 0.0) * det_sign;
+	return finish_slim(world, world_n, vec4<f32>(world_t, handedness), vertex, instance);
+}
+
+fn skinned_vertex_slim(vertex: Vertex, skin: Skin, instance: SlimInstance) -> SlimVaryings {
+	var position = vertex.position;
+	var normal = vertex.normal;
+	morph(instance.params.y, vertex.index, &position, &normal);
+	let first = instance.params.x;
+	let rows = skin_rows(first, skin);
+	let world = skin_position(rows, position);
+	let m = skin_linear(rows);
+	let c0 = cross(m[1], m[2]);
+	let det_sign = select(1.0, -1.0, dot(m[0], c0) < 0.0);
+	var moved_n = vec3<f32>(0.0);
+	var moved_t = vec3<f32>(0.0);
+	if ((instance.params.w & FOLLOWS_SURFACE) != 0u) {
+		let p = vec4<f32>(position, 1.0);
+		let joints = mat4x3<f32>(
+			(joint(first, skin.joints.x) * p - world).xyz,
+			(joint(first, skin.joints.y) * p - world).xyz,
+			(joint(first, skin.joints.z) * p - world).xyz,
+			(joint(first, skin.joints.w) * p - world).xyz,
+		);
+		let directions = moved_directions(vertex, instance.params.y, m, joints);
+		moved_n = cross(directions[0], directions[1]) * det_sign;
+		moved_t = directions[0];
+	} else {
+		let cofactor = mat3x3<f32>(c0 * det_sign, cross(m[2], m[0]) * det_sign, cross(m[0], m[1]) * det_sign);
+		moved_n = cofactor * normal;
+		moved_t = m * vertex.tangent.xyz;
+	}
+	let world_n = normalize_nonzero(moved_n, vec3<f32>(0.0, 1.0, 0.0));
+	let world_t = normalize_nonzero(moved_t, vec3<f32>(1.0, 0.0, 0.0));
+	let handedness = select(1.0, -1.0, vertex.tangent.w < 0.0) * det_sign;
+	return finish_slim(world, world_n, vec4<f32>(world_t, handedness), vertex, instance);
+}
+
+fn static_vertex_compact(vertex: CompactVertex, instance: CompactInstance) -> CompactVaryings {
+	let model = mat4x4<f32>(instance.model_0, instance.model_1, instance.model_2, instance.model_3);
+	var position = vertex.position;
+	var normal = vertex.normal;
+	morph(instance.params.y, vertex.index, &position, &normal);
+	let world = model * vec4<f32>(position, 1.0);
+	let m = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz);
+	let c0 = cross(m[1], m[2]);
+	let det_sign = select(1.0, -1.0, dot(m[0], c0) < 0.0);
+	let cofactor = mat3x3<f32>(c0 * det_sign, cross(m[2], m[0]) * det_sign, cross(m[0], m[1]) * det_sign);
+	let world_n = normalize_nonzero(cofactor * normal, vec3<f32>(0.0, 1.0, 0.0));
+	return finish_compact(world, world_n, vertex.uv);
+}
+
+fn skinned_vertex_compact(vertex: CompactVertex, skin: Skin, instance: CompactInstance) -> CompactVaryings {
+	var position = vertex.position;
+	var normal = vertex.normal;
+	morph(instance.params.y, vertex.index, &position, &normal);
+	let rows = skin_rows(instance.params.x, skin);
+	let world = skin_position(rows, position);
+	let m = skin_linear(rows);
+	let world_n = normalize_nonzero(cofactor_matrix(m) * normal, vec3<f32>(0.0, 1.0, 0.0));
+	return finish_compact(world, world_n, vertex.uv);
+}
+
+fn static_vertex_compact_normal(
+	vertex: CompactNormalVertex,
+	instance: CompactInstance,
+) -> CompactNormalVaryings {
+	let model = mat4x4<f32>(instance.model_0, instance.model_1, instance.model_2, instance.model_3);
+	var position = vertex.position;
+	var normal = vertex.normal;
+	morph(instance.params.y, vertex.index, &position, &normal);
+	let world = model * vec4<f32>(position, 1.0);
+	let m = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz);
+	let c0 = cross(m[1], m[2]);
+	let det_sign = select(1.0, -1.0, dot(m[0], c0) < 0.0);
+	let cofactor = mat3x3<f32>(c0 * det_sign, cross(m[2], m[0]) * det_sign, cross(m[0], m[1]) * det_sign);
+	let world_n = normalize_nonzero(cofactor * normal, vec3<f32>(0.0, 1.0, 0.0));
+	let world_t = normalize_nonzero(m * vertex.tangent.xyz, vec3<f32>(1.0, 0.0, 0.0));
+	let handedness = select(1.0, -1.0, vertex.tangent.w < 0.0) * det_sign;
+	return finish_compact_normal(world, world_n, vertex.uv, vec4<f32>(world_t, handedness));
+}
+
+fn skinned_vertex_compact_normal(
+	vertex: CompactNormalVertex,
+	skin: Skin,
+	instance: CompactInstance,
+) -> CompactNormalVaryings {
+	var position = vertex.position;
+	var normal = vertex.normal;
+	morph(instance.params.y, vertex.index, &position, &normal);
+	let rows = skin_rows(instance.params.x, skin);
+	let world = skin_position(rows, position);
+	let m = skin_linear(rows);
+	let c0 = cross(m[1], m[2]);
+	let det_sign = select(1.0, -1.0, dot(m[0], c0) < 0.0);
+	let cofactor = mat3x3<f32>(c0 * det_sign, cross(m[2], m[0]) * det_sign, cross(m[0], m[1]) * det_sign);
+	let world_n = normalize_nonzero(cofactor * normal, vec3<f32>(0.0, 1.0, 0.0));
+	let world_t = normalize_nonzero(m * vertex.tangent.xyz, vec3<f32>(1.0, 0.0, 0.0));
+	let handedness = select(1.0, -1.0, vertex.tangent.w < 0.0) * det_sign;
+	return finish_compact_normal(world, world_n, vertex.uv, vec4<f32>(world_t, handedness));
 }
 
 fn skinned_vertex(vertex: Vertex, skin: Skin, instance: Instance) -> Varyings {

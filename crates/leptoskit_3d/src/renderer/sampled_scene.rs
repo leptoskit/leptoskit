@@ -40,6 +40,8 @@ impl SampledScene {
 		let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
 		let depth_usage = if store_depth {
 			usage
+		} else if cfg!(not(target_arch = "wasm32")) {
+			wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT
 		} else {
 			wgpu::TextureUsages::RENDER_ATTACHMENT
 		};
