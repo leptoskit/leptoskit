@@ -121,7 +121,15 @@ const MAT4_FLOATS: usize = 16;
 
 /// Splits a `.glb` into its JSON and binary chunks; any other bytes are
 /// taken to be JSON.
-fn container(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), LoadError> {
+/// The embedded binary chunk of a `.glb` file alongside its byte offset.
+struct BinChunk<'a> {
+	offset: usize,
+	bytes: &'a [u8],
+}
+
+/// Splits a `.glb` container into its JSON and optional BIN chunk (with its
+/// byte offset inside `bytes`), or returns plain `.gltf` JSON with no BIN chunk.
+fn container(bytes: &[u8]) -> Result<(&[u8], Option<BinChunk<'_>>), LoadError> {
 	if !bytes.starts_with(b"glTF") {
 		return Ok((bytes, None));
 	}
@@ -157,7 +165,12 @@ fn container(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), LoadError> {
 		match kind {
 			0x4E4F_534A if json.is_none() => json = Some(&bytes[start..end]),
 
-			0x004E_4942 if bin.is_none() => bin = Some(&bytes[start..end]),
+			0x004E_4942 if bin.is_none() => {
+				bin = Some(BinChunk {
+					offset: start,
+					bytes: &bytes[start..end],
+				});
+			}
 			_ => {}
 		}
 
@@ -253,6 +266,8 @@ fn percent_decode(uri: &str) -> String {
 
 struct Document<'a> {
 	reload: Option<crate::image::Reader>,
+	embedded_reload: Option<(String, crate::image::RangeReader)>,
+	bin_offset: Option<usize>,
 	root: json::Root,
 	buffers: Vec<Cow<'a, [u8]>>,
 	views: Vec<Option<Vec<u8>>>,
@@ -323,7 +338,11 @@ impl<'a> Document<'a> {
 			return Err(LoadError::TooLarge("the file is larger than 128 MiB"));
 		}
 
-		let (json, bin) = container(bytes)?;
+		let (json, bin_chunk) = container(bytes)?;
+		let (bin_offset, bin) = match bin_chunk {
+			Some(chunk) => (Some(chunk.offset), Some(chunk.bytes)),
+			None => (None, None),
+		};
 		let root: json::Root =
 			serde_json::from_slice(json).map_err(|error| LoadError::Format(error.to_string()))?;
 
@@ -372,6 +391,8 @@ impl<'a> Document<'a> {
 		let views = (0..root.buffer_views.len()).map(|_| None).collect();
 		let mut document = Self {
 			reload: None,
+			embedded_reload: None,
+			bin_offset,
 			root,
 			buffers,
 			views,
@@ -463,6 +484,26 @@ impl<'a> Document<'a> {
 			.get(view.byte_offset..end)
 			.ok_or_else(|| malformed("a buffer view runs past its buffer"))?;
 		Ok((bytes, view.byte_stride))
+	}
+
+	/// Returns the exact byte range of `view_index` inside the original `.glb` file
+	/// when it points directly into the embedded BIN chunk (uncompressed).
+	fn embedded_range(&self, view_index: usize) -> Option<std::ops::Range<usize>> {
+		let bin_offset = self.bin_offset?;
+
+		if self.views.get(view_index)?.is_some() {
+			return None;
+		}
+
+		let view = self.root.buffer_views.get(view_index)?;
+
+		if view.buffer != 0 || self.root.buffers.first()?.uri.is_some() {
+			return None;
+		}
+
+		let start = bin_offset.checked_add(view.byte_offset)?;
+		let end = start.checked_add(view.byte_length)?;
+		Some(start..end)
 	}
 
 	fn accessor(&self, index: usize) -> Result<&json::Accessor, LoadError> {
@@ -609,7 +650,7 @@ pub(crate) fn load_with_options(
 	options: LoadOptions,
 	resolve: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<Asset, LoadError> {
-	load_model(bytes, options, resolve, None)
+	load_model(bytes, options, resolve, None, None)
 }
 
 pub(crate) fn load_model(
@@ -617,9 +658,11 @@ pub(crate) fn load_model(
 	options: LoadOptions,
 	resolve: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
 	reload: Option<crate::image::Reader>,
+	embedded_reload: Option<(String, crate::image::RangeReader)>,
 ) -> Result<Asset, LoadError> {
 	let mut document = Document::parse(bytes, resolve)?;
 	document.reload = reload;
+	document.embedded_reload = embedded_reload;
 	let mut asset = Asset::default();
 	load_nodes(&document, &mut asset)?;
 	load_materials(&document, &mut asset, resolve)?;
@@ -1191,9 +1234,24 @@ fn load_image(
 	// A `data:` URI is the whole image, not a name for it.
 	let uri = image.uri.as_deref().filter(|uri| !uri.starts_with("data:"));
 	let name = image.name.as_deref().or(uri).unwrap_or_default().to_owned();
+
+	if let Some(view) = image.buffer_view {
+		let loader = document
+			.embedded_reload
+			.as_ref()
+			.zip(document.embedded_range(view))
+			.map(|((label, reader), range)| {
+				let reader = reader.clone();
+				let load: crate::image::BytesLoader =
+					std::sync::Arc::new(move || reader(range.clone()));
+				(format!("{label}#{view}"), load)
+			});
+
+		return NamedImage::new_with_loader(name, bytes, loader).map_err(LoadError::Image);
+	}
+
 	let reload = uri
 		.zip(document.reload.as_ref())
-		.filter(|_| image.buffer_view.is_none())
 		.map(|(path, read)| (percent_decode(path), read.clone()));
 	NamedImage::new(name, bytes, reload).map_err(LoadError::Image)
 }

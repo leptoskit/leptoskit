@@ -526,7 +526,6 @@ impl GpuAsset {
 			wgpu::BufferUsages::INDEX,
 		);
 		drop(arrays);
-		asset.release();
 		let (morphs, morphs_view) = upload_morphs(device, queue, shared, asset);
 
 		let mut textures = Textures::new(device, queue, caps, asset, store);
@@ -762,6 +761,10 @@ impl GpuAsset {
 			});
 		}
 
+		let unreadable_textures = textures.unreadable();
+		let textures = textures.into_held();
+		asset.release();
+
 		Self {
 			id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
 			vertices,
@@ -773,8 +776,8 @@ impl GpuAsset {
 			morphs,
 			morphs_view,
 			materials,
-			unreadable_textures: textures.unreadable(),
-			textures: textures.into_held(),
+			unreadable_textures,
+			textures,
 		}
 	}
 }
