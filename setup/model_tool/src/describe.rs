@@ -335,6 +335,8 @@ fn overview(examples: &[Example]) -> Value {
 			"integrity": "a cached result carries its digest and is checked when read; a \
 				revision that is published again is checked against the digests in its record. \
 				Damage fails with invalid-store and the path to move away, and is never published",
+			"textures": "revisions share the files of their textures through hard links, so those \
+				are read-only. Copy one to edit it",
 			"cacheBytes": CACHE_BYTES,
 			"revisionsKept": REVISIONS_KEPT,
 		},
