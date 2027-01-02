@@ -3,6 +3,7 @@
 This private executable is where the [modelling engine](../../docs/design/modelling-engine.md) is tried out. It does two things:
 
 - It evaluates a **recipe**, a JSON file that describes an asset, into checked GLB and KTX2 files, and answers questions about the result as JSON. It draws the result from a **camera** file with the renderer the game uses, and compares two revisions picture by picture. This is slices 3, 4 and 5, and the part an agent uses.
+- It bakes deterministic high-to-low tangent-space normal and cosine-weighted AO maps (`bake`, `bench bake`) and generates/audits coverage-preserving alpha cutout mip chains (`query coverage`). This is slice 8.
 - It keeps the fixed `stone` command of slice 1, which builds the [RPG beach stone](https://github.com/leptoskit/rpg/tree/fbc14bb336dad3167c56b767571f98252244c072/art/blender/props) without a recipe. The stone recipe must give the same five files, byte for byte.
 
 Run from the workspace root. The tool encodes textures itself and needs no other program. `ktx` of [KTX-Software](https://github.com/KhronosGroup/KTX-Software) is only for comparing with it, as [Encoders](#encoders) explains; the files here were checked with version 4.4.2. Only pictures need a GPU or a software Vulkan adapter, as [Pictures](#pictures) explains.
@@ -405,6 +406,29 @@ Two more measurements of the same recipe and host. Both start from an empty stor
 `"$tool" bench visibility` times the rays of task K alone: 16,777,216 of them from the points of a surface of 200,000 triangles, with the tree built anew each time. It took 0.96 seconds on four cores and 3.2 on one (`RAYON_NUM_THREADS=1`), in 94 MiB, where the target for the whole task is 5 seconds. The reply holds a digest of every answer, which is the same for any number of threads.
 
 `"$tool" bench fit` is task I of the contract: a made-up head of 20,000 points and twelve modes, three views with up to 81 marks and 256 places on each outline, ten passes and one pinned warp, then normals, tangents, open sky and the digest of the packed surface. Nothing touches a disk while it runs. On a Mac mini with an Apple M4, 30 repetitions after 3 warm-ups took 136 ms at the median and 138 ms at the 95th percentile on ten threads, and 281 and 284 ms on one. The process held 268 MiB at most, with the making of the head. The target is 2 seconds. The reply also says how near the held-out view came, and its digest is the same for any number of threads.
+
+## Surface baking and alpha coverage
+
+Slice 8 adds deterministic high-to-low normal and cosine-weighted AO cage baking, 6-pixel gutter dilatation, and coverage-preserving alpha cutout mipmaps:
+
+```sh
+# Reference displaced patch (32,768 -> 512 tris, 256x256, PNG + BC5/BC7 KTX2)
+"$tool" bake --out out/patch --fixture patch --size 256 --ktx2
+
+# Bake arbitrary high/low GLB pair
+"$tool" bake --out out/asset --high high.glb --low low.glb --size 1024 --cage-m 0.008 --ao-rays 16 --ao-radius-m 0.2 --padding-px 6 --ktx2
+
+# Inspect and audit fine-strand alpha cutout mip coverage down to 16x16 (<= 3 pp gate)
+"$tool" query coverage --size 512 --mode compare
+"$tool" query coverage --file card.png --mode preserved --cutoff 0.5
+
+# Task K benchmark: 200k -> 20k tris, 1024x1024, 16 AO rays, 0.2 m radius, 8 mm cage, 6 px pad, PNG write
+"$tool" bench bake --warmups 3 --repetitions 30
+```
+
+`"$tool" describe bake` and `"$tool" describe coverage` list all options, defaults, and gates. On an Apple M4 (10 cores, release build, 30 repetitions after 3 warm-ups), `bench bake` runs in **370.7 ms median / 376.8 ms p95** (`23.2 ms` BVH build, `340.1 ms` tiled UV raster + cage normal + 16-ray cosine AO, `3.2 ms` 6 px dilatation, `3.1 ms` PNG encode & write; `687.5 ms` median on 4 threads and `2.44 s` on 1 thread; `203.6 MiB` peak RSS) against the 5 s target, with identical SHA-256 digests across thread counts and `wasm32-unknown-unknown`. Adding `--ktx2` writes full 11-level BC5/BC7 KTX2 maps in an extra `18.4 ms`.
+
+`query coverage --mode naive` explicitly fails with `check-failed` when naive 2×2 box filtering causes cutout coverage to collapse beyond 3 percentage points down to `16 × 16` (`-14.63 pp` on the 512×512 reference card), whereas `--mode preserved` solves a per-mip binary-search alpha scale that holds every mip within `0.18 pp`.
 
 ## Timing a picture
 

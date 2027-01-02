@@ -29,6 +29,24 @@ pub extern "C" fn repro_run() -> i32 {
 	0
 }
 
+/// Evaluates the portable Slice 8 bake and alpha-card fixtures inside Wasm32.
+#[cfg(target_arch = "wasm32")]
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bake_repro_run() -> i32 {
+	let Ok(report) = leptoskit_model_tool::bake::evaluate_portable_repro() else {
+		return 1;
+	};
+	let Ok(bytes) = serde_json::to_vec(&report) else {
+		return 2;
+	};
+	// SAFETY: `bytes` is a valid, live slice in Wasm linear memory for the duration of the call.
+	unsafe {
+		host_emit(bytes.as_ptr(), bytes.len());
+	}
+	0
+}
+
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 

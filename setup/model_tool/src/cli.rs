@@ -1,6 +1,6 @@
 //! The recipe commands. Each prints one JSON object and exits 0, or 1 on a failure.
 use crate::{
-	bench,
+	bake, bench,
 	codec::Choice,
 	describe::{self, Example},
 	evaluate,
@@ -20,11 +20,12 @@ use std::{
 	str::FromStr,
 };
 
-const COMMANDS: [&str; 7] = [
+const COMMANDS: [&str; 8] = [
 	"describe",
 	"check",
 	"run",
 	"query",
+	"bake",
 	"bench",
 	"reproducibility",
 	SERVE,
@@ -34,11 +35,14 @@ const USAGE: &str = "describe [TOPIC] | check RECIPE [--encoder direct|libktx] |
 	[--parent REVISION] [--encoder direct|libktx] | query FOLDER status|summary|budget|measure PART|changes [--from REVISION]|section \
 	PART --axis x|y|z --at-mm N|picture PART --camera FILE [--clay]|silhouette PART --camera \
 	FILE|difference PART --camera FILE [--from REVISION] [--threshold N] [--clay]|turntable PART \
-	--camera FILE --views N [--clay] [--revision REVISION] | bench PARENT EDITED [--encoder direct|libktx] \
+	--camera FILE --views N [--clay] [--revision REVISION] | query coverage [--file PNG] [--size N] \
+	[--mode naive|preserved|compare] [--cutoff F] [--min-mip N] [--max-drift-pp F] | bake --out FOLDER \
+	[--fixture patch|task-k|card | --high FILE --low FILE] [--size N] [--ao-rays N] [--ao-radius-m F] \
+	[--cage-m F] [--padding-px N] [--cutoff F] [--ktx2] | bench PARENT EDITED [--encoder direct|libktx] \
 	[--warmups N] [--repetitions N] | bench FOLDER PART --camera FILE [--clay] [--revision REVISION] [--warmups \
-	N] [--repetitions N] | bench visibility|fit [--warmups N] [--repetitions N] | reproducibility [--wasm FILE] | serve";
+	N] [--repetitions N] | bench visibility|fit|bake [--warmups N] [--repetitions N] [--ktx2] | reproducibility [--wasm FILE] | serve";
 // Options that stand alone. Every other `--name` takes the word after it.
-const SWITCHES: [&str; 1] = ["clay"];
+const SWITCHES: [&str; 2] = ["clay", "ktx2"];
 
 /// Words in order, the values of the `--name value` options among them, and the
 /// switches that were given.
@@ -163,7 +167,93 @@ fn drawn(kind: &str, words: &mut Words) -> Result<Query> {
 	})
 }
 
+fn query_coverage(mut words: Words) -> Result<Value> {
+	let file: Option<String> = words.option("file")?;
+	let size: usize = words
+		.option("size")?
+		.unwrap_or(bake::host::DEFAULT_CARD_SIZE);
+	let mode: String = words.option("mode")?.unwrap_or_else(|| {
+		if file.is_some() {
+			"preserved".to_owned()
+		} else {
+			"compare".to_owned()
+		}
+	});
+	let cutoff: f32 = words
+		.option("cutoff")?
+		.unwrap_or(bake::host::DEFAULT_CUTOFF);
+	let min_mip_side: usize = words
+		.option("min-mip")?
+		.unwrap_or(bake::alpha::DEFAULT_MIN_MIP_SIDE);
+	let max_drift_pp: f64 = words
+		.option("max-drift-pp")?
+		.unwrap_or(bake::alpha::DEFAULT_MAX_DRIFT_PP);
+	words.done(2)?;
+	bake::host::command_query_coverage(&bake::host::CoverageRequest {
+		file: file.as_deref().map(Path::new),
+		size,
+		mode: &mode,
+		cutoff,
+		min_mip_side,
+		max_drift_pp,
+	})
+}
+
+fn run_bake(mut words: Words) -> Result<Value> {
+	let out: String = words.required("out")?;
+	let fixture: Option<String> = words.option("fixture")?;
+	let high: Option<String> = words.option("high")?;
+	let low: Option<String> = words.option("low")?;
+
+	let default_size = match fixture.as_deref() {
+		Some("task-k") => bake::host::DEFAULT_TASK_K_SIZE,
+		Some("card") => bake::host::DEFAULT_CARD_SIZE,
+		_ => bake::host::DEFAULT_PATCH_SIZE,
+	};
+
+	let size: usize = words.option("size")?.unwrap_or(default_size);
+	let cage_m: f32 = words.option("cage-m")?.unwrap_or(bake::DEFAULT_CAGE_M);
+	let max_ray_m: f32 = words.option("max-ray-m")?.unwrap_or(2. * cage_m);
+	let ao_rays: usize = words.option("ao-rays")?.unwrap_or(bake::DEFAULT_AO_RAYS);
+	let ao_radius_m: f32 = words
+		.option("ao-radius-m")?
+		.unwrap_or(bake::DEFAULT_AO_RADIUS_M);
+	let padding_px: usize = words
+		.option("padding-px")?
+		.unwrap_or(bake::DEFAULT_PADDING_PX);
+	let cutoff: f32 = words
+		.option("cutoff")?
+		.unwrap_or(bake::host::DEFAULT_CUTOFF);
+	let ktx2 = words.switch("ktx2");
+
+	words.done(1)?;
+	let config = bake::BakeConfig {
+		size: [size, size],
+		cage_m,
+		max_ray_m,
+		ao_rays,
+		ao_radius_m,
+		ao_bias_m: bake::DEFAULT_AO_BIAS_M,
+		padding_px,
+	};
+	bake::host::command_bake(&bake::host::BakeRequest {
+		out: Path::new(&out),
+		fixture: fixture.as_deref(),
+		high: high.as_deref().map(Path::new),
+		low: low.as_deref().map(Path::new),
+		config,
+		cutoff,
+		ktx2,
+	})
+}
+
 fn ask(mut words: Words, session: &mut Session) -> Result<Value> {
+	if words.plain.get(1).map(String::as_str) == Some("coverage")
+		&& !Path::new("coverage").join("store.json").exists()
+	{
+		return query_coverage(words);
+	}
+
 	let folder = words.word(1, "the folder of an evaluation")?.to_owned();
 	let revision: Option<String> = words.option("revision")?;
 	let kind = words.word(2, "what to ask")?.to_owned();
@@ -225,6 +315,16 @@ fn time(mut words: Words, examples: &[Example]) -> Result<Value> {
 			let example = examples.iter().find(|example| example.fits);
 			let example = example.ok_or_else(|| usage("this tool has no recipe that fits"))?;
 			return bench::fitting(example.recipe, turns);
+		}
+		Some("bake") => {
+			let turns = words.turns(bench::WARMUPS, bake::task_k::BAKE_REPETITIONS)?;
+			let size: usize = words
+				.option("size")?
+				.unwrap_or(bake::host::DEFAULT_TASK_K_SIZE);
+			let ao_rays: usize = words.option("ao-rays")?.unwrap_or(bake::DEFAULT_AO_RAYS);
+			let ktx2 = words.switch("ktx2");
+			words.done(2)?;
+			return bake::task_k::bench_bake(turns, size, ao_rays, ktx2);
 		}
 		_ => {}
 	}
@@ -290,6 +390,7 @@ fn dispatch(
 			)
 		}
 		"query" => ask(words, session),
+		"bake" => run_bake(words),
 		"bench" => time(words, examples),
 		"reproducibility" => {
 			let wasm: Option<String> = words.option("wasm")?;

@@ -6,6 +6,7 @@
 //! encoding, GLB packing, SHA-256 digests, and seam verification).
 #[cfg(feature = "host")]
 mod advice;
+pub mod bake;
 pub mod basis;
 #[cfg(feature = "host")]
 mod bench;

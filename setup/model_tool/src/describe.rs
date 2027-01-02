@@ -1,6 +1,7 @@
 //! What an agent needs before writing a recipe or a camera: fields, units, limits and
 //! failures. Limits come from the constants that validation enforces.
 use crate::{
+	bake,
 	basis::{MARKS, MAX_FACES, MAX_MODES, MAX_POINTS, MAX_REGIONS},
 	camera::{self, AMBIENT, CLIP, DISTANCE_M, EXPOSURE, FOV_DEG, INTENSITY, MAX_NAME, SIDE},
 	evaluate::MAX_RAY_TESTS,
@@ -19,8 +20,12 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-/// The topic that is no operation of a recipe.
+/// Topics that are not operations of a recipe.
 const CAMERA: &str = "camera";
+const BAKE: &str = "bake";
+const COVERAGE: &str = "coverage";
+/// Non-operation topics accepted by `describe`.
+pub const EXTRA_TOPICS: [&str; 3] = [CAMERA, BAKE, COVERAGE];
 /// A camera that shows a part about a metre tall, which `describe camera` prints.
 pub const CAMERA_EXAMPLE: &str = r#"{"version": 1, "name": "front", "eyeM": [0, 0.6, 3],
 	"targetM": [0, 0.5, 0], "fovYDeg": 30, "size": [512, 512]}"#;
@@ -374,6 +379,87 @@ fn camera() -> Result<Value> {
 	}))
 }
 
+fn bake_topic() -> Value {
+	json!({
+		"makes": "deterministic tangent-space OpenGL normal (RGB8) and cosine-weighted \
+			ambient occlusion (L8) maps from a high-poly mesh onto a UV-mapped low-poly mesh, \
+			plus optional BC5/BC7 KTX2 files",
+		"command": "bake --out FOLDER [--fixture patch|task-k|card | --high HIGH.glb --low LOW.glb] \
+			[--size N] [--ao-rays N] [--ao-radius-m F] [--cage-m F] [--padding-px N] [--cutoff F] [--ktx2]",
+		"defaults": {
+			"cageM": bake::DEFAULT_CAGE_M,
+			"maxRayM": 2. * bake::DEFAULT_CAGE_M,
+			"aoRays": bake::DEFAULT_AO_RAYS,
+			"aoRadiusM": bake::DEFAULT_AO_RADIUS_M,
+			"paddingPx": bake::DEFAULT_PADDING_PX,
+			"maxNormalRmsDeg": bake::MAX_NORMAL_RMS_DEG,
+		},
+		"limits": {
+			"maxSidePx": bake::MAX_BAKE_SIDE,
+		},
+		"bench": "bench bake [--warmups N] [--repetitions N] [--size N] [--ao-rays N] [--ktx2]: \
+			times Task K (200,000 high-poly to 20,000 low-poly triangles, 1024x1024, 16 cosine AO \
+			rays per covered texel, 0.2 m radius, 8 mm cage, 6 px padding, PNG write)",
+	})
+}
+
+fn coverage_topic() -> Value {
+	json!({
+		"makes": "alpha-cutout mipmap generation with binary-search coverage preservation and \
+			per-mip coverage drift auditing down to 16x16",
+		"command": "query coverage [--file FILE.png] [--size N] [--mode naive|preserved|compare] \
+			[--cutoff F] [--min-mip N] [--max-drift-pp F]",
+		"defaults": {
+			"cutoff": bake::alpha::DEFAULT_ALPHA_CUTOFF,
+			"minMipSide": bake::alpha::DEFAULT_MIN_MIP_SIDE,
+			"maxDriftPp": bake::alpha::DEFAULT_MAX_DRIFT_PP,
+		},
+		"failures": [
+			"check-failed: coverage drifted beyond maxDriftPp at a checked mip level; naive \
+			 box-filtered fine-strand cards are rejected with the full per-mip table in `measured`",
+		],
+	})
+}
+
+fn overview_commands() -> Value {
+	json!({
+		"describe [TOPIC]": "this text, one operation's fields, `camera`, `bake`, or `coverage`",
+		"check RECIPE": "validate the recipe and its inputs; say what a run would build \
+			and how much work that is",
+		"run RECIPE --out FOLDER [--parent REVISION]": "evaluate as one transaction and \
+			publish a revision. Two runs into one folder take turns. With --parent, publish \
+			only if that revision is still current, else fail with parent-moved",
+		"query FOLDER status": "the current revision and how the last run ended",
+		"query FOLDER summary": "named parts, files, results, inputs, tool and codec",
+		"query FOLDER measure PART": "size, bounds, area, volume of a closed part, which \
+			way it faces, counts and open edges",
+		"query FOLDER budget": "every check with its measured value, and bytes by file",
+		"query FOLDER changes [--from REVISION]": "edits by step id and file name, changed \
+			inputs, rebuilt results, added, changed and removed files, and changed sizes. \
+			Without --from, the current revision against the one it replaced",
+		"query FOLDER section PART --axis x|y|z --at-mm N": "the outline on a plane, from \
+			the lowest to the highest point of the part, both included",
+		"query FOLDER picture|silhouette|difference|turntable PART --camera FILE": "the \
+			part as the game draws it, and what it covers in pixels; see `describe camera`",
+		"query coverage [--file PNG] [--mode naive|preserved|compare]": "inspect or audit \
+			alpha-cutout mip coverage drift against the 3 percentage point gate; see `describe coverage`",
+		"bake --out FOLDER [--fixture patch|task-k|card | --high HIGH.glb --low LOW.glb]": "bake \
+			cage normal and cosine-weighted AO maps with 6 px gutter padding; see `describe bake`",
+		"bench PARENT EDITED": "time the edit from PARENT to EDITED in fresh processes, \
+			with the load average of the host before and after",
+		"bench fit": "time a fit and a warp of a made-up subject of 20,000 points in \
+			memory, and say how near they came to views that were held out",
+		"bench bake": "time Task K: 200,000 to 20,000 triangles, 1024x1024 cage normal and \
+			16-ray cosine AO bake with 6 px padding and PNG output",
+		"bench FOLDER PART --camera FILE": "time a picture of a part the same way",
+		"reproducibility [--wasm FILE]": "verify pinned digests across 1, 2 and 4 host \
+			threads and against Wasm32 in Wasmtime, reporting per-stage SHA-256 hashes, \
+			timings and peak memory",
+		"serve": "answer requests from standard input until it ends, one JSON object a \
+			line: {id, args}. See `serve` below",
+	})
+}
+
 fn overview(examples: &[Example]) -> Value {
 	json!({
 		"recipe": {
@@ -402,37 +488,7 @@ fn overview(examples: &[Example]) -> Value {
 				the case of one node. A recipe that uses what this tool does not know must say \
 				a later version, which this tool refuses with unsupported-version",
 		},
-		"commands": {
-			"describe [TOPIC]": "this text, one operation's fields, or `camera`: the camera \
-				file and every question that is answered with a picture",
-			"check RECIPE": "validate the recipe and its inputs; say what a run would build \
-				and how much work that is",
-			"run RECIPE --out FOLDER [--parent REVISION]": "evaluate as one transaction and \
-				publish a revision. Two runs into one folder take turns. With --parent, publish \
-				only if that revision is still current, else fail with parent-moved",
-			"query FOLDER status": "the current revision and how the last run ended",
-			"query FOLDER summary": "named parts, files, results, inputs, tool and codec",
-			"query FOLDER measure PART": "size, bounds, area, volume of a closed part, which \
-				way it faces, counts and open edges",
-			"query FOLDER budget": "every check with its measured value, and bytes by file",
-			"query FOLDER changes [--from REVISION]": "edits by step id and file name, changed \
-				inputs, rebuilt results, added, changed and removed files, and changed sizes. \
-				Without --from, the current revision against the one it replaced",
-			"query FOLDER section PART --axis x|y|z --at-mm N": "the outline on a plane, from \
-				the lowest to the highest point of the part, both included",
-			"query FOLDER picture|silhouette|difference|turntable PART --camera FILE": "the \
-				part as the game draws it, and what it covers in pixels; see `describe camera`",
-			"bench PARENT EDITED": "time the edit from PARENT to EDITED in fresh processes, \
-				with the load average of the host before and after",
-			"bench fit": "time a fit and a warp of a made-up subject of 20,000 points in \
-				memory, and say how near they came to views that were held out",
-			"bench FOLDER PART --camera FILE": "time a picture of a part the same way",
-			"reproducibility [--wasm FILE]": "verify pinned digests across 1, 2 and 4 host \
-				threads and against Wasm32 in Wasmtime, reporting per-stage SHA-256 hashes, \
-				timings and peak memory",
-			"serve": "answer requests from standard input until it ends, one JSON object a \
-				line: {id, args}. See `serve` below",
-		},
+		"commands": overview_commands(),
 		"serve": {
 			"request": "{\"id\": anything, optional, \"args\": the words of a command, such as \
 				[\"query\", \"FOLDER\", \"status\"]}",
@@ -488,8 +544,10 @@ pub fn answer(topic: Option<&str>, examples: &[Example]) -> Result<Value> {
 		Some("texture") => Ok(texture()),
 		Some("material") => Ok(material()),
 		Some(CAMERA) => camera(),
+		Some(BAKE) => Ok(bake_topic()),
+		Some(COVERAGE) => Ok(coverage_topic()),
 		Some(other) => {
-			let topics: Vec<_> = OPERATIONS.iter().copied().chain([CAMERA]).collect();
+			let topics: Vec<_> = OPERATIONS.iter().copied().chain(EXTRA_TOPICS).collect();
 			Err(Failure::new(
 				Code::Usage,
 				format!("there is no topic `{other}`"),

@@ -454,7 +454,7 @@ fn the_described_camera_is_a_camera() -> Result<()> {
 			== Some(json!(
 				crate::recipe::OPERATIONS
 					.iter()
-					.chain(&["camera"])
+					.chain(&crate::describe::EXTRA_TOPICS)
 					.collect::<Vec<_>>()
 			))
 	);
