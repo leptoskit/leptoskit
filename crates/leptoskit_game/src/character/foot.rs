@@ -165,15 +165,19 @@ impl Foot {
 		}
 
 		let free = self.free(tread);
+		let landed =
+			contact.any() && !self.is_held() && self.has_landed(tread, sole, contact, &free);
 
-		if contact.any() && !self.is_held() && self.has_landed(tread, sole, contact, &free) {
+		if landed {
 			let pivot = Pivot::of(contact).unwrap_or(Pivot::Heel);
 			let rises = (free.ankle.y - self.stands[1].ankle.y) / tread.seconds;
 			self.hold = Some(Hold::new(tread, sole, pivot, &free, rises));
 		}
 
+		let last = if landed { free } else { self.stands[1] };
+
 		let stand = match self.hold {
-			Some(hold) => self.held(tread, sole, contact, hold),
+			Some(hold) => self.held(tread, sole, contact, hold, last),
 			None => free,
 		};
 
@@ -360,9 +364,15 @@ impl Foot {
 	}
 
 	/// Where a held foot is: turning about the part it stands on.
-	fn held(&mut self, tread: &Tread, sole: &Sole, contact: Contact, mut hold: Hold) -> Stand {
+	fn held(
+		&mut self,
+		tread: &Tread,
+		sole: &Sole,
+		contact: Contact,
+		mut hold: Hold,
+		last: Stand,
+	) -> Stand {
 		let aim = self.aims[1];
-		let last = self.stands[1];
 		let pivot = Pivot::of(contact).unwrap_or(hold.pivot);
 
 		if pivot != hold.pivot {

@@ -5,6 +5,7 @@ use glam::Vec3;
 use super::body::Body;
 use super::body::Leg;
 use super::ground::Ground;
+use super::ground::Obstacle;
 use super::ground::Spot;
 use super::sole::Sole;
 use super::stand::Stand;
@@ -19,6 +20,8 @@ const STANDING: f32 = 0.35;
 /// The steepest a foot lies between its heel and its ball, as a rise for each
 /// metre. Past it, one of them is on the edge of something.
 const STEEPEST: f32 = 0.6;
+/// Half-width of a swinging foot's obstacle corridor, in leg lengths.
+const FOOT_HALF_WIDTH: f32 = 0.06;
 
 /// What a motion has a foot do.
 #[derive(Clone, Copy, Debug, Default)]
@@ -112,6 +115,18 @@ impl Tread<'_> {
 		self.ground_under(point).map(|ground| ground.at.y)
 	}
 
+	/// The highest low obstacle along the swing corridor between `from` and
+	/// `to`, or `None` when the corridor is clear.
+	pub fn obstacle_along(&self, from: &Spot, to: &Spot) -> Option<Obstacle> {
+		if !self.has_ground {
+			return None;
+		}
+
+		let leg = self.leg_length();
+		self.ground
+			.obstacle_along(from, to, FOOT_HALF_WIDTH * leg, leg)
+	}
+
 	/// The ground a whole foot stands on, from its heel to its ball. Over an
 	/// edge it stands level, on the higher side.
 	fn ground_of_foot(&self, heel: Vec3, ball: Vec3) -> Option<Spot> {
@@ -127,11 +142,19 @@ impl Tread<'_> {
 			return Some(if along.y > 0.0 { ball } else { heel });
 		}
 
+		// A narrow obstacle straddled between heel and ball lifts the sole onto
+		// its top rather than letting the arch sink through it.
+		if let Some(obstacle) = self.obstacle_along(&heel, &ball) {
+			let mid = heel.at.midpoint(ball.at);
+			return Some(Spot::level(mid.with_y(obstacle.top)));
+		}
+
 		let faces = (heel.normal + ball.normal).normalize();
 
 		Some(Spot {
 			at: ball.at,
 			normal: faces.reject_from(along).normalize_or(faces),
+			whose: (heel.whose == ball.whose).then_some(ball.whose).flatten(),
 		})
 	}
 

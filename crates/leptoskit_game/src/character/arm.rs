@@ -92,8 +92,8 @@ pub(super) struct Arm {
 	side: f32,
 	/// The collarbone it hangs from, if it does.
 	pub shoulder: Option<usize>,
-	upper: usize,
-	fore: usize,
+	pub(super) upper: usize,
+	pub(super) fore: usize,
 	hand: usize,
 	/// The axis the elbow bends about, in the space of the upper arm.
 	hinge: Vec3,
