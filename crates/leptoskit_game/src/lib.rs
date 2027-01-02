@@ -70,6 +70,7 @@ mod scene;
 mod scene_sync;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod sim;
+pub mod sweep;
 pub mod triangle_mesh;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod water;
@@ -231,6 +232,14 @@ pub use render3d::raycast_world_ui;
 pub use sim::Game;
 pub use sim::Input;
 pub use sim::Sim;
+pub use sweep::SurfaceMaterial;
+pub use sweep::SweepHit;
+pub use sweep::SweepQuery;
+pub use sweep::ToolShape;
+pub use sweep::sweep_all;
+pub use sweep::sweep_all_with_material;
+pub use sweep::sweep_first;
+pub use sweep::sweep_first_with_material;
 pub use triangle_mesh::MeshCollider;
 pub use triangle_mesh::TriangleMesh;
 pub use triangle_mesh::TriangleMeshError;
