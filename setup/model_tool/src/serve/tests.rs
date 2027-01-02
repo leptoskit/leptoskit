@@ -1,6 +1,7 @@
-use super::MAX_LINE;
+use super::{MAX_LINE, serve};
 use crate::{
-	FIXED, cli,
+	FIXED, PIGMENT_FILES, cli,
+	digest::sha256,
 	failure::envelope,
 	query::{self, Query, Shot},
 	recipe_tests::{Bench, WALL, files, parsed, untextured},
@@ -10,7 +11,12 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::{
+	cell::Cell,
+	fs,
+	io::{self, BufReader, Read, Write},
+	path::Path,
+};
 
 fn replies(requests: &[u8]) -> Result<Vec<Value>> {
 	let mut said = Vec::new();
@@ -141,6 +147,58 @@ fn a_line_is_as_long_as_it_may_be() -> Result<()> {
 	Ok(())
 }
 
+// Sends a request only when every one before it has its reply.
+struct Caller<'a> {
+	sent: usize,
+	replied: &'a Cell<usize>,
+}
+
+impl Read for Caller<'_> {
+	fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+		if self.sent != self.replied.get() {
+			return Err(io::Error::other("the last reply has not come"));
+		}
+
+		if self.sent == 3 {
+			return Ok(0);
+		}
+
+		self.sent += 1;
+		let mut request: &[u8] = b"{\"args\": [\"describe\"]}\n";
+		request.read(into)
+	}
+}
+
+// Keeps what it is given until it is told to pass it on, as a pipe's buffer does.
+struct Line<'a> {
+	held: Vec<u8>,
+	replied: &'a Cell<usize>,
+}
+
+impl Write for Line<'_> {
+	fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+		self.held.write(bytes)
+	}
+
+	fn flush(&mut self) -> io::Result<()> {
+		let lines = self.held.drain(..).filter(|&byte| byte == b'\n').count();
+		self.replied.set(self.replied.get() + lines);
+		Ok(())
+	}
+}
+
+#[test]
+fn a_caller_may_wait_for_each_reply() -> Result<()> {
+	let replied = &Cell::new(0);
+	let mut requests = BufReader::new(Caller { sent: 0, replied });
+	let held = Vec::new();
+	serve(&mut requests, &mut Line { held, replied }, |_| {
+		Ok(json!({}))
+	})?;
+	assert_eq!(replied.get(), 3);
+	Ok(())
+}
+
 fn camera(folder: &Path, name: &str, edit: impl FnOnce(&mut Value)) -> Result<String> {
 	let mut camera = json!({
 		"version": 1, "name": name, "eyeM": [0.12, 0.1, 0.24], "targetM": [0, 0, 0],
@@ -258,5 +316,60 @@ fn what_is_kept_does_not_hide_a_file_that_changed() -> Result<()> {
 	ensure!(ask(&Query::Silhouette(shot())).is_err());
 	fs::write(&texture, good)?;
 	ensure!(ask(&Query::Picture(shot()))? == first);
+	Ok(())
+}
+
+// A model names its textures and does not hold them. So the same model can look different
+// in two revisions, and a picture of one must not be given for the other.
+#[test]
+#[ignore = "needs a GPU or a software Vulkan adapter"]
+fn what_is_kept_goes_by_the_textures_too() -> Result<()> {
+	Studio::open().context("this test draws")?;
+	let bench = Bench::new()?.with_pigment()?;
+	let recipe = parsed(crate::recipe_tests::STONE);
+	let first = bench.run(&recipe)?;
+	let lock = bench.root.path().join("inputs.lock.json");
+	let pigment = bench.root.path().join(PIGMENT_FILES[0]);
+	let pixels = fs::read(&pigment)?;
+	let darker: Vec<_> = pixels.iter().map(|value| value / 2).collect();
+	let named = fs::read_to_string(&lock)?.replace(&sha256(&pixels), &sha256(&darker));
+	fs::write(&lock, named)?;
+	fs::write(&pigment, darker)?;
+	let second = bench.run(&recipe)?;
+
+	let store = bench.store();
+	let models = [&first, &second].map(|reply| {
+		let folder = store.join("revisions");
+		let name = reply["revision"].as_str().expect("a name");
+		fs::read(folder.join(name).join("beach_stone.glb"))
+	});
+	let [old, new] = models;
+	ensure!(old? == new?, "this is about one model under two textures");
+
+	let camera = camera(bench.root.path(), "plain", |_| {})?;
+	let store = store.to_str().context("a path in UTF-8")?;
+	let (part, flag) = ("beach_stone.glb", "--camera");
+	let asked = [&first, &second].map(|reply| {
+		let revision = reply["revision"].as_str().expect("a name");
+		[
+			"query",
+			store,
+			"picture",
+			part,
+			flag,
+			&camera,
+			"--revision",
+			revision,
+		]
+	});
+	let text: String = asked.iter().map(|args| request(0, args)).collect();
+	let served = replies(text.as_bytes())?;
+	let pixels = |reply: &Value| reply["picture"]["rgbaSha256"].clone();
+	ensure!(pixels(&served[0]) != pixels(&served[1]));
+
+	for (reply, args) in served.iter().zip(asked) {
+		ensure!(without_id(reply) == alone(&args)?);
+	}
+
 	Ok(())
 }

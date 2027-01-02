@@ -126,8 +126,7 @@ pub(crate) fn parsed(text: &str) -> Value {
 	serde_json::from_str(text).expect("a fixture is JSON")
 }
 
-// Texture encoding needs KTX-Software. Everything else is proved without it, on the
-// same recipe with its textures taken away.
+// The same recipe with its textures taken away, for what has nothing to do with them.
 pub(crate) fn untextured(text: &str) -> Value {
 	let mut recipe = parsed(text);
 	let root = recipe.as_object_mut().expect("an object");
