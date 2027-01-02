@@ -69,7 +69,7 @@ Native hosts construct it explicitly; it is not a guest plugin and installs noth
 ```toml
 # Host-only: construct it explicitly; there is no `native.plugins` entry.
 [dependencies]
-leptoskit_plugin_tray = "0.5.2"
+leptoskit_plugin_tray = "0.6.0"
 ```
 
 ## Learn more

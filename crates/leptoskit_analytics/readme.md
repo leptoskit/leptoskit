@@ -25,7 +25,7 @@ Declare events as Rust types with the `derive` feature and record them with `cli
 For smaller batches, also enable `typed` in a browser or native app:
 
 ```toml
-leptoskit_analytics = { version = "0.5.2", features = ["web", "derive", "typed"] }
+leptoskit_analytics = { version = "0.6.0", features = ["web", "derive", "typed"] }
 ```
 
 The optional codec sends values by position and asks the service's catalogue for their names. An unknown schema is retried with names and the same event ID. Older services receive one named retry of the whole batch; unreadable acknowledgements retain compact batches for retry. Beacons and saved native queues always retain names. Server clients and the service enable `typed` automatically. Leave it off when the smallest initial download matters more than compact batches; typed capture works in both modes.

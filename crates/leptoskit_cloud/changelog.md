@@ -4,6 +4,162 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+### Features
+
+#### Give each environment its own managed analytics tenant
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2013](https://github.com/leptoskit/leptoskit/pull/2013)
+
+The control plane can now assign environments to a shared analytics collector on their cluster. Each environment gets its own database name, password and token, sealed for its organisation. The collector pairs as a worker with the new `analytics` role. It asks `analytics_tenants` what changed, and reports each tenant's state and event count with `report_analytics`.
+
+The owner's collection choices, verified domains, replaced credentials and project transfers reach the collector without a deployment. A tenant stays assigned after its app drops the service, so stored events still expire. Event counts are never charged for.
+
+No cluster runs the collector yet, so apps keep the analytics service they have today.
+
+- **Add CMS token scopes, hosted CMS contract, and RBAC.** Add `Permission::{CmsRead, CmsDraft, CmsPublish, CmsManage}`, least-privilege API token scopes (`cms_read`, `cms_draft`, `cms_publish`), `HostedService::Cms`, and `leptoskit_cloud::cms` (`EditorialRole::{Editor, Author}`, spend-cap write-pause quotas, `_leptoskit-zone.<apex>` subdomain verification, and pinned `Source::Template` resolution). Also authorize `publish_native_release` callers before validating the release manifest payload. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1934](https://github.com/leptoskit/leptoskit/pull/1934)
+- **Choose crash reporting and usage analytics per Cloud project.** Organisation owners can approve or stop each stream in project settings or apply `[cloud.analytics]` and `[cloud.crashes]` with `lk cloud project collection`. New projects suggest both choices and wait for confirmation. Existing projects stay off. Usage events expire after 90 days by default. The managed collector counts events without charging, and crash reporting stays free on every plan. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1985](https://github.com/leptoskit/leptoskit/pull/1985)
+
+#### A project's logo from the app's own icon
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1843](https://github.com/leptoskit/leptoskit/pull/1843)
+
+When `lk cloud deploy` or `lk cloud launch` ships a project that has no logo, the CLI now uses the app's icon as its logo once the deployment is accepted, and says so on one line: `Used assets/icon.svg as the project's logo. Change it in the project's settings.` It looks at `app.icon` or `[app.icons]`, then `[app.icons.web].favicon`, then `icon.svg`, `logo.svg`, `favicon.svg`, `apple-touch-icon.png`, `icon.png`, `logo.png` and `favicon.png` in the app's folder and its assets and public folders. A PNG from 32 pixels or an SVG of any shape is drawn whole on a clear 256-pixel square.
+
+It never replaces a logo, and after someone removes a project's logo deploys don't bring it back until someone sets one again. An icon outside the project, over 10 MB, or one that can't be drawn is skipped, with one line saying why when it's the one `leptoskit.toml` names; an SVG never reads other files while it's drawn. Nothing about the logo fails, slows or changes a deploy, and `--json` output is the same as before.
+
+The control plane has a new mutation, `suggest_project_picture`, which needs the `Deploy` permission (so a `deploy` token may call it) and answers `SuggestedPicture { used, project }`, and projects remember when their logo was removed. An SVG app icon that isn't square is now centred in the generated icons instead of drawn from the top-left corner.
+
+#### Logos for projects and organisations, and profile pictures
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1791](https://github.com/leptoskit/leptoskit/pull/1791)
+
+A project and an organisation can each have a logo in the LeptosKit Cloud console, and a person can have a profile picture. They show beside the name in the side rail, the list of organisations, the project cards, the members list, and the account button; without one, the first letter of the name shows instead, as before.
+
+An organisation's owners change its logo under **Settings → General**, and a project's owners, admins, and developers change its logo on the project's settings page. Each person changes their own picture on their account page. Pick a PNG, JPEG, WebP, or SVG file: the console turns it into a square PNG 256 pixels across before it sends it, showing a logo whole and a photo's middle square.
+
+The control plane keeps the pictures itself and refuses anything but a square PNG from 32 to 512 pixels a side and at most 256 KiB. `set_organization_picture`, `remove_organization_picture`, `set_project_picture`, and `remove_project_picture` change them, and `OrganizationSummary`, `ProjectSummary`, and `Member` carry a `picture` address when there is one. A person's picture belongs to their personal organisation, so it goes when that organisation stops being personal.
+
+`OrganizationProfile` in `leptoskit_auth_ui` takes `logo(mark, field)` and `member_mark(mark)`, so an app that keeps logos itself can show its own mark in the header and the members list and its own field in place of the logo address.
+
+#### Add platform-witnessed verifiable deployments for LeptosKit Cloud.
+
+These are the parts: LeptosKit Cloud accepts `[cloud.verify]` but does not act on it yet, so a deploy ignores the settings:
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1800](https://github.com/leptoskit/leptoskit/pull/1800)
+
+- `[cloud.verify]` configuration (`enabled`, `mode`, `repository`, `require_reproducible`, public-only `egress_allowlist`, `transparency_log`) with regenerated JSON schemas.
+- `CloudAttestation`, `VerificationBundle`, and explicit fail-closed `CloudVerificationMachine` in `leptoskit_cloud::verify`, plus edge-owned `CloudWitnessService` and `/.well-known/leptoskit/*` witness/transparency Axum routes in `leptoskit_cloud::server::verify`.
+- Signed in-toto SLSA v1 provenance generation and `--verified` / `--witness-key-file` worker build mode in `leptoskit_cloud_worker`.
+- Egress CIDR allowlist `NetworkPolicy` enforcement (`allow-egress-allowlist`) and digest-pinned `verified_release_admission_policy` in `leptoskit_cloud_runtime`.
+
+#### Desktop CodePush, native auto-updater, and Cloud updates
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1908](https://github.com/leptoskit/leptoskit/pull/1908)
+
+- **Desktop CodePush (macOS, Windows, Linux)**: Generated macOS, Linux, and Windows hosts now support over-the-air Wasm updates, including seamless **in-app hot refresh** without restarting (`WasmHost::replace_guest` / `App::replace_guest` / `launch_staged_in_app`), background staging, startup crash rollback, and automatic old-bundle cleanup.
+- **Native Desktop Auto-Updater (`leptoskit_plugin_updater`)**: Full Electron `autoUpdater`-class updates for macOS, Windows, and Linux supporting **LeptosKit Cloud** feeds (`/_leptoskit/updates/{org}/{project}/{env}`) and **self-hosted** update servers (`updater_router` / `lk updater serve`) or static CDNs. Supports user prompts (`Prompt`), **forced / mandatory background download, atomic binary/bundle swap, and runtime restart** (`ForceBackground` / `mandatory: true`), and `InstallOnQuit`. Enforces cryptographic Ed25519 + OS-native signatures by default on **macOS and Windows**, while keeping signatures **optional/configurable on Linux**. Includes automatic post-boot cleanup of old versions and caches (`RetentionPolicy` & `VersionStore::cleanup`).
+- **LeptosKit Cloud & CLI**: Built-in CodePush (`/_leptoskit/codepush/...`) and native desktop auto-updater (`/_leptoskit/updates/...`) endpoints with O(1)-RAM streaming delivery, signed release enforcement, staged rollout controls, and automatic retention sweeping. New `lk updater` subcommands (`keygen`, `release`, `publish`, `serve`, `check`, `prune`, `rollout`, `retention`), plus `lk codepush publish --cloud`, `lk codepush release --binary-deltas`, and `lk codepush prune`.
+- **Configuration & Schemas**: Added `[updater]` (and per-target `[targets.<name>.updater]`) plus desktop `[codepush]` `activation` (`in-app`, `next-launch`, `force-restart`) and `retain_previous_versions`, and regenerated the published JSON Schemas.
+- **OTA Performance**: Gear rolling-hash delta generation with flat chained tables and L1 bucket bitset, compact `LKD2` binary delta wire format (`.lkdelta`), 64 KiB constant-memory streaming patching, header-only container reads, O(1) `ReleaseStore` lookups, SHA-256-keyed `VerifiedCache`, and shared `wasmi::Engine` pooling for fast in-app Wasm hot reload.
+
+#### One-step desktop updates and GitHub Releases forwarding
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1926](https://github.com/leptoskit/leptoskit/pull/1926)
+
+Setting up native desktop auto-updates and CodePush now takes a single command, and LeptosKit Cloud can host signed desktop update feeds for free by forwarding downloads straight to GitHub Releases.
+
+- **`lk updater init`**: generates Ed25519 signing keys outside the repository, writes `[cloud]`, `[updater]` (including optional `github_repo`), `[codepush]` (`--with-codepush`), and `native.plugins = ["updater"]` into `leptoskit.toml`, wires `leptoskit/updater` and `leptoskit_plugin_updater` across the app crate and macOS/Linux/Windows hosts, and scaffolds a desktop-only `UpdateBanner` component.
+- **Free zero-egress LeptosKit Cloud forwarding to GitHub Releases**: pass `--github-release owner/repo@vX.Y.Z`, `--from-github` (reading `[updater].github_repo`), or `--external-base-url` with `--publish` to `lk updater release` or `lk updater publish`. LeptosKit Cloud serves the signed manifest, rollout cohorts, and kill switches while responding to artifact downloads with a `307 Temporary Redirect` directly to GitHub Releases — zero Cloud storage or egress, with full Ed25519, SHA-256, and OS signature verification on the client.
+- **Desktop plugin & host fixes**: fixes `leptoskit_plugin_updater` runtime metadata (`tui` instead of unsupported `watchos`/`wearos`), makes `native.plugins = ["updater"]` skip mobile/non-desktop targets safely, fixes macOS `"in-app"` CodePush activation parsing, and forwards `auto_download` and `install_on_quit` from `[updater]` into desktop hosts.
+- **End-to-end desktop OTA tests & advisory CI**: adds live Linux/macOS/Windows integration tests covering on-the-fly CodePush guest hot-swaps (with trap rollback and cleanup) and native auto-updater atomic swap + real process relaunch (direct `LKD2` deltas and `307` GitHub Releases forwarding), plus a non-required cross-OS workflow in `.github/workflows/desktop-ota-e2e.yml`.
+
+#### One Apple push key for all your apps
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1989](https://github.com/leptoskit/leptoskit/pull/1989)
+
+An organization on LeptosKit Cloud can store its Apple push key once:
+
+```sh
+lk cloud notifications apple-key set --team-id DEF4567890 --key-id ABC1234567 < AuthKey_ABC1234567.p8
+```
+
+Each of its apps that sets `LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC` and no key of its own is then pushed with it. An app that names another Apple team isn't, and no other organization ever is. The key is encrypted and can't be read back. Only an owner or an admin can set it. A script needs an API token with the new `shared_keys` scope, which does nothing else.
+
+The notifications service now also accepts an APNs key that lost its line breaks, as a one-line secret field leaves it.
+
+#### Send yourself a test notification
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1977](https://github.com/leptoskit/leptoskit/pull/1977)
+
+`lk cloud notifications test` sends a test notification to your own devices in an app on LeptosKit Cloud. If none of them gets it, the command stops at the step that failed and says what to do:
+
+```text
+ok      LeptosKit Cloud serves this app's notifications
+ok      You have an account in the app
+ok      The notifications service took the test
+failed  You have a device with notifications on
+        you have no device with notifications on in this app: open it on the device, sign in, turn notifications on there, and run this again
+```
+
+It finds your account in the app by an address you have confirmed on LeptosKit Cloud and in the app, and can't send to anyone else. The text is fixed and shows nothing from your app. An API token can't send one.
+
+#### Add Trust Score (`lk verify score`), endpoints, and MCP tool
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1873](https://github.com/leptoskit/leptoskit/pull/1873)
+
+Added a deterministic, fail-closed, anti-gaming 100-point Trust Score (`TrustScoreMachine` and `TrustScoreReport`) across four pillars (Codebase Auditability & Honesty, Verifiable Routes/Contracts/Hardening, Reproducible Supply Chain & Transparency, and Deployment & Runtime Attestation) with major boosts for verifiable routes and `LeptosKit` Cloud `[cloud.verify]` deployments:
+
+- `leptoskit_codepush::verify::trust_score`: `wasm32`-compatible `TrustScoreMachine`, 100-point rubric, anti-gaming penalties/caps (`capability_mismatch`, `response_cloaking`, live verification failure, inflated remote `trust-score.json`), and prioritized `UpgradeRecommendation` steps.
+- `leptoskit_axum::verification`: `VerificationAssets::with_trust_score` / `.with_trust_score_file` serving `/.well-known/leptoskit/trust-score.json` tagged `self_reported`.
+- `leptoskit_cloud::server::verify`: `CloudWitnessService::set_origin_trust_score` and edge-owned `/.well-known/leptoskit/trust-score.json` tagged `platform_witnessed`.
+- `leptoskit_cli`: `lk verify score [PATH]` (offline + live `--origin`, `--cloud-witness-key`, `--write-artifact`, `--min-score`, `--json`) and `verify_trust_score` in `lk mcp`.
+
+#### Web push needs no keys on LeptosKit Cloud
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1957](https://github.com/leptoskit/leptoskit/pull/1957)
+
+Each environment with hosted notifications now gets a Web Push key pair of its own when it deploys. You no longer generate one or set any `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_*` variables, and a pair you already set is still used.
+
+- `browser::EnrollOptions::from_service()` asks the notifications service which public key to subscribe with, wherever the service runs. The new `web_push_key` query answers the same to your server.
+- On LeptosKit Cloud, a push provider that is only half set up turns off that provider alone. The inbox and the other providers keep working, and `lk cloud notifications` says what is missing. Before, the whole service stopped for that environment.
+- A service you run yourself still refuses to start when a provider is half set up. Its message about `LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT` no longer repeats the value.
+- `PushConfig::each_from_vars` and `PushRuntime::build_each` read each provider on its own, for a host that serves many apps.
+
+### Fixes
+
+#### CodePush caching and Cloud bandwidth and scrape perf
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1902](https://github.com/leptoskit/leptoskit/pull/1902)
+
+Cuts bandwidth, round-trips, redundant I/O, and database query fan-out across CodePush update delivery and LeptosKit Cloud control plane, console, runtime, and worker components:
+
+- **`leptoskit_codepush`**: Switches `index.json` to compact JSON with strong SHA-256 `ETag` / `If-None-Match` `304 Not Modified` responses, precompressed `.br`/`.gz` serving, and isolated metadata-poll vs binary-download concurrency limits; adds conditional `304` polling, persistent `ureq::Agent` reuse, bounded gzip decoding, `(len, mtime)` verified-bundle poll caching, and single-pass verification on clients; advertises `delta_bases` to skip wasted 404 delta probes, caches `ReleaseStore` metadata in memory, and uses `Bucket::head` for publish deduplication.
+- **`leptoskit_cloud` and `leptoskit_cloud_app`**: Mounts `leptoskit_axum::compression_layer()` on the control-plane and console SSR routers, enables `reqwest` Brotli/Gzip decompression, gzip-compresses S3 log chunks with backward-compatible magic-byte decoding and 16-way concurrent S3 `PUT`/`GET`/`DELETE`, replaces N+1 queries across operator/token/billing/cluster endpoints with batched `in_list` lookups and aggregate/projected archive totals, and adds `ETag`/`304`/`Cache-Control` caching to `/.well-known/leptoskit-cloud` and OCI manifest responses.
+- **`leptoskit_cloud_runtime` and `leptoskit_cloud_worker`**: Adds tick-scoped singleflight Prometheus and kubelet scrape caching so cluster-wide metrics are fetched and parsed once per tick instead of once per environment, parallelizes K8s `observe_inner` `LIST` calls and pod log reads while reusing observed pods, enables `reqwest` Brotli/Gzip decompression, and parallelizes S3 backup inspection and pruning.
+
+#### Sign-in emails in your app's look
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1822](https://github.com/leptoskit/leptoskit/pull/1822)
+
+`.email_brand(brand)` on the `AuthBuilder` puts your name, colors, logo and footer on every email that sign-in sends. Without it they have the same layout in black and white. An app with its own `email_renderer` keeps the emails it writes.
+
+The sign-in code is no longer in the subject or in the line an inbox shows after it, because a locked phone shows both. If your tests read the code from the end of the subject, use the new `mail.code()`, which finds it wherever it is. A custom `EmailRenderer` gets the new look for the emails it leaves to their defaults: `confirm_email_code`, `new_device_code`, `domain_code`, `organization_invitation` and `setup_link`. The first three no longer have their code in the subject.
+
+LeptosKit Cloud's notice of a new sign-in now sets its advice apart, as its other notices do.
+
+#### Show optional setup for Cloud users and organisations
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1783](https://github.com/leptoskit/leptoskit/pull/1783)
+
+The Cloud console's App users and App orgs pages and the overview's App users card now explain how to turn on `[auth]` and `leptoskit`'s `auth-platform` feature when a hosted app's live release doesn't take the cloud's calls, instead of showing a red load error. The app keeps running normally, and the pages show no user or organisation controls until the feature is enabled.
+
+Genuine authorization failures, outages and empty lists stay visible, and the control plane keeps them distinct from `platform_unavailable`.
+
+- **Speed up verification auditing, crypto, and live checks.** Fuses parallel directory walking with per-file auditing in `leptoskit_lint`, adds an ASCII SIMD pre-filter with localized escape decoding, and introduces a zero-allocation Rust lexical `unsafe` counter that skips full `syn` parsing on `unsafe`-only files with automatic fallback. Eliminates intermediate heap allocations across `leptoskit_codepush` Merkle proof verification, manifest digesting, and HTTP receipts, uses zero-copy `HeaderValue` transfer in `leptoskit_axum` and zero-allocation `HashMap` origin lookups in `leptoskit_cloud`, collapses `lk verify live` into two network RTTs, and overlaps local workspace auditing with remote live probes in `lk verify score`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1893](https://github.com/leptoskit/leptoskit/pull/1893)
+- **Speed up full-stack verification and auditing.** `MerkleLog` now maintains an aligned power-of-two subtree cache so root hashes, inclusion proofs, and consistency proofs run in O(log N) time with wire-identical serialization. `leptoskit_lint::audit_project` and `audit_project_with_signals` parallelize Rust file scanning with Rayon, combine anti-obfuscation and `unsafe` walks, and use a sound pre-filter with single-pass Trust Score signal collection. `leptoskit_axum` and `leptoskit_cloud` serve verification endpoints as pre-serialized zero-copy `Bytes`, and `lk verify live`, `lk verify score`, and bundle hashing parallelize independent HTTP fetches and SHA-256/SHA-384 hashing. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1885](https://github.com/leptoskit/leptoskit/pull/1885)
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 ### Features

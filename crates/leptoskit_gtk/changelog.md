@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+### Features
+
+#### Add enforced native/desktop host verification, containerized reproducible Wasm guest builds, and out-of-page browser extension verification:
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1801](https://github.com/leptoskit/leptoskit/pull/1801)
+
+- Explicit fail-closed `GuestVerificationMachine`, immutable `HostVerificationStatus`, `AllowedPluginsPolicy`, and `wasm32`-compatible `BrowserVerifier` in `leptoskit_codepush::verify`.
+- Host-owned `PluginPolicy` allowlist enforced inside `leptoskit_wasm` (`resolve` and `submit`) and automatically preserved across `WasmHost::replace_guest` code-push updates.
+- Verified desktop code push unlocked in `leptoskit_cli` (`rust_desktop`) when `[codepush.provenance]` is valid, emitting host-owned provenance pins and `PluginPolicy` enforcement into generated `registrant.rs`, plus host-owned GTK4 verification chrome in `leptoskit_gtk::verification`.
+- Containerized offline double-build Wasm guest builder `lk verify guest-build` for reproducible `wasm32-unknown-unknown` bundles.
+- Out-of-page verification badge and report helper in `leptoskit_extension::verify`.
+
+#### Your app's fonts on Linux and Windows
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1880](https://github.com/leptoskit/leptoskit/pull/1880)
+
+Text on Linux and Windows is now drawn and measured in the fonts `[theme.fonts]` declares, chosen with the same `font-[var(--name)]` class as everywhere else. Before, both drew every text in the system font and said nothing. An app you already have needs no change to its own files: build it again. Its texts take the room the font needs, so lines can become longer or shorter than they were.
+
+Not supported yet:
+
+- Windows draws a variable font at the one weight its file starts at, so `font-bold` changes nothing there. Declare a file for each weight you use. Linux draws every weight of a variable font.
+- Windows refuses a font whose own family name is longer than 31 characters, and draws the system font.
+- HarmonyOS, watchOS and the terminal still draw the system font.
+
+### Fixes
+
+- **Press anywhere in a field on Linux.** A click in the space around the text of a `TextInput`, `PasswordInput` or `NumberInput` now focuses the field and puts the caret at the nearest letter, and a drag that starts there selects. GTK answered only a press on the line of text itself, so most of a field with padding ignored clicks. Screen readers and testing tools are now told the field's own frame, which had been the smaller one of its text. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1837](https://github.com/leptoskit/leptoskit/pull/1837)
+- **Run on Linux desktops without an accessibility bus.** An app that announces something, such as an `Alert`, no longer crashes on a Linux session that has no accessibility bus. GTK falls back to a stand-in there that cannot announce, and ends the process when asked to. The app now keeps running and says nothing, because no screen reader can be listening. Where there is a bus, announcements reach screen readers as before. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1912](https://github.com/leptoskit/leptoskit/pull/1912)
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 ### Features

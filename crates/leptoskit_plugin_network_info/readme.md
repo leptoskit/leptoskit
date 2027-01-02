@@ -77,7 +77,7 @@ Add `leptoskit_plugin_network_info` as a direct dependency and select the `netwo
 ```toml
 # In a native host, select `network-info` (and `location`, for the SSID) in `native.plugins`.
 [dependencies]
-leptoskit_plugin_network_info = { version = "0.5.2", features = ["guest"] }
+leptoskit_plugin_network_info = { version = "0.6.0", features = ["guest"] }
 ```
 
 ```rust,ignore

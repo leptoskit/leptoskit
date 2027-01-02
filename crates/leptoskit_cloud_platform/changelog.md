@@ -4,6 +4,88 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+### Features
+
+#### Let apps on LeptosKit Cloud check their Postgres server
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1753](https://github.com/leptoskit/leptoskit/pull/1753)
+
+An app that uses `leptoskit_db` now connects to the managed Postgres of a LeptosKit Cloud cluster. It checks the server's certificate, which CloudNativePG signs with an authority of the cluster's own. Nothing told the app of that authority, so it stopped at startup with `InvalidCertificate(UnknownIssuer)`.
+
+For a process with `DATABASE_URL`, `PGSSLROOTCERT` names the authority's certificate file. The default is `/etc/leptoskit/postgres-ca/ca.crt`. If an app already mounts a volume there or above it, the worker uses a free directory instead. `leptoskit_db` and libpq read it by themselves. A process that sets `PGSSLROOTCERT` itself keeps its own.
+
+CloudNativePG renews the authority about a week before its 90 days are over. For a dedicated database, running apps get the new file by themselves. For the shared one, operators bring it in: `leptoskit-cloud-platform update` copies it to the cluster's worker, which gives it to running apps without a deployment. A cluster that isn't updated in that week needs `Secret/cluster-worker-postgres-ca` copied from `Secret/shared-ca` again. Otherwise clients that check the authority's own dates, such as libpq, refuse to connect once the old one ends.
+
+The certificate of a server behind a pooler is now good for the pooler's name too. Operators apply the platform's addons once to add it. CloudNativePG issues the new certificate without a restart.
+
+#### Check the cluster worker's permissions during an update
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1944](https://github.com/leptoskit/leptoskit/pull/1944)
+
+A platform update now asks the cluster whether the cluster worker may do everything its role says, after it applies the role and before it changes the charts, the database or anything that runs. If a permission is missing, the update stops and names it, instead of leaving the first deployment to find out:
+
+```text
+the cluster doesn't let the worker get `deployments` in `apps`, which its role allows; the worker was left as it was
+```
+
+An update that only checks says which permissions the release would add.
+
+#### Add confidential-computing RA-TLS session verification and confidential Kubernetes runtime support:
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1802](https://github.com/leptoskit/leptoskit/pull/1802)
+
+- `leptoskit_codepush::verify::attestation`: `wasm32`-compatible `TeeKind` (AMD SEV-SNP, Intel TDX, AWS Nitro, Contrast), `HardwareMeasurement`, `AttestationPolicy`, `AttestationEvidence`, `TlsChannelBinding`, `expected_ratls_report_data`, and explicit fail-closed `AttestedSessionMachine` requiring pinned hardware root verification with zero mock/self-reported approvals.
+- `leptoskit_cloud_runtime`: `ConfidentialTee`, `RuntimeProfile`, `Policy::confidential` (enforcing exact TEE `runtimeClassName` match and forbidding gateway-terminating HTTP wake interceptors), Traefik `IngressRouteTCP` TLS pass-through (`tls.passthrough: true`, `HostSNI`, port 443, TCP health probes), `confidential_runtime_class`, and fail-closed `confidential_exec_block_admission_policy` blocking `pods/exec`, `pods/attach`, `pods/portforward`, and `pods/ephemeralcontainers`.
+- `leptoskit_cloud_platform`: `confidential_platform_addons` combining the TEE `RuntimeClass` and exec-blocking `ValidatingAdmissionPolicy` for confidential tenant namespaces.
+- Updated `docs/agents/verification-plan.md` and `docs/src/guide/30-verifying-releases.md`.
+
+### Fixes
+
+#### Remove the network rule the control plane's own replaced
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2018](https://github.com/leptoskit/leptoskit/pull/2018)
+
+The control plane's namespace has its own network rules now, but rules add up, and the one they replaced stayed on every cluster that already had it. Any platform pod could still reach the control plane's database there. `up` and `update` now delete `leptoskit-cloud-control/platform-ingress` once the new rules are applied, and `verify` fails while it is still there.
+
+`update` also adds the addresses Kubernetes really answers on to what the cluster worker may reach. A server that was set up by hand can answer on another address than the declared one, and the new outbound rule would have cut the worker off from its cluster.
+
+- **The database pooler follows its server's certificate.** When the certificate of a LeptosKit Cloud cluster's Postgres server got the pooler's name, PgBouncer kept answering with the old one for up to ten hours. Apps that check the name were refused until then. `leptoskit-cloud-platform up` and `update` now wait for the new certificate and have the pooler load it, without a restart. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1788](https://github.com/leptoskit/leptoskit/pull/1788)
+
+#### Give the cluster worker the permissions its releases need
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1943](https://github.com/leptoskit/leptoskit/pull/1943)
+
+LeptosKit Cloud's cluster worker reads a Deployment before it releases over a Postgres authority that was added by hand, and before it starts a suspended app again. Its role in the cluster didn't allow that read, so those deployments failed with "the credentials do not allow it". The role also didn't allow the worker to create objects, which Kubernetes asks for when a release has an object the environment doesn't have yet. It now allows both. Update the platform to apply the role.
+
+A call the cluster refuses now says which permission is missing:
+
+```text
+the runtime refused the call: the worker's role does not allow it to get `deployments` in `apps`. Contact LeptosKit Cloud support with this message
+```
+
+`RuntimeError::Forbidden` now carries the `reason`.
+
+#### Harden cloud worker RBAC and control-plane isolation
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2016](https://github.com/leptoskit/leptoskit/pull/2016)
+
+Removes cluster-wide Kubernetes `Secret` read (`list`/`get`/`watch`) permissions from the cluster worker and isolates the control-plane namespace with scoped ingress and worker egress network policies.
+
+- Splits `"secrets"` in `leptoskit_cloud_runtime::kubernetes::worker_rbac` into a write-only rule (`create`, `patch`, `delete`) with no `get`, `list`, or `watch` verbs, and rewrites `Cluster::prune` to delete stale `<process>-secrets` and unused fixed secrets (`db-credentials`, `postgres-ca`, `image-pull`) deterministically without listing Secrets.
+- Adds `100.64.0.0/10` and `0.0.0.0/8` (and the remaining non-public IPv4 ranges checked by `is_public_cidr`) to `ClusterProfile::platform_defaults().blocked_egress_cidrs`.
+- Removes `leptoskit-cloud-control` from the shared `platform-ingress` mutual-ingress peer group in `leptoskit_cloud_platform`, replacing it with `default-deny-ingress`, scoped `control-ingress` (TCP 8080), `relay-ingress` (TCP 8080), `control-db-ingress` (CNPG Postgres TCP 5432/8000/9127), `kube-system/control-dns`, and an explicit `kube-system/cluster-worker-egress` `NetworkPolicy`.
+- Updates `leptoskit-cloud-platform verify` to enforce write-only `secrets` verbs on `ClusterRole/leptoskit-cloud-runtime` and check the new control-plane and worker network policies.
+
+#### Set a node up while a build worker runs on it
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1777](https://github.com/leptoskit/leptoskit/pull/1777)
+
+`leptoskit-cloud-platform update` changes how many ids a build worker gets, and Kubernetes didn't start again on a node where one with the old number was running. The update now keeps new pods off a node while it sets it up, and stops that build worker first; it comes back with the new number when the node opens again. The setup script itself stops before it touches Kubernetes when such a pod is still there.
+
+A setup that fails also undoes itself completely now: the `kubelet` user it made and the copy k3s keeps of the kubelet's settings go too, and without that Kubernetes stayed down.
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 ### Features

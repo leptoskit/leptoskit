@@ -4,7 +4,7 @@ A thousand rows of real native widgets is a heavy screen, and ten thousand does 
 
 ```toml
 [dependencies]
-leptoskit_virtual = "0.5.2"
+leptoskit_virtual = "0.6.0"
 ```
 
 Or enable `leptoskit`'s `virtual` feature and import `leptoskit::virtual_list::*`.

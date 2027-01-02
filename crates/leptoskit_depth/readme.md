@@ -78,7 +78,7 @@ The file was converted for the Reapers game from the authors' weights (`depth-an
 
 ```toml
 [dependencies]
-leptoskit_depth = "0.5.2"
+leptoskit_depth = "0.6.0"
 ```
 
 ```rust

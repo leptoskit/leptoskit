@@ -67,7 +67,7 @@ Add `leptoskit_rpc` to the app, and enable its `ssr` feature from the app's own 
 
 ```toml
 [dependencies]
-leptoskit_rpc = "0.5.2"
+leptoskit_rpc = "0.6.0"
 schemars = "1"
 
 [features]
@@ -78,7 +78,7 @@ If the app reaches `leptoskit_rpc` through the `leptoskit` crate instead, enable
 
 ```toml
 [dependencies]
-leptoskit = { version = "0.5.2", features = ["rpc"] }
+leptoskit = { version = "0.6.0", features = ["rpc"] }
 
 [features]
 ssr = ["leptoskit/server", "leptoskit/rpc-ssr"]

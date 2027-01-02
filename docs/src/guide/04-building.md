@@ -166,7 +166,7 @@ A server that renders pages or answers RPCs needs `axum`, `tokio`, `tower`, `tow
 
 ```toml
 [dependencies]
-leptoskit = { version = "0.5.2", features = ["server"] }
+leptoskit = { version = "0.6.0", features = ["server"] }
 ```
 
 - **`leptoskit::server`** is the server toolkit (`serve`, `serve_router`, `serve_listener`, `serve_listener_with`, `GracefulShutdown`, `Readiness`, `static_files`, `dev_router`, `LeptoskitRoutes`) together with `axum`, `tokio`, `tower`, and `tower_http` at the exact versions leptoskit was built against. `tokio` carries the `macros` and `rt-multi-thread` features, so `use leptoskit::server::tokio;` is all `#[tokio::main]` needs; `tower` and `tower_http` carry the limit, load-shed, and timeout layers from [security and scale](16-security-and-scale.md).

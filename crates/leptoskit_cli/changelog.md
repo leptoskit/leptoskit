@@ -14,6 +14,480 @@ New iOS, Android, and macOS hosts call `noteLaunch` for home-screen quick action
 
 Android activities use `singleTop` so a warm shortcut launch reaches `onNewIntent`.
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+### Breaking changes
+
+#### Run local Android apps with apksim
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2007](https://github.com/leptoskit/leptoskit/pull/2007)
+
+With Google’s Android CLI on an Apple Silicon Mac or x86-64 Linux, `lk dev --platform android` and `lk device boot` can start one APK without a VM. Screenshots, input, snapshots, hot reload and DevTools use the running instance. Use `--android-runtime emulator` for a full Android virtual device.
+
+You can switch projects without shutting down apksim. Starting a different app stops the previous one. Debug Android builds for arm64 on Apple Silicon Macs use mio’s pipe waker so DevTools can finish a hot reload.
+
+`lk test run` runs self-terminating test APKs in apksim. Standalone test programs still need a device or emulator with a shell.
+
+**Breaking Rust API change.** Add `android_runtime: None` to `cli::Command::Dev`, `dev::Options`, `testing::RunArgs`, `device::DeviceCommand::Boot` and `control::Step::StartEmulator`. Wrap an existing boot ID in `Some`, or use `None` for local Android. Handle `inventory::DeviceKind::AndroidApksim` in exhaustive matches.
+
+#### Start mobile devices in the background
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1983](https://github.com/leptoskit/leptoskit/pull/1983)
+
+`leptoskit dev` and `leptoskit device boot` now start Android emulators and iOS simulators without opening a window. Screenshots still work. Pass `--headful` to see a new device, or set `target.headless` to `false` in a control document. On SSH the window opens on the remote host.
+
+`dev` prints the device ID and the command to shut it down. Running devices stay as they are. Android tests also skip the boot animation when they start an emulator.
+
+On Apple Silicon Macs, new local headless Android emulators use the host GPU at 30 Hz. Set `LEPTOSKIT_EMULATOR_PROFILE=full` to keep the usual renderer and refresh rate without opening a window.
+
+**Breaking Rust API change.** When constructing `leptoskit_cli`'s `dev::Options`, `cli::Command::Dev` or `device::DeviceCommand::Boot`, add `headful: false` for the new default. Use `headful: true` to keep the previous visible `dev` launches. In exhaustive patterns, bind `headful` or use `..` to ignore it.
+
+#### Record a mobile screen on demand
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1983](https://github.com/leptoskit/leptoskit/pull/1983)
+
+Run `lk device record clip.mp4 --device emulator-5554 --seconds 5` to capture a local Android phone or emulator. For an iOS simulator, use its UDID and a `.mov` path. Both work without a window. The `device_record` step saves the clip as an artifact in JSON and MCP control runs.
+
+**Breaking Rust API change.** If you match these enums exhaustively, add an arm for `leptoskit_cli::device::DeviceCommand::Record { target, path, seconds }` or `leptoskit_testing::control::Step::DeviceRecord { seconds }` in the corresponding match.
+
+### Features
+
+#### Commands on a Mac go to the app you used last
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1811](https://github.com/leptoskit/leptoskit/pull/1811)
+
+Every command on a Mac had to name its app, and `lk device open TextEdit --kind macos --show` failed because it didn't. Now `open` is enough: the commands after it, from the same directory, are for that app. `--app` turns to another one. Documents and the MCP tools do the same after an `open_app` step.
+
+- `lk device enter-text "Save As" "/Users/ada/Notes/list"` saves a file under a full path. It goes to the folder and then types the name. Before, macOS opened its field for a folder in the middle of the path, and the file got a name such as "Users/ada/Notes/list".
+- `lk device press-key shift+right --times 6` presses a key several times, and so does `"times": 6` in a `press_key` step.
+- A screenshot shows only the app's windows, and no longer the whole screen with everything else in grey. On a large screen, or with two of them, an app was too small in it to read. It has one pixel for each point and says what to add to a place in it to click there. The one with all of a Retina screen's pixels is beside it, with `-2x` in its name.
+- `tap "Save As…"` holds `option` for menu items that show only then. Before, the click hit "Duplicate", which is in the same place.
+- `tap --at -201,-730` clicks on a screen to the left of the first one, or above it. The command line took such a place for an option.
+- A snapshot after a click on a Mac says when nothing changed, and that the app may list the element in the wrong place. Apple's Chess does that with its squares.
+- A snapshot keeps the line breaks of a text, as `\n`. Before, all its lines ran together.
+- `tap "closed"` on a word inside a text says which input has it, and how to select it there with `cmd+f`.
+- A command for an Android device no longer waits until Xcode's tools have listed their simulators and iPhones. On one Mac that took 23 seconds each time.
+- `lk device list` says that commands on a computer need an app.
+- `tap "Three"` finds the calculator's key "3", because a snapshot shows its id: `button "3" id=Three`.
+
+#### Android push needs no Firebase project
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1976](https://github.com/leptoskit/leptoskit/pull/1976)
+
+An Android app gets pushes with `[native.android] push = true` alone. Without Firebase settings, the generated app takes them through Google Play services, as Chrome does, and `native::enroll` asks the notifications service for the key it needs. App code doesn't change. Before, a build with no Firebase settings stopped with an error.
+
+When Google drops a phone's address, `native::reconcile` replaces it at the next launch and removes the old one. It learns that from the new `push_endpoint_summary` query, which answers one of a person's own devices.
+
+A send's `android` options reach these phones too: the channel, color, icon, and tag. An image isn't shown, and silent data messages don't arrive.
+
+The service needs Web Push set up, which LeptosKit Cloud does by itself. The phone needs Google Play services, and Google documents this route for browsers only, so keep the inbox as the place where every notification can be found. An app with Firebase settings works as before.
+
+#### Android push needs no google-services.json
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1964](https://github.com/leptoskit/leptoskit/pull/1964)
+
+An Android app that takes push had to carry a `google-services.json` from the Firebase console. The three values it needs can now go in `leptoskit.toml`:
+
+```toml
+[native.android]
+push = true
+
+[native.android.firebase]
+project-id = "my-app-1a2b3"
+app-id = "1:123456789012:android:0a1b2c3d4e5f"
+api-key = "<your project's Android API key>"
+```
+
+None of them is a secret, and a flavor with its own package ID can set its own `app-id`. A value that Firebase never issues, such as an iOS app's id, stops the build and says which one it is.
+
+An app that has the file keeps working without a change. With both the file and the table, the build stops and asks you to keep one.
+
+- **Add your own commands to an app CLI.** Set `commands` under `[cli]` in `leptoskit.toml` to the directory of a crate that exports a clap `Commands` enum. `lk cli generate` builds those commands into the same program as the ones generated from your RPCs. They run without a server or a sign-in, and appear in help, shell completions and snapshots. A name or flag that clashes with a generated one stops the build. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1538](https://github.com/leptoskit/leptoskit/pull/1538)
+
+#### Build staging and production apps from one project
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1787](https://github.com/leptoskit/leptoskit/pull/1787)
+
+Write the parts of `leptoskit.toml` that differ again under `[flavors.staging]`, and `lk build --flavor staging` builds a second app that installs next to the production one. It gets its own package id, name ("Water Staging") and code push channel without further settings, and can have its own icon, endpoints and stores. Its web build goes to `.leptoskit/flavors/staging/dist`, so it never mixes with production's `dist`.
+
+Two new settings help here and work without flavors too: `app.display_name` is the name people see, and `[env]` holds public values that are compiled into the app and read with `env!`. `lk dev` uses `[flavors.dev]` when there is one. Commands for servers and HarmonyOS builds refuse a flavor.
+
+- **Choose crash reporting and usage analytics per Cloud project.** Organisation owners can approve or stop each stream in project settings or apply `[cloud.analytics]` and `[cloud.crashes]` with `lk cloud project collection`. New projects suggest both choices and wait for confirmation. Existing projects stay off. Usage events expire after 90 days by default. The managed collector counts events without charging, and crash reporting stays free on every plan. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1985](https://github.com/leptoskit/leptoskit/pull/1985)
+
+#### A project's logo from the app's own icon
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1843](https://github.com/leptoskit/leptoskit/pull/1843)
+
+When `lk cloud deploy` or `lk cloud launch` ships a project that has no logo, the CLI now uses the app's icon as its logo once the deployment is accepted, and says so on one line: `Used assets/icon.svg as the project's logo. Change it in the project's settings.` It looks at `app.icon` or `[app.icons]`, then `[app.icons.web].favicon`, then `icon.svg`, `logo.svg`, `favicon.svg`, `apple-touch-icon.png`, `icon.png`, `logo.png` and `favicon.png` in the app's folder and its assets and public folders. A PNG from 32 pixels or an SVG of any shape is drawn whole on a clear 256-pixel square.
+
+It never replaces a logo, and after someone removes a project's logo deploys don't bring it back until someone sets one again. An icon outside the project, over 10 MB, or one that can't be drawn is skipped, with one line saying why when it's the one `leptoskit.toml` names; an SVG never reads other files while it's drawn. Nothing about the logo fails, slows or changes a deploy, and `--json` output is the same as before.
+
+The control plane has a new mutation, `suggest_project_picture`, which needs the `Deploy` permission (so a `deploy` token may call it) and answers `SuggestedPicture { used, project }`, and projects remember when their logo was removed. An SVG app icon that isn't square is now centred in the generated icons instead of drawn from the top-left corner.
+
+- **Add lk cms CLI, MCP tools, and slot inventory.** Adds the `lk cms` command group (`init`, `audit`, `list`, `get`, `set`, `publish`, `rollback`, `export`, `import`), six developer MCP tools (`cms_audit`, `cms_list`, `cms_get`, `cms_set_draft`, `cms_publish`, `cms_rollback`) in `lk mcp`, and `leptoskit_lint::discover_cms_slots` for pre-deploy typed-slot audits and orphaned store-key detection. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1924](https://github.com/leptoskit/leptoskit/pull/1924)
+- **Add CMS releases, self-host Cloud, and infra init/up CLI.** Expand `lk cms` with `add`, `create`, `update`, `unpublish`, `history`, `diff`, `preview`, `release`, `redirect`, `media`, `promote`, `schema`, and `studio`, and add six matching `lk mcp` CMS tools (`cms_search`, `cms_diff`, `cms_history`, `cms_create_preview_url`, `cms_release_publish`, `cms_redirect_add`). Add Phase 6 deployment ergonomics: `lk cloud self-host init|up`, `lk cloud launch --template`, `lk cloud eject`, `lk infra init|up`, and `lk new --template`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1935](https://github.com/leptoskit/leptoskit/pull/1935)
+
+#### Add `[cms]` settings, CMS lint rules, and an agent skill
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1918](https://github.com/leptoskit/leptoskit/pull/1918)
+
+Adds the `[cms]` configuration table (`mode`, `studio_enabled`, `studio_path`, `space`, `locales`, `default_locale`, `strict_keys`, `[cms.workflow]`, `[cms.media]`, `[cms.cache]` with `default_freshness` / `client_persist` / `loading_delay_ms` / `live_only_slots`, `[cms.environments]`, and `[cms.sites.<name>]`) with full validation and updated JSON Schema contracts (`leptoskit.v0.schema.json`).
+
+Adds four pre-deploy CMS content-safety rules to `leptoskit lint`:
+
+- `cms_no_raw_key` (elevated to `deny` when `[cms] strict_keys = true`): rejects raw magic-string slot keys and directs authors to typed `#[derive(cms::Slots)]` enum variants.
+- `cms_unused_slot`: cross-file check flagging declared `#[derive(cms::Slots)]` variants never referenced anywhere in the project.
+- `cms_deprecated_slot`: flags references to deprecated slot variants before deployment.
+- `cms_missing_fallback`: requires `.fallback(...)`, `.empty_if_unpublished()`, `#[cms(fallback = "...")]`, or (for `live-only` slots) `.unavailable(...)` / `.pending(...)` on CMS slot, image, region, zone, and document views.
+
+Updates the public documentation (`guide/48-cms.md`, `guide/03-configuration.md`, `guide/23-linting.md`) and embeds the new `cms-and-content` reference inside `lk skill`.
+
+#### Crash reports name the functions of a release build
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1961](https://github.com/leptoskit/leptoskit/pull/1961)
+
+A release web build has no function names in it, so a crash report from a browser said `wasm-function[812]`. With this setting, the build writes the names to `dist/function-names`:
+
+```toml
+[bundle]
+function_names = true
+```
+
+Your server sends the file to the analytics service when it starts, with `analytics.send_function_names(&site_root)`. Crash reports then name the functions, and a crash in one function is one issue in every version.
+
+Browsers can't download the names: `leptoskit_axum::static_files` refuses the file. The client grows by about 30 bytes, which say which build it is.
+
+#### See and resolve crashes in the admin and with `lk crashes`
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1970](https://github.com/leptoskit/leptoskit/pull/1970)
+
+The admin's Analytics area has a Crashes page. It lists the crashes your app reported, grouped by cause, the latest first. A crash's page shows its stack, its versions, and its newest reports, and there you can resolve, ignore, or delete it.
+
+`lk crashes` shows the same in the terminal while `leptoskit dev` runs in your project:
+
+```sh
+lk crashes
+lk crashes show <id>
+lk crashes resolve <id> --version 1.4.1
+```
+
+`lk mcp` has a `crashes` tool, so your coding agent can read them. It can't change them.
+
+#### Desktop CodePush, native auto-updater, and Cloud updates
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1908](https://github.com/leptoskit/leptoskit/pull/1908)
+
+- **Desktop CodePush (macOS, Windows, Linux)**: Generated macOS, Linux, and Windows hosts now support over-the-air Wasm updates, including seamless **in-app hot refresh** without restarting (`WasmHost::replace_guest` / `App::replace_guest` / `launch_staged_in_app`), background staging, startup crash rollback, and automatic old-bundle cleanup.
+- **Native Desktop Auto-Updater (`leptoskit_plugin_updater`)**: Full Electron `autoUpdater`-class updates for macOS, Windows, and Linux supporting **LeptosKit Cloud** feeds (`/_leptoskit/updates/{org}/{project}/{env}`) and **self-hosted** update servers (`updater_router` / `lk updater serve`) or static CDNs. Supports user prompts (`Prompt`), **forced / mandatory background download, atomic binary/bundle swap, and runtime restart** (`ForceBackground` / `mandatory: true`), and `InstallOnQuit`. Enforces cryptographic Ed25519 + OS-native signatures by default on **macOS and Windows**, while keeping signatures **optional/configurable on Linux**. Includes automatic post-boot cleanup of old versions and caches (`RetentionPolicy` & `VersionStore::cleanup`).
+- **LeptosKit Cloud & CLI**: Built-in CodePush (`/_leptoskit/codepush/...`) and native desktop auto-updater (`/_leptoskit/updates/...`) endpoints with O(1)-RAM streaming delivery, signed release enforcement, staged rollout controls, and automatic retention sweeping. New `lk updater` subcommands (`keygen`, `release`, `publish`, `serve`, `check`, `prune`, `rollout`, `retention`), plus `lk codepush publish --cloud`, `lk codepush release --binary-deltas`, and `lk codepush prune`.
+- **Configuration & Schemas**: Added `[updater]` (and per-target `[targets.<name>.updater]`) plus desktop `[codepush]` `activation` (`in-app`, `next-launch`, `force-restart`) and `retain_previous_versions`, and regenerated the published JSON Schemas.
+- **OTA Performance**: Gear rolling-hash delta generation with flat chained tables and L1 bucket bitset, compact `LKD2` binary delta wire format (`.lkdelta`), 64 KiB constant-memory streaming patching, header-only container reads, O(1) `ReleaseStore` lookups, SHA-256-keyed `VerifiedCache`, and shared `wasmi::Engine` pooling for fast in-app Wasm hot reload.
+
+#### One-step desktop updates and GitHub Releases forwarding
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1926](https://github.com/leptoskit/leptoskit/pull/1926)
+
+Setting up native desktop auto-updates and CodePush now takes a single command, and LeptosKit Cloud can host signed desktop update feeds for free by forwarding downloads straight to GitHub Releases.
+
+- **`lk updater init`**: generates Ed25519 signing keys outside the repository, writes `[cloud]`, `[updater]` (including optional `github_repo`), `[codepush]` (`--with-codepush`), and `native.plugins = ["updater"]` into `leptoskit.toml`, wires `leptoskit/updater` and `leptoskit_plugin_updater` across the app crate and macOS/Linux/Windows hosts, and scaffolds a desktop-only `UpdateBanner` component.
+- **Free zero-egress LeptosKit Cloud forwarding to GitHub Releases**: pass `--github-release owner/repo@vX.Y.Z`, `--from-github` (reading `[updater].github_repo`), or `--external-base-url` with `--publish` to `lk updater release` or `lk updater publish`. LeptosKit Cloud serves the signed manifest, rollout cohorts, and kill switches while responding to artifact downloads with a `307 Temporary Redirect` directly to GitHub Releases — zero Cloud storage or egress, with full Ed25519, SHA-256, and OS signature verification on the client.
+- **Desktop plugin & host fixes**: fixes `leptoskit_plugin_updater` runtime metadata (`tui` instead of unsupported `watchos`/`wearos`), makes `native.plugins = ["updater"]` skip mobile/non-desktop targets safely, fixes macOS `"in-app"` CodePush activation parsing, and forwards `auto_download` and `install_on_quit` from `[updater]` into desktop hosts.
+- **End-to-end desktop OTA tests & advisory CI**: adds live Linux/macOS/Windows integration tests covering on-the-fly CodePush guest hot-swaps (with trap rollback and cleanup) and native auto-updater atomic swap + real process relaunch (direct `LKD2` deltas and `307` GitHub Releases forwarding), plus a non-required cross-OS workflow in `.github/workflows/desktop-ota-e2e.yml`.
+
+- **Agents can double-click.** `lk device double-tap "Report"`, or `double-click`, taps an element twice in a row: on a Mac it opens a file in Finder or selects a word in a text, on a phone it zooms in on a map or a photo, and a web page gets a `dblclick`. `--at 120,300` does it at a place. In documents and for the MCP tools the steps are `double_tap` and `double_tap_point`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1811](https://github.com/leptoskit/leptoskit/pull/1811)
+
+#### Add enforced native/desktop host verification, containerized reproducible Wasm guest builds, and out-of-page browser extension verification:
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1801](https://github.com/leptoskit/leptoskit/pull/1801)
+
+- Explicit fail-closed `GuestVerificationMachine`, immutable `HostVerificationStatus`, `AllowedPluginsPolicy`, and `wasm32`-compatible `BrowserVerifier` in `leptoskit_codepush::verify`.
+- Host-owned `PluginPolicy` allowlist enforced inside `leptoskit_wasm` (`resolve` and `submit`) and automatically preserved across `WasmHost::replace_guest` code-push updates.
+- Verified desktop code push unlocked in `leptoskit_cli` (`rust_desktop`) when `[codepush.provenance]` is valid, emitting host-owned provenance pins and `PluginPolicy` enforcement into generated `registrant.rs`, plus host-owned GTK4 verification chrome in `leptoskit_gtk::verification`.
+- Containerized offline double-build Wasm guest builder `lk verify guest-build` for reproducible `wasm32-unknown-unknown` bundles.
+- Out-of-page verification badge and report helper in `leptoskit_extension::verify`.
+
+#### One Apple push key for all your apps
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1989](https://github.com/leptoskit/leptoskit/pull/1989)
+
+An organization on LeptosKit Cloud can store its Apple push key once:
+
+```sh
+lk cloud notifications apple-key set --team-id DEF4567890 --key-id ABC1234567 < AuthKey_ABC1234567.p8
+```
+
+Each of its apps that sets `LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC` and no key of its own is then pushed with it. An app that names another Apple team isn't, and no other organization ever is. The key is encrypted and can't be read back. Only an owner or an admin can set it. A script needs an API token with the new `shared_keys` scope, which does nothing else.
+
+The notifications service now also accepts an APNs key that lost its line breaks, as a one-line secret field leaves it.
+
+- **Drag an icon or a row somewhere else.** `lk device drag "@e3" 200,640` picks something up and puts it down elsewhere: an app's icon, a row of a list, or a card on a website. Each end is a ref, visible text, or a point, and `--before` or `--after` puts a row between two others in its list. `swipe` can't do that, because it moves at once and the page scrolls instead. On a website the pointer moves in small steps, so pages that follow it themselves notice the drag too. Agents have the same step as `drag` in `lk mcp serve`. On Android the finger keeps still long enough at the end for the newest Chrome to drop a card. A slow `swipe` through a driver, as on an iPhone, no longer takes twice the time it was given. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+- **Plan a release from a reviewed Git tree.** Use `lk release plan --request-sha256` with `--merged-commit` to plan from a request approved before the merge commit existed. The planner checks the request bytes, checked-out commit and Git tree before comparing the candidate with the shipped build. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1518](https://github.com/leptoskit/leptoskit/pull/1518)
+- **Stage a signed guest update for one native build.** Use `lk release deliver` with an approved request digest and a rollout policy to stage the verified guest in a local release store. An identical retry resumes an interrupted delivery. The command never uploads files. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1518](https://github.com/leptoskit/leptoskit/pull/1518)
+
+#### Send yourself a test notification
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1977](https://github.com/leptoskit/leptoskit/pull/1977)
+
+`lk cloud notifications test` sends a test notification to your own devices in an app on LeptosKit Cloud. If none of them gets it, the command stops at the step that failed and says what to do:
+
+```text
+ok      LeptosKit Cloud serves this app's notifications
+ok      You have an account in the app
+ok      The notifications service took the test
+failed  You have a device with notifications on
+        you have no device with notifications on in this app: open it on the device, sign in, turn notifications on there, and run this again
+```
+
+It finds your account in the app by an address you have confirmed on LeptosKit Cloud and in the app, and can't send to anyone else. The text is fixed and shows nothing from your app. An API token can't send one.
+
+#### Set code push independently for each app target
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1518](https://github.com/leptoskit/leptoskit/pull/1518)
+
+Use `[targets.<name>.codepush]` to replace the app-wide settings for one target. Keep store targets disabled and opt in to a strict internal iOS or Android track, or a direct Android track. The release planner and evidence checks use the target's policy at each commit. Targets without an override retain the existing root settings.
+
+Rust callers using exhaustive `TargetConfig` literals need to add `codepush: None` to keep the app-wide policy.
+
+#### Turn push on at Apple from the command line
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1991](https://github.com/leptoskit/leptoskit/pull/1991)
+
+An iPhone app that signs by hand had to get the Push Notifications capability in Apple's developer account by hand. Turning it on there makes the app's provisioning profile invalid, so the next release could fail to sign.
+
+`lk publish apple-push` now does both steps: it turns the capability on for the app's bundle ID and creates the profile that replaces the old one.
+
+```sh
+lk publish apple-push --out ~/keys/demo-push.mobileprovision          # lists the changes
+lk publish apple-push --out ~/keys/demo-push.mobileprovision --apply  # makes them
+```
+
+- Without `--apply` it only reads from Apple, and lists each change and every profile that becomes invalid.
+- It deletes nothing at Apple and never overwrites a file. The new profile's file is refused inside the project's repository.
+- A second run finds push on and the new profile active, and changes nothing.
+
+The push setup guide, under "Turn push on at Apple", has the order that keeps releases working while the profile is replaced.
+
+#### Audit a project with `lk verify audit`
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1796](https://github.com/leptoskit/leptoskit/pull/1796)
+
+Add anti-obfuscation lint rules, project safety auditor (`lk verify audit`), verification MCP tools, and agent auditing skill reference:
+
+- `leptoskit_lint`: implements six opt-in anti-obfuscation rules (`no_dynamic_eval`, `no_opaque_inline_js`, `no_unpinned_external_assets`, `no_raw_env_secret`, `no_response_cloaking`, `no_opaque_build_script`) wired to `[lint].auditability`, plus the explicit `AuditMachine` project auditor (`audit_project`) that cross-checks `Cargo.lock` telemetry crates against `[verify.capabilities].tracking`.
+- `leptoskit_cli`: adds `lk verify audit`, adds four verification MCP tools (`verify_live_site`, `verify_deployment_policy`, `audit_project_safety`, `verify_receipt`), and embeds the new `verification-and-auditing` reference in `lk skill`.
+
+#### Declare what `lk verify` checks in `leptoskit.toml`
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1793](https://github.com/leptoskit/leptoskit/pull/1793)
+
+Added `[verify]` and `[verify.capabilities]` configuration in `leptoskit.toml` alongside `[lint] auditability` anti-obfuscation rule knobs so projects declare their repository, trusted deployment keys, transparency log, tracking posture, egress allowlist, and secret purposes in one place.
+
+Added `leptoskit_codepush::verify` with reusable, `wasm32`-compatible DSSE signing, RFC 6962 Merkle transparency log inclusion and consistency proofs with an anti-equivocation monitor, canonical frontend asset and capability manifests with SHA-384 SRI, and an explicit observable `VerificationMachine` state machine deriving `TrustLevel` strictly from verified claims.
+
+Upgraded `lk verify deployment` to support Deployment Policy v3 (binding frontend asset trees, API specs, capability manifests, and transparency checkpoints) with `--json` state-machine output, added `lk verify init`, and allowed `lk verify build` to derive recipes automatically from `[verify]` in `leptoskit.toml`.
+
+#### Add Trust Score (`lk verify score`), endpoints, and MCP tool
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1873](https://github.com/leptoskit/leptoskit/pull/1873)
+
+Added a deterministic, fail-closed, anti-gaming 100-point Trust Score (`TrustScoreMachine` and `TrustScoreReport`) across four pillars (Codebase Auditability & Honesty, Verifiable Routes/Contracts/Hardening, Reproducible Supply Chain & Transparency, and Deployment & Runtime Attestation) with major boosts for verifiable routes and `LeptosKit` Cloud `[cloud.verify]` deployments:
+
+- `leptoskit_codepush::verify::trust_score`: `wasm32`-compatible `TrustScoreMachine`, 100-point rubric, anti-gaming penalties/caps (`capability_mismatch`, `response_cloaking`, live verification failure, inflated remote `trust-score.json`), and prioritized `UpgradeRecommendation` steps.
+- `leptoskit_axum::verification`: `VerificationAssets::with_trust_score` / `.with_trust_score_file` serving `/.well-known/leptoskit/trust-score.json` tagged `self_reported`.
+- `leptoskit_cloud::server::verify`: `CloudWitnessService::set_origin_trust_score` and edge-owned `/.well-known/leptoskit/trust-score.json` tagged `platform_witnessed`.
+- `leptoskit_cli`: `lk verify score [PATH]` (offline + live `--origin`, `--cloud-witness-key`, `--write-artifact`, `--min-score`, `--json`) and `verify_trust_score` in `lk mcp`.
+
+#### Verify a live site with `lk verify live`
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1795](https://github.com/leptoskit/leptoskit/pull/1795)
+
+Add end-to-end live web verification, Subresource Integrity (SRI), strict CSP, well-known verification routes, and RFC 9421 / RFC 9530 signed HTTP receipts:
+
+- `leptoskit_codepush::verify::receipts`: `wasm32`-compatible RFC 9530 `Content-Digest` and RFC 9421 Ed25519 HTTP Message Signatures with request-nonce binding and the explicit fail-closed `ReceiptMachine` state machine.
+- `leptoskit_web`: Subresource Integrity (`integrity="sha384-..."`, `crossorigin="anonymous"`, and SRI-checked Wasm `fetch`) on `ShellOptions`, plus the deterministic strict `ContentSecurityPolicy` builder.
+- `leptoskit_axum`: `verification_router` serving `/.well-known/leptoskit/*`, `strict_csp_from_capabilities` / `strict_csp_layer`, and `signed_receipts_middleware` (`ReceiptSigner`).
+- `leptoskit_cli`: `lk verify live <origin>` verifying signed policies, Merkle transparency proofs, live served frontend asset hashes, HTML CSP/SRI posture, capability manifests, and signed HTTP receipts.
+
+#### Your app's fonts on Linux and Windows
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1880](https://github.com/leptoskit/leptoskit/pull/1880)
+
+Text on Linux and Windows is now drawn and measured in the fonts `[theme.fonts]` declares, chosen with the same `font-[var(--name)]` class as everywhere else. Before, both drew every text in the system font and said nothing. An app you already have needs no change to its own files: build it again. Its texts take the room the font needs, so lines can become longer or shorter than they were.
+
+Not supported yet:
+
+- Windows draws a variable font at the one weight its file starts at, so `font-bold` changes nothing there. Declare a file for each weight you use. Linux draws every weight of a variable font.
+- Windows refuses a font whose own family name is longer than 31 characters, and draws the system font.
+- HarmonyOS, watchOS and the terminal still draw the system font.
+
+### Fixes
+
+- **Find a heading that its page or section is named after.** `lk device tap "Making tea"` said that two elements matched when a web page had the same title as its heading, and `"Done"` did when a section was named after the heading in it. The heading counts now, and a second one beside it is still a question. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+#### A Mac app stays open between commands
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1778](https://github.com/leptoskit/leptoskit/pull/1778)
+
+Every `lk device` command with `--kind macos` started the app anew and quit it afterwards, and what wasn't saved went with it. Now a command works with the app as it is, and leaves it open.
+
+On a Mac whose screen is locked, a command says so after ten seconds. It had tried for a minute and then said that the driver's process had probably crashed.
+
+#### Read and use web pages in the newest Chrome on Android
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+Since version 158, Chrome on Android keeps what is on a web page from every program but a screen reader. `lk device snapshot` showed only its toolbar there, and no step found a button or an input on the page. LeptosKit now asks the page itself, over the connection that `chrome://inspect` uses: it reads headings, texts, buttons, inputs, drop-downs, boxes, and sliders, and types into the page in any language. A page's own question, such as "Delete this project?", stays open meanwhile, and what a form says about a wrong input is there to read as well.
+
+Before version 158, a page that was opened five seconds after the first look could show its title and nothing else. It is read the same way now, without a trip to the home screen. Where an app's web view has no such connection, LeptosKit still makes that trip, and it no longer fails on Android 10 to 13.
+
+In the Chrome of 2021 that the emulators of Android 11 and 12 come with, an input went missing from the snapshot once it was tapped, and text such as "Zoë" could not be typed into one. Both work now, there and in the versions since.
+
+- **Any character can be typed into a Mac app.** `lk device enter-text` and `type-text` with `--kind macos` got most characters outside of ASCII wrong: "Zoë" could become "Zoe" in Safari, and "→", Russian, Japanese, and emoji became other characters in every app. A line with such characters is now pasted. What you had copied before is on the clipboard again as soon as the app has taken the text. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1781](https://github.com/leptoskit/leptoskit/pull/1781)
+
+#### Faster apksim control, view trees, and emulator fallback
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2008](https://github.com/leptoskit/leptoskit/pull/2008)
+
+Driving an Android app on `apksim` now reads the same labels, controls, popups, and scroll bounds as the Android Emulator, runs significantly faster, and falls back cleanly to the Android Emulator if automatic startup fails.
+
+- `apksim` snapshots now read droidsim's `desc` content descriptions, normalize LeptosKit Android widget classes (`NativeLabel`, `PressButton`, `PressFrame`, `NativeTextArea`, `NativeNumberField`, `NativeCheckBox`, `NativeSlider`, `NativeScrollView`, `NativeSelectSpinner`), emit display dimensions on `<hierarchy>`, show only focused popup/dialog windows with clickable `ListView` rows, and clip `ScrollView` descendants to the visible viewport so partially scrolled fields do not tap behind bottom bars.
+- Multi-step `lk device` journeys cache the resolved `apksim` instance and display size seeded from snapshots, combine `CTRL+A` + `DEL` into a single clear call (skipping clearing when a field is already empty), support multiline `\n` text entry, preserve Unicode/emoji on headless Linux hosts with non-UTF-8 locales, clean up ephemeral `lk-*` sandboxes on shutdown, and return a clear message pointing to `lk device open` when no app is running yet.
+- Automatic Android launches (`lk dev` and `lk device boot` without `--android-runtime`) now fall back to the default Android Emulator if `apksim` fails to boot, `ANDROID_HOME` no longer shadows `ANDROID_SDK_ROOT` or `PATH` when stale, and `lk doctor` reports emulator fallback status when the Android CLI or `apksim` is unavailable.
+
+#### Default Axum compression, smart static caching, and web SSR
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1898](https://github.com/leptoskit/leptoskit/pull/1898)
+
+Turns on dynamic Brotli/Gzip compression and tuned HTTP/2 windows by default for Axum servers, upgrades static and SPA caching, shrinks SSR HTML/CSS/hydration payloads, adds LIS keyed DOM reconciliation, and re-exports `leptoskit::wire`:
+
+- **`leptoskit_axum`**: Auto-mounts `compression_layer()` in `serve_listener_with` (skipping `1xx`/`204`/`304`, `Content-Digest`, and already-compressed responses), configures 2 MiB stream / 4 MiB connection / 64 KiB frame HTTP/2 windows, adds `is_content_hashed_asset` + `StaticCacheControl` (`immutable` for hashed assets, `must-revalidate` for unhashed assets), and upgrades `SpaFallback` to async cached `index.html` + `.br`/`.gz` serving with weak `ETag`, `304`, and `HEAD` body suppression.
+- **`leptoskit_web`**: Embeds non-string JSON hydration payloads directly without double-encoding/`\"` escaping (with backward-compatible zero-dependency parsing in `dom.rs`), omits duplicate inline Tailwind CSS on SSR when `static_tailwind` is enabled, deduplicates multi-native stylesheets, trims CSS `f32` precision noise to 4 decimal places, caches release `theme_head` reads via `OnceLock`, uses `O(N log N)` LIS keyed list reconciliation, and batches overlay layout reads/writes with rAF-throttled scroll teardown.
+- **`leptoskit` and `leptoskit_cli`**: Re-exports `leptoskit_wire` as `leptoskit::wire` (`wire` and `rpc` features), routes `leptoskit serve` proxies through `leptoskit_axum::serve_listener`, and applies `CARGO_PROFILE_RELEASE_PANIC=abort` and `CARGO_PROFILE_RELEASE_STRIP=symbols` (preserving build-override strip safety) on default release Wasm builds.
+
+#### Clarify linked LeptosKit Cloud shipping guidance in the embedded `lk skill` and Cloud docs:
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1889](https://github.com/leptoskit/leptoskit/pull/1889)
+
+- Distinguish `lk cloud link` (writes `[cloud]` in `leptoskit.toml` only) from automatic deployment; linked repos ship through their configured branch/merge flow and release CI when present, otherwise through an explicit `lk cloud deploy` from the merged checkout (Cloud does not deploy from Git pushes yet).
+- Document checking `lk cloud --help` and subcommand help, supported deploy/status/deployments/logs/rollback commands, verifying the newest deployment is live and checking `lk cloud status` readiness before any health claim, preserving a prior live release, and rolling back only for an unhealthy or wrong live release when a prior live deployment exists.
+- State that app agents must not request Kubernetes access, patch cluster resources, or administer managed Postgres directly; store secret values in Cloud secrets (never the repo or `leptoskit.toml`), document managed Postgres `PGSSLROOTCERT` handling, and escalate unresolved platform issues through Cloud with safe deployment evidence.
+- Add reusable blind-agent eval scenarios with scoring and failure criteria in `docs/agents/cloud-agent-evals.md` (normal merge, failed rollout, misleading proposed infra fix, managed database CA, app bug, unconfigured CI).
+
+- **Name a project's logo file the same way on Windows.** `lk cloud deploy` and `lk cloud launch` say which file they used as a project's logo, and why an icon you configured can't be one. On Windows they wrote that file as `assets\icon.svg`. They now write `assets/icon.svg`, as `leptoskit.toml` does and as they do on macOS and Linux. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1892](https://github.com/leptoskit/leptoskit/pull/1892)
+- **Explain managed Cloud rollout conflicts.** When a release fails rolling out with a Cloud-managed rollout conflict, `lk cloud deploy` now reports it as a rollout conflict rather than an app startup failure. It keeps the previous live status accurate, points to `lk cloud status` and `lk cloud deployments` with the same target flags, and refers persistent conflicts to LeptosKit Cloud support with the deployment number, without advising an app fix, a redeploy, or a rollback. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1887](https://github.com/leptoskit/leptoskit/pull/1887)
+- **Update embedded CMS skill and deployment guides.** Updated the offline-embedded `lk skill` references (`SKILL.md`, `cms-and-content.md`, and `cloud-and-infra.md`) and public guides so coding agents and developers have exact documentation for all 21 `lk cms` subcommands, all 12 CMS MCP tools, `#[derive(cms::Block)]` / `cms::Zone`, snake_case Cloud CMS scopes (`cms_read`, `cms_draft`, `cms_publish`), `lk cloud self-host init|up`, `lk cloud launch --template`, `lk cloud eject`, `lk infra init|up`, and production edge cases. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1937](https://github.com/leptoskit/leptoskit/pull/1937)
+
+#### `lk db` finds the tables of an app with a dash
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1798](https://github.com/leptoskit/leptoskit/pull/1798)
+
+`lk new my-app --db` makes the crate `my-app_db`, but `lk db migration create` and the other database commands asked cargo for `my_app_db` and stopped with "cannot specify features for packages outside of workspace". They now use the crate that's there. Setting `crate = "my-app_db"` under `[db]` is no longer needed.
+
+- **Notice when a command fails on a Mac behind Tailscale SSH.** Tailscale's own SSH server on a Mac reports that every command succeeded. On such a remote, `lk device` took a failure for an empty answer: an Android device's first snapshot ended with "accessibility tree XML was empty", because LeptosKit never learnt that its helper wasn't there yet. The exit code now comes back in words as well, so failures on every `ssh://` remote are noticed and explained. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+#### Apps without a Dockerfile go live on Cloud again
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1786](https://github.com/leptoskit/leptoskit/pull/1786)
+
+With `lk` 0.5.2, an app without a Dockerfile of its own was built on LeptosKit Cloud but never started. The generated Dockerfile ended with `USER app`, and Kubernetes can't tell from a name that a container doesn't run as root. It ends with the user's number now. Cloud also writes that number for you when a Dockerfile creates its user with one, so a Dockerfile you generated earlier works as it is.
+
+An image that runs as root, or names a user Cloud can't look up, fails its deployment at once and says what to change. It had waited ten minutes first.
+
+`lk cloud deploy` prints each line of the build log once. While a release rolled out, it printed the last page again every two seconds.
+
+- **Check the installed app before opening mobile updates.** Generated iOS and Android hosts now compare an enabled release track with the installed package identifier, version, build number and platform. If they differ or the host cannot read the identity, the app runs its bundled guest without checking for updates or activating a staged release. Rollout checks report that the service is unavailable so the app cannot mistake an identity failure for disabled protection. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1520](https://github.com/leptoskit/leptoskit/pull/1520)
+- **An interactive snapshot says that there are texts.** `lk device snapshot --interactive` prints only what can be acted on. It now ends with a line that says so when there are texts as well, and its hash changes when one of them does. Before, a page that answered a tap with a text looked unchanged, and an agent tapped a second time. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+#### Sign an iPhone release by hand with Swift packages
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1953](https://github.com/leptoskit/leptoskit/pull/1953)
+
+`leptoskit build --release --platform ios` with manual signing failed when a plugin's Swift package carried resources, as RevenueCat's does:
+
+```text
+error: RevenueCat_RevenueCat does not support provisioning profiles, but provisioning profile Notes App Store has been manually specified.
+```
+
+The team, identity and profile went to every target in the build. Now only the app's own target gets them. Automatic signing works as before, and an app whose plugins use CocoaPods still needs it.
+
+#### Fields under an iPhone's keyboard stay reachable
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+
+A tap on a field that the keyboard hides could press the page's own "Done" instead, which saved a new contact half filled in. It happened while the keyboard was still below the screen, sliding in or with a hardware keyboard attached: a bar as large as the page then counted as the bar on top of the keys. LeptosKit now ignores such a keyboard and such a bar, and closes the keyboard only with a "Done" that belongs to it.
+
+`lk device snapshot` also left out what the keyboard hides on a page that lies over another one. It shows it again, marked `under-keyboard`.
+
+#### Text typed into a Mac app keeps all its letters
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1811](https://github.com/leptoskit/leptoskit/pull/1811)
+
+Programs that listen to the keyboard, such as launchers and dictation tools, can swallow a letter while LeptosKit types: "Dear Ada" arrived as "DearAda". `lk device enter-text` now compares what the input shows with the text, and types it again if letters are missing. If the input leaves them out itself, as one for numbers does with spaces, the answer says what it shows.
+
+`--device host`, as `lk device list` calls the computer, and no `--device` at all now share their refs. The error of a command that names no app says to add `--app`.
+
+- **Mac apps are found by name on another Mac too.** `--app TextEdit` and `lk device open TextEdit` now also work on a Mac that you reach with `--remote`, where only the bundle id did. `lk device apps --kind macos` lists the apps of a Mac. A name that no app has is an error that lists the choices. Before, macOS asked the person at the Mac to pick an app, and the command waited for that. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1782](https://github.com/leptoskit/leptoskit/pull/1782)
+
+#### Control a Mac's apps the way a person does
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1778](https://github.com/leptoskit/leptoskit/pull/1778)
+
+`lk device` and the MCP server now work with Apple's own Mac apps, such as TextEdit, Finder, Preview, Calculator, and System Settings:
+
+- A snapshot shows what a person sees: windows from front to back, rows by their names, inputs by the words in front of them, and a menu only while it is open. It used to list every item of every closed menu, and most controls had no name.
+- `hold` is a right click, `enter-text` picks from pop-up menus and moves sliders, `scroll` turns the wheel, `back` presses `cmd+[`, and `delete` deletes backwards, as the key on a Mac does.
+- An error about an item of a closed menu says which menu it is in, and a menu that is longer than the screen scrolls to the item you tap.
+- `lk device open-url` opens links on a Mac, with `--app Safari` in the app you name.
+- A screenshot shows only the app that you named. The rest of the screen is grey, so other windows stay private.
+
+The guide has a section on [Mac apps](https://leptoskit.dev/docs/controlling-devices#mac-apps).
+
+- **Speed up verification auditing, crypto, and live checks.** Fuses parallel directory walking with per-file auditing in `leptoskit_lint`, adds an ASCII SIMD pre-filter with localized escape decoding, and introduces a zero-allocation Rust lexical `unsafe` counter that skips full `syn` parsing on `unsafe`-only files with automatic fallback. Eliminates intermediate heap allocations across `leptoskit_codepush` Merkle proof verification, manifest digesting, and HTTP receipts, uses zero-copy `HeaderValue` transfer in `leptoskit_axum` and zero-allocation `HashMap` origin lookups in `leptoskit_cloud`, collapses `lk verify live` into two network RTTs, and overlaps local workspace auditing with remote live probes in `lk verify score`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1893](https://github.com/leptoskit/leptoskit/pull/1893)
+- **Speed up full-stack verification and auditing.** `MerkleLog` now maintains an aligned power-of-two subtree cache so root hashes, inclusion proofs, and consistency proofs run in O(log N) time with wire-identical serialization. `leptoskit_lint::audit_project` and `audit_project_with_signals` parallelize Rust file scanning with Rayon, combine anti-obfuscation and `unsafe` walks, and use a sound pre-filter with single-pass Trust Score signal collection. `leptoskit_axum` and `leptoskit_cloud` serve verification endpoints as pre-serialized zero-copy `Bytes`, and `lk verify live`, `lk verify score`, and bundle hashing parallelize independent HTTP fetches and SHA-256/SHA-384 hashing. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1885](https://github.com/leptoskit/leptoskit/pull/1885)
+
+#### Guard app-wide recovery across mobile scenes
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1519](https://github.com/leptoskit/leptoskit/pull/1519)
+
+On iOS and Android, call `leptoskit::guest::rollout::capture_recovery` before saving or reconciling all scenes. Pass the captured receipt to `saved_or_recovered_with` only after the save is durable. A new grant invalidates the receipt even if the operation finishes during the save. Capture again and reconcile the newer work before acknowledging it.
+
+An older host cannot acknowledge a guarded save. An explicitly disabled host returns `RecoveryCapture::Disabled`. Keep `saved_or_recovered` for single-owner flows that exclude new grants through acknowledgement.
+
+- **Verify native app identity in release evidence.** `lk release evidence` verifies the generated iOS bundle identifier and version placeholders. Android builds can use the literal `.kitdebug` suffix in the debug build type while keeping the approved release application ID. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1520](https://github.com/leptoskit/leptoskit/pull/1520)
+
+#### Real-time 3D rendering, characters, water, and game hosts
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+`leptoskit_3d` and `leptoskit_game` add real-time desktop (`GameWindow`) and browser (`GameCanvas`) hosts, animated characters with foot placement, facial morphs, speech, eye gaze, and hand IK, interactive water with wakes and buoyancy, physical sky, environment probes, local exposure, AgX tone mapping, contact shadows, reloadable assets, and GPU/CPU performance optimizations. `leptoskit_cli` updates its bundled game-host skill reference.
+
+**Breaking Rust API changes (`leptoskit_3d`).** `ProceduralMaterial::subsurface` now takes a third `depth: f32` argument, and `Ktx2Format::from_vk_format` is no longer `const`. New variants were added to `gltf::LoadError`, `ktx2::Ktx2Format`, `protocol::Backdrop`, `protocol::Op`, and `protocol::ToneMapper`. Struct literals or exhaustive patterns on `Asset`, `CsmCascades`, `PostProcessConfig`, `ShadowConfig`, `FrameStats`, and `gltf::json` structs (`Animation`, `Image`, `Material`, `MaterialExtensions`, `MaterialSpecular`, `MaterialVolume`) should use `Default::default()` / `..`.
+
+**Breaking Rust API changes (`leptoskit_game`).** Removed `hierarchy::propagate_transforms`, `sim::post`, and `sim::clear_posts` (use `GameApp::sender` / `RunningGame::sender` or `GameSender` instead). New variants/fields were added to `Error`, `ecs::schedule::Stage`, `physics::PhysicsRaycastHit`, and `render3d::Render3dSettings`.
+
+- **An example that sends one push through Apple.** `cargo run -p leptoskit_notifications --features service --example send_apple_push -- apple …` sends one push to one iPhone, with the same code the notifications service uses, and prints Apple's status and `apns-id`. It reads the key, its ID, and the team ID from files, and never prints them. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1959](https://github.com/leptoskit/leptoskit/pull/1959)
+- **See whether a box on an Android page is ticked.** Chrome on Android tells only a screen reader whether a checkbox, a radio button, or a switch on a web page is on, and how far a slider goes. `lk device snapshot` therefore showed a ticked box as an empty one, and an agent ticked it again and again. LeptosKit now asks the page itself. Where that isn't possible, as in the web view of most apps, the box says `state unknown`. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1761](https://github.com/leptoskit/leptoskit/pull/1761)
+- **Keep what is typed in auth fields on the web.** Text fields in the drop-in auth screens, the auth pages and notes app written by `leptoskit new` and `leptoskit generate auth`, and the MCP personal access token form snapped back to their last drawn value on the web, one keystroke at a time. They keep what is typed now. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1789](https://github.com/leptoskit/leptoskit/pull/1789)
+
+#### Overhaul full-stack verification documentation and the embedded `lk skill` references based on blind agent evaluations:
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1869](https://github.com/leptoskit/leptoskit/pull/1869)
+
+- Align every `lk verify` CLI command (`init`, `build`, `reproduce`, `sign` Policy v3, `live`, `audit`, `guest-build`), `TrackingPolicy` enum values (`snake_case`), and all 13 lint rules across `docs/src/guide/` and `skills/leptoskit/` (synced into `crates/leptoskit_cli/skill/`).
+- Document `[cloud.verify]` in `41-leptoskit-cloud.md`, `03-configuration.md`, `30-verifying-releases.md`, `SKILL.md`, and `cloud-and-infra.md` as the expected and recommended production setup on LeptosKit Cloud (opt-in, `enabled = false` by default).
+- Document compiling Axum `verification_router`, `strict_csp_layer`, `ReceiptSigner`, `ShellOptions::integrity_map`, Policy v3 JSON, desktop provenance/`PluginPolicy` enforcement, browser extension origin verification, and exact `lk mcp` verification tool schemas.
+
+#### Web push needs no keys on LeptosKit Cloud
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1957](https://github.com/leptoskit/leptoskit/pull/1957)
+
+Each environment with hosted notifications now gets a Web Push key pair of its own when it deploys. You no longer generate one or set any `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_*` variables, and a pair you already set is still used.
+
+- `browser::EnrollOptions::from_service()` asks the notifications service which public key to subscribe with, wherever the service runs. The new `web_push_key` query answers the same to your server.
+- On LeptosKit Cloud, a push provider that is only half set up turns off that provider alone. The inbox and the other providers keep working, and `lk cloud notifications` says what is missing. Before, the whole service stopped for that environment.
+- A service you run yourself still refuses to start when a provider is half set up. Its message about `LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT` no longer repeats the value.
+- `PushConfig::each_from_vars` and `PushRuntime::build_each` read each provider on its own, for a host that serves many apps.
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 ### Features

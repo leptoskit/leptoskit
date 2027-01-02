@@ -33,8 +33,8 @@ Add the crate, select the plugin, and the `permissions` plugin for the camera:
 ```toml
 # Cargo.toml
 [dependencies]
-leptoskit_xr = { version = "0.5.2", features = ["guest"] }
-leptoskit_plugin_permissions = { version = "0.5.2", features = ["guest"] }
+leptoskit_xr = { version = "0.6.0", features = ["guest"] }
+leptoskit_plugin_permissions = { version = "0.6.0", features = ["guest"] }
 
 # leptoskit.toml
 [native]

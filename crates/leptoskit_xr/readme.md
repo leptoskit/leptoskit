@@ -73,7 +73,7 @@ Add the crate as a direct dependency of the app and select `"xr"` in `native.plu
 
 ```toml
 [dependencies]
-leptoskit_xr = { version = "0.5.2", features = ["guest"] }
+leptoskit_xr = { version = "0.6.0", features = ["guest"] }
 
 # leptoskit.toml
 [native]

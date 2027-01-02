@@ -6,6 +6,12 @@
 
 - In-process diagnostic spans: status → Available; start → span id; end; event. No hosted exporter required. Apple, Android, Linux, Windows, and browser Direct share the no-op allocator; OpenTelemetry / OS logging remain later.
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+### Changed
+
+#### No package-specific changes were recorded; `leptoskit_plugin_diagnostics` was updated to 0.6.0 as part of group `release`.
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 ### Changed

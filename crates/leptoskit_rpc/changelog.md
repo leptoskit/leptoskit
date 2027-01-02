@@ -4,6 +4,105 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+### Features
+
+#### Smaller and faster live updates over WebSockets
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1883](https://github.com/leptoskit/leptoskit/pull/1883)
+
+Low-latency live queries and streams now minimize wire bytes and reactive churn across browser, native guest, and generated SDK clients:
+
+- **`leptoskit_wire`**: Bounded `SchemaCache` with LRU eviction (`DEFAULT_SCHEMA_CACHE_ENTRIES = 512`, `SchemaCache::with_max_entries`, `clear`) so long-lived dynamic connections cannot grow schema memory unboundedly.
+- **`leptoskit_plugin_websocket`**: Added optional `MethodId(4)` (`GuestConnection::protocol`) exposing the negotiated `Sec-WebSocket-Protocol` to native Wasm guests with graceful fallback on older hosts.
+- **`leptoskit_rpc`**:
+  - Wired `leptoskit.live.v1.wire` (`LKW v1` binary columnar wire + Auto-LZ4) onto `/live` WebSockets ahead of `leptoskit.live.v1.json` in `server/transport/socket.rs`, browser/guest clients, and `testing::LiveClients::new_wire`.
+  - Added bounded WebSocket frame chunking (`LKC\x01` binary and `\x1e` text) with `FrameReassembler` emitting synthetic liveness ticks per chunk so large transfers over slow links never trip heartbeat deadlines.
+  - Added sparse in-place `RowPatch` (`set`/`unset`) and append-only `TextDelta` (`offset`/`chunk`) to `live::Patch`, dropping streaming text updates from `O(n²)` to `O(n)` wire bytes.
+  - Only connections that speak `leptoskit.live.v1.wire` get `RowPatch` and `TextDelta`. Over JSON (`leptoskit.live.v1.json`, server-sent events and the generated SDKs) an edited row still arrives whole, because a 0.5.2 client skips `modify` without an error and would keep showing the old row.
+  - Optimized `PendingTransition::frame()` from `O(N²)` to `O(N)` incremental JSON budgeting while preserving the prefix cursor invariant.
+  - Added smoothed EWMA RTT tracking (`LiveClient::rtt_ms`) driving BDP-adaptive stream credit windows (`[16, 1024]`) and 16 ms frame-coalesced `use_stream` reactive batching with immediate zero-delay TTFT on the first item.
+- **`leptoskit_rpc_codegen`**: Updated the TypeScript, Python, Go, Dart, and Rust live runtime templates to apply sparse `Patch.modify` (`unset`, `set`, and UTF-8 byte-offset `text` deltas).
+
+#### HTTP compression and cacheable GET queries
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1881](https://github.com/leptoskit/leptoskit/pull/1881)
+
+Low-bandwidth HTTP responses are now compressed and conditionally cached by default across server, browser, and native clients:
+
+- **`leptoskit_axum`**: Added `compression_layer()` and `compression_layer_with(CompressionOptions)` (Brotli quality 4 and Gzip with `Vary: accept-encoding`), wired into `dev_router()`. Automatically skips already-encoded precompressed assets, small payloads below 256 bytes, `text/event-stream`, `application/grpc`, `application/vnd.leptoskit.wire.v1`, and already-compressed media (`image/*` except `image/svg+xml`, `audio/*`, `video/*`, `font/woff*`, archives).
+- **`leptoskit_plugin_http`**: Native HTTP requests now advertise `Accept-Encoding: br, gzip` when the caller omits it and stream-decompress `br`, `gzip`, and `deflate` responses incrementally within `max_body_bytes` (plus a compressed wire-byte cap) to reject zip bombs mid-stream with `Error::TooLarge` and truncated streams with `Error::Transport`.
+- **`leptoskit_rpc`**: Read-only `#[rpc::query]` routes now accept `GET` (`?input=<json>` or `?w=<base64url-lkw>`), emit weak content-derived `ETag`s with `Cache-Control: private, no-cache` and `Vary: accept, authorization, cookie`, and return `304 Not Modified` on `If-None-Match` hits while keeping mutations and actions `POST`-only. Remote RPC clients issue conditional `GET` requests backed by a bounded per-client `ETag` cache (invalidated on `reauthenticate()`), falling back transparently to `POST` on oversized URLs or `405` from older servers.
+
+#### Live connections that survive flaky networks
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1879](https://github.com/leptoskit/leptoskit/pull/1879)
+
+Live clients now survive flaky networks, sleep/wake transitions, and rolling server restarts without hot reconnect loops or stale caches:
+
+- Reconnects use equal-jitter exponential backoff (`250 ms` to `30 s`) guarded by a 30-second connection stability window, honor server `reconnect.after_ms` drain hints without penalizing backoff, pause cleanly when `OnlineManager` reports offline, and wake immediately when network or window focus returns.
+- Half-open and silent sockets are detected via idle-only client `ping` heartbeats (zero pings while traffic flows), proactive unanswered-request probes after 1 second, and wake/resume replacement racing (`LiveClient::probe()`, focus return, or online recovery) that races a fresh socket beside a silent one after 150 ms while keeping healthy sockets intact.
+- `ServerFrame::Welcome` and `Resume` now carry a server `epoch` (`Live::log_epoch`), forcing a full resync whenever the server restarts or swaps to a restored database with a different change log.
+- Multiple `use_live` hooks watching the same query and arguments now share one server subscription and one in-place patched shadow value, avoid redundant HTTP fetches on cold opens when the live socket is open, and surface subscription errors onto the query handle via `QueryClient::set_query_error`.
+- Browser SSE fallback now batches outbound client frames into bounded JSON array requests on `POST /live/frames`.
+
+#### Multi-route failover, network metrics, and wire CI gates
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1888](https://github.com/leptoskit/leptoskit/pull/1888)
+
+Adds ranked multi-route live failover with make-before-break upgrades, zero-packet egress IP change tracking, zero-PII APM network metrics, and automated RPC/wire byte-budget and resilience CI gates:
+
+- **`leptoskit_rpc`**: Adds `client::routes` (`RouteKind::{Loopback, Lan, Tailnet, Public, Relay}`, `RouteEndpoint`, `RoutePolicy`, `RoutePreflight`, `PreflightResult`, `RouteMetrics`, `configure_routes`, `configure_routes_with_preflight`) with parallel bounded preflights, `expected_env_id` verification before sending credentials, `https -> http` downgrade refusal, sticky last-working route selection, exponential silence backoff (10 s to 30 min), and 5-minute anti-flap cooldown.
+- **`leptoskit_rpc` live client**: Adds a dedicated make-before-break upgrade path on `LiveClient` that probes higher-ranked routes without tearing down the active fallback socket and defers cutover while at-most-once actions or non-resumable streams are active, plus zero-packet `detect_local_egress_ip()`, `EgressIpTracker`, `notify_network_change()`, `MultiRouteClients`, and the deterministic `rpc_wire_bench` example.
+- **`leptoskit_apm`**: Adds zero-PII `NetworkEvidence` on `Snapshot` (`rx_bytes`, `tx_bytes`, `decoded_bytes`, `compression_ratio`, `failovers`, `route_upgrades`, `offline_queue_depth`, `offline_queue_max_depth`), recording helpers on `Analytics`, and OTLP metric export preserving `metrics[0]` compatibility.
+- **CI (`performance.yml` and `benchmarks/`)**: Adds `benchmarks/scripts/rpc_bench.ts`, unit tests in `benchmarks/tests/rpc_bench_test.ts`, and a fast path-filtered Linux `rpc` job in `.github/workflows/performance.yml` reporting byte budgets and enforcing all zero-violation virtual-clock gates.
+
+#### A compressed offline cache and a sturdier outbox
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1884](https://github.com/leptoskit/leptoskit/pull/1884)
+
+Adds compressed offline read caching, durable vs. evictable filesystem roots, WAL-mode SQLite, multi-observer native network hints, and hardened offline RPC outbox replay:
+
+- **`leptoskit_query`**: Adds `QueryClient::persist_with`, `CacheStorage` / `MemoryCacheStorage`, `PersistOptions`, `PersistHandle`, `encode_snapshot` / `decode_snapshot` (LKW v1 + Auto-LZ4), `dehydrate_persistable`, `hydrate_with_gc_time`, and `OnlineManager::{set_metered, is_metered}` with 1 s settle debouncing, startup echo suppression, blur flush, and oldest-first LRU byte eviction.
+- **`leptoskit_plugin_filesystem`**: Adds `StorageRoot::{Data, Cache}` and root-aware bridge methods (`MethodId(7..=13)`) with independent quotas and OPFS cache isolation while keeping legacy `MethodId(0..=6)` on `Data`.
+- **`leptoskit_plugin_sqlite`**: Enables SQLite `WAL` journal mode with `synchronous=NORMAL` and a 4 MiB `journal_size_limit` while preserving page quotas and symlink-escape checks.
+- **`leptoskit_plugin_network`**: Adds `Snapshot::{is_online_hint, is_metered}`, Windows runtime metadata, shared guest single-flight fan-out (`SharedSource`) preventing Apple/Android `Error::Busy` collisions, and `observe_changes` / `guest::subscribe_default` with desktop polling fallback.
+- **`leptoskit_rpc`**: Fixes expired-token `AuthStatus { refused: true }` wiping queued mutations before `Credentials::refused()` can renew them, replaces `DefaultHasher` identity stamps with deterministic 64-bit FNV-1a, migrates the native guest outbox to compressed LKW v1 under `StorageRoot::Data` (`rpc/offline_queue.lkw`), adds bounded eviction (`MAX_OFFLINE_QUEUE_CALLS` / `MAX_OFFLINE_QUEUE_BYTES`), causal `seen_state` / `OfflinePrecondition` checks, `flush_offline_queue()`, and bridges native `leptoskit_plugin_network` updates into `OnlineManager`.
+
+- **Share connection limits across Live transports.** Use `Live::connection_limit` to share a semaphore across WebSocket and server-sent event sessions. Call it twice to enforce both a local limit and one shared by multiple servers. Live connections remain unlimited by default. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1995](https://github.com/leptoskit/leptoskit/pull/1995)
+- **Limit concurrent Live frame uploads.** Use `Live::frame_limit` to bound how many `POST /live/frames` requests a server handles at once, separately from open sessions. Call it twice to enforce both a local limit and one shared by multiple servers. Extra requests get HTTP 429 with `Retry-After: 1` before their body is read, and a limited body has 30 seconds to arrive. Frame uploads remain unlimited by default. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #2003](https://github.com/leptoskit/leptoskit/pull/2003)
+
+#### Session-cached wire frames, LIS deltas, and pooled services
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1894](https://github.com/leptoskit/leptoskit/pull/1894)
+
+Eliminates repeated schema overhead on live WebSocket streams, fixes post-reconnect delta invalidation, adds reorder and wrapper-object diffing, batches WebSocket writes, and wires HTTP caching and compression for server-to-service calls:
+
+- **`leptoskit_wire`**: Adds `SchemaCache::{encode_json_value, decode_json_value}` with direct `extract_json_row`, caches `SchemaTableRef` conversion in `OnceCell`, avoids double-hashing via `Schema::from_fingerprint`, and skips the `O(F^2)` field pre-scan in `push_json_object`.
+- **`leptoskit_rpc` live & wire**: Wires per-connection `SchemaCache` into `leptoskit.live.v1.wire` sockets and in-memory pipes, batches outbound WebSocket flushes (`sink.feed` + `try_recv` drain), fixes `Session::resume` so unchanged subscriptions retain their patch base, narrows `full_next` backpressure recovery to dirty subscriptions, adds LIS row-reorder diffing and generalized wrapper-object diffing (including `Inbox`), switches live/stream size checks to zero-alloc `json_encoded_len`, replaces `inventory::iter` lookups with `LazyLock` indexes, and shares decoded `use_live` / `use_live_paginated` updates via `SharedValue`.
+- **`leptoskit_rpc` HTTP & multi-route**: Adds single-flight `GET` deduplication and `405` POST-only caching on `Remote`, persists `Remote` caches with `GET`/`ETag`/`wire`/`gzip`/`brotli` support on `FromEnvironment`, syncs active multi-route failover origins to HTTP RPC calls, triggers `notify_network_change()` on native network interface/metered switches, exposes `LiveClient::wire_stats()`, and omits empty `Resume` on initial `Hello`.
+
+### Fixes
+
+#### A panic no longer stops a job worker or a connection
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1933](https://github.com/leptoskit/leptoskit/pull/1933)
+
+A background job that panicked ended the worker that ran it, for good. With the default four workers, four such jobs stopped all background work until the server restarted, and the jobs themselves said "running" forever. Now a job that panics fails like any other: it is retried, runs its `on_failure` when it gives up, and its worker takes the next job. A panic in an `on_failure` no longer stops a worker either, and is tried again.
+
+A route that panicked closed the connection without an answer, which a proxy turned into a 502. `serve`, `serve_router`, `serve_listener`, and the variants that take a `GracefulShutdown` now answer `500 Internal Server Error`, and the connection stays open. Performance monitoring counts it as an error.
+
+A panic's message can quote the data being handled, so neither the job's error nor the response repeats it. It is in the server's log, as before.
+
+#### Reconnecting live queries never miss an update
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1972](https://github.com/leptoskit/leptoskit/pull/1972)
+
+A live query that reconnected at the moment another write landed could miss that write, and keep showing the old result until the next change to the same rows. The server had read the new result, saw nothing to report yet, and then took it for something the client already had.
+
+The server now checks what has been committed since before it assumes a reconnecting client is up to date, and sends the whole result when it can't be sure. A client that missed nothing still gets the next change as a small patch.
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 ### Features

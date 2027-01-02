@@ -4,6 +4,79 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+### Features
+
+#### Android push needs no Firebase project
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1976](https://github.com/leptoskit/leptoskit/pull/1976)
+
+An Android app gets pushes with `[native.android] push = true` alone. Without Firebase settings, the generated app takes them through Google Play services, as Chrome does, and `native::enroll` asks the notifications service for the key it needs. App code doesn't change. Before, a build with no Firebase settings stopped with an error.
+
+When Google drops a phone's address, `native::reconcile` replaces it at the next launch and removes the old one. It learns that from the new `push_endpoint_summary` query, which answers one of a person's own devices.
+
+A send's `android` options reach these phones too: the channel, color, icon, and tag. An image isn't shown, and silent data messages don't arrive.
+
+The service needs Web Push set up, which LeptosKit Cloud does by itself. The phone needs Google Play services, and Google documents this route for browsers only, so keep the inbox as the place where every notification can be found. An app with Firebase settings works as before.
+
+#### Web push needs no keys on LeptosKit Cloud
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1957](https://github.com/leptoskit/leptoskit/pull/1957)
+
+Each environment with hosted notifications now gets a Web Push key pair of its own when it deploys. You no longer generate one or set any `LEPTOSKIT_NOTIFICATIONS_WEB_PUSH_*` variables, and a pair you already set is still used.
+
+- `browser::EnrollOptions::from_service()` asks the notifications service which public key to subscribe with, wherever the service runs. The new `web_push_key` query answers the same to your server.
+- On LeptosKit Cloud, a push provider that is only half set up turns off that provider alone. The inbox and the other providers keep working, and `lk cloud notifications` says what is missing. Before, the whole service stopped for that environment.
+- A service you run yourself still refuses to start when a provider is half set up. Its message about `LEPTOSKIT_NOTIFICATIONS_APNS_ENVIRONMENT` no longer repeats the value.
+- `PushConfig::each_from_vars` and `PushRuntime::build_each` read each provider on its own, for a host that serves many apps.
+
+### Fixes
+
+#### Android push needs no google-services.json
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1964](https://github.com/leptoskit/leptoskit/pull/1964)
+
+An Android app that takes push had to carry a `google-services.json` from the Firebase console. The three values it needs can now go in `leptoskit.toml`:
+
+```toml
+[native.android]
+push = true
+
+[native.android.firebase]
+project-id = "my-app-1a2b3"
+app-id = "1:123456789012:android:0a1b2c3d4e5f"
+api-key = "<your project's Android API key>"
+```
+
+None of them is a secret, and a flavor with its own package ID can set its own `app-id`. A value that Firebase never issues, such as an iOS app's id, stops the build and says which one it is.
+
+An app that has the file keeps working without a change. With both the file and the table, the build stops and asks you to keep one.
+
+#### A new web push address gets a minute to start working
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1975](https://github.com/leptoskit/leptoskit/pull/1975)
+
+A push service sometimes answers 404 or 410 for an address it gave out seconds ago, to a browser or to an Android phone that gets its pushes without Firebase. The notifications service took that as final, so the device got nothing until it turned notifications on again.
+
+A push to such an address is now tried again after about 2, 4, 8, 16, and 30 seconds. An address that is still unknown after a minute is gone, and one that has already taken a push is gone at the first such answer, as before.
+
+#### One Apple push key for all your apps
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1989](https://github.com/leptoskit/leptoskit/pull/1989)
+
+An organization on LeptosKit Cloud can store its Apple push key once:
+
+```sh
+lk cloud notifications apple-key set --team-id DEF4567890 --key-id ABC1234567 < AuthKey_ABC1234567.p8
+```
+
+Each of its apps that sets `LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC` and no key of its own is then pushed with it. An app that names another Apple team isn't, and no other organization ever is. The key is encrypted and can't be read back. Only an owner or an admin can set it. A script needs an API token with the new `shared_keys` scope, which does nothing else.
+
+The notifications service now also accepts an APNs key that lost its line breaks, as a one-line secret field leaves it.
+
+- **An example that sends one push through Apple.** `cargo run -p leptoskit_notifications --features service --example send_apple_push -- apple …` sends one push to one iPhone, with the same code the notifications service uses, and prints Apple's status and `apns-id`. It reads the key, its ID, and the team ID from files, and never prints them. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1959](https://github.com/leptoskit/leptoskit/pull/1959)
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 ### Changed

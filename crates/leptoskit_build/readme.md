@@ -74,7 +74,7 @@ Generated apps call it from `build.rs`. It lets a shared module be replaced by a
 
 ```toml
 [build-dependencies]
-leptoskit_build = "0.5.2"
+leptoskit_build = "0.6.0"
 ```
 
 ## Learn more

@@ -124,7 +124,7 @@ Because the crate `leptoskit_cli` ships binaries named `leptoskit` and `lk` (not
 
 ```toml
 [workspace.metadata.bin]
-leptoskit_cli = { version = "0.5.2", bins = ["leptoskit", "lk"], locked = true }
+leptoskit_cli = { version = "0.6.0", bins = ["leptoskit", "lk"], locked = true }
 ```
 
 Install once and run through `cargo bin`:

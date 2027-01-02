@@ -46,7 +46,7 @@ Calls return `Error::Unavailable` outside a secure browser context, so the same 
 
 ```toml
 [dependencies]
-leptoskit = { version = "0.5.2", features = ["service-worker"] }
+leptoskit = { version = "0.6.0", features = ["service-worker"] }
 ```
 
 ## Learn more

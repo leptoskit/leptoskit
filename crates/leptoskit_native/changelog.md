@@ -4,6 +4,47 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0](https://github.com/leptoskit/leptoskit/releases/tag/v0.6.0) (2027-01-02)
+
+### Features
+
+#### Add CMS runtime crate and anti-flash DelayedLoading
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1921](https://github.com/leptoskit/leptoskit/pull/1921)
+
+Adds `LoadingState` and `DelayedLoading` (pure `@starting-style` + `delay-*` anti-flash loading wrapper, default `200 ms`) beside `Skeleton` in `leptoskit_native::components`.
+
+Adds the workspace `leptoskit_cms` and `leptoskit_cms_macros` crates (`#[derive(Slots)]`, `#[derive(Document)]`, `#[derive(Collection)]`, instant-first L0/L1/L2 `CmsClient` with LKW v1 + LZ4 persistent snapshots, singleflight coalescing, strict `LiveOnly` zero-stale enforcement, Canvist-compatible `RichTextView`, editorial review gates, rollback, redirects, and site feeds).
+
+#### A game's frame costs what moves, not what is there
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1804](https://github.com/leptoskit/leptoskit/pull/1804)
+
+A level can hold tens of thousands of still things. Before, a game worked out every one of them again in every frame: where it is, whether it changed, and how to draw it. Now it does so once, and after that a frame only finds out which of them the camera sees, and which of them cast a shadow in it. You don't have to change or mark anything.
+
+- Moving parents still move their children, and what glides between two steps still glides. The picture is the same.
+- When nothing has changed and the camera stands still, the last frame's draws are used again.
+- 3D scenes with ink lines, relief print, or the soft shadow under each model are drawn as before. In those, how a model looks depends on how large it is in the view. Shadow maps are fine.
+
+The interface over a window's game is built in every frame. Wrap what seldom changes in `Element::memo`, and it is left alone until a value it shows changes:
+
+```rust
+.hud(|world| {
+	let coins = world.get::<Purse>().map_or(0, |purse| purse.coins);
+	Element::memo(coins, || Text(format!("{coins} coins")).class("text-white"))
+})
+```
+
+`NativeSurface::set_root_with` and `try_set_root_with` do the same for a host of your own: they take a function that builds the tree, and keep its memoized parts.
+
+With several `DirectionalLight3d` in the world, the sun is now the one whose `Entity` compares lowest, as with cameras. Before, it could change when entities gained or lost components.
+
+A host that skips memoized elements could lose the label of a repeated row when two siblings had the same key. The second is now built afresh, as `Element::key` says.
+
+### Fixes
+
+- **Keep what a remembered value is made from.** A `Memo`, a signal or an effect created inside the closure of `remember` or `remember_keyed` now lives exactly as long as the remembered value. In the browser it was disposed the next time the screen was built, so an app that kept the handle stopped with a use-after-dispose error. In a native app it was never disposed, and an effect kept running after its screen was gone. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1830](https://github.com/leptoskit/leptoskit/pull/1830)
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
 
 ### Features
