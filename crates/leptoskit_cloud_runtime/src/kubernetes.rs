@@ -79,6 +79,11 @@ const TMP_VOLUME: &str = "tmp";
 /// yet, and lists the others to delete them.
 const MANAGE: &[&str] = &["list", "create", "patch", "delete"];
 
+/// Write-only lifecycle for Kubernetes `Secret`s: the worker creates, patches,
+/// and deletes deterministic Secret names in managed tenant namespaces without
+/// ever reading (`get`, `list`, or `watch`) Secret payloads across the cluster.
+const WRITE_ONLY_SECRETS: &[&str] = &["create", "patch", "delete"];
+
 /// An API group, its resources, and what the worker may do with them.
 type WorkerRule = (
 	&'static str,
@@ -95,11 +100,11 @@ const WORKER_RULES: &[WorkerRule] = &[
 			"resourcequotas",
 			"limitranges",
 			"serviceaccounts",
-			"secrets",
 			"services",
 		],
 		MANAGE,
 	),
+	("", &["secrets"], WRITE_ONLY_SECRETS),
 	("", &["persistentvolumeclaims"], &["create", "patch"]),
 	("", &["pods"], &["list"]),
 	("", &["pods/log"], &["get"]),
@@ -139,12 +144,15 @@ fn policy_rule((group, resources, verbs): &WorkerRule) -> rbac::PolicyRule {
 }
 
 /// Permissions used by the cluster adapter, without exec, watch, wildcard
-/// resources, role delegation, or individual Secret get operations.
-/// Secret list permission exposes Secret data. Kubernetes RBAC cannot scope
-/// a `ClusterRole` by namespace labels or future namespace names: these verbs
-/// are cluster-wide. Restrict the worker's job authorization separately.
-/// Existing namespaces can instead bind this role per tenant, but namespace
-/// creation/deletion still requires separate cluster-scoped authorization.
+/// resources, role delegation, or any Secret read (`get`, `list`, `watch`)
+/// operations.
+/// `secrets` is strictly write-only (`create`, `patch`, `delete`) so a
+/// compromised cluster worker can never read Secret data from control-plane,
+/// database, or tenant namespaces, while [`worker_admission_policy`] confines
+/// mutations to `lk-<20 hex>` tenant namespaces. Restrict the worker's job
+/// authorization separately. Existing namespaces can instead bind this role
+/// per tenant, but namespace creation/deletion still requires separate
+/// cluster-scoped authorization.
 #[must_use]
 pub fn worker_rbac(
 	namespace: &str,
@@ -693,16 +701,10 @@ impl ClusterProfile {
 			edge_terminated_custom_domains: false,
 			dns_namespace: "kube-system".to_owned(),
 			image_pull_secret: None,
-			blocked_egress_cidrs: [
-				"10.0.0.0/8",
-				"172.16.0.0/12",
-				"192.168.0.0/16",
-				"169.254.0.0/16",
-				"127.0.0.0/8",
-			]
-			.into_iter()
-			.map(str::to_owned)
-			.collect(),
+			blocked_egress_cidrs: crate::spec::BLOCKED_V4_CIDRS
+				.iter()
+				.map(|&(ip, prefix)| format!("{ip}/{prefix}"))
+				.collect(),
 			keda_http: Some(HttpAddon {
 				namespace: "keda".to_owned(),
 				interceptor_service: "keda-add-ons-http-interceptor-proxy".to_owned(),
@@ -2381,7 +2383,7 @@ fn secret_objects(
 			),
 		]);
 		objects.push(Object::Secret(core::Secret {
-			metadata: object_meta(Some(namespace), "db-credentials", labels),
+			metadata: object_meta(Some(namespace), DB_CREDENTIALS_SECRET, labels),
 			type_: Some("kubernetes.io/basic-auth".to_owned()),
 			data: Some(data),
 			immutable: None,
@@ -2552,7 +2554,7 @@ fn dedicated_cnpg_cluster(
 					database: db.name.clone(),
 					owner: db.name.clone(),
 					secret: core::LocalObjectReference {
-						name: "db-credentials".to_owned(),
+						name: DB_CREDENTIALS_SECRET.to_owned(),
 					},
 				},
 			},
@@ -3476,9 +3478,13 @@ fn host_tls(
 	}
 }
 
+/// The Secret that holds the bootstrap credentials for a tenant's dedicated
+/// `CloudNativePG` database.
+pub(crate) const DB_CREDENTIALS_SECRET: &str = "db-credentials";
+
 /// The Secret that holds the login a release's images are pulled with. No
 /// process's own Secret has this name: those end in `-secrets`.
-const IMAGE_PULL_SECRET: &str = "image-pull";
+pub(crate) const IMAGE_PULL_SECRET: &str = "image-pull";
 
 /// The Secret an environment's processes read their shared Postgres server's
 /// authority from.
@@ -3495,8 +3501,12 @@ const POSTGRES_CA_DIRECTORY: &str = "/etc/leptoskit/postgres-ca";
 const POSTGRES_CA_OTHER_DIRECTORY: &str = "/leptoskit-postgres-ca";
 pub(crate) const POSTGRES_CA_VARIABLE: &str = "PGSSLROOTCERT";
 
+pub(crate) fn process_secret_name(process_name: &str) -> String {
+	format!("{process_name}-secrets")
+}
+
 fn secret_name(process: &Process) -> String {
-	format!("{}-secrets", process.name)
+	process_secret_name(&process.name)
 }
 
 fn claim_name(process: &Process, volume: &Volume) -> String {
@@ -3505,6 +3515,8 @@ fn claim_name(process: &Process, volume: &Volume) -> String {
 
 #[cfg(test)]
 mod tests {
+	use std::collections::BTreeSet;
+
 	use super::*;
 
 	#[test]
@@ -3533,5 +3545,93 @@ mod tests {
 		let values = SecretValues::new(BTreeMap::from([("a".to_owned(), "one".to_owned())]));
 		assert_eq!(values.get("a"), Some("one"));
 		assert_eq!(values.get("b"), None);
+	}
+
+	#[test]
+	fn worker_rbac_grants_write_only_secrets_without_read_verbs() {
+		let (role, _) = worker_rbac("kube-system", "leptoskit-cloud-worker");
+		let rules = role.rules.expect("ClusterRole rules");
+
+		let secret_verbs: BTreeSet<&str> = rules
+			.iter()
+			.filter(|rule| {
+				let api_groups = rule.api_groups.as_deref().unwrap_or_default();
+				let resources = rule.resources.as_deref().unwrap_or_default();
+				let matches_core = api_groups
+					.iter()
+					.any(|group| group.is_empty() || group == "*");
+				let matches_secrets = resources
+					.iter()
+					.any(|resource| resource == "secrets" || resource == "*");
+				matches_core && matches_secrets
+			})
+			.flat_map(|rule| rule.verbs.iter().map(String::as_str))
+			.collect();
+
+		for required in ["create", "patch", "delete"] {
+			assert!(
+				secret_verbs.contains(required),
+				"worker_rbac must allow `{required}` on secrets: {secret_verbs:?}"
+			);
+		}
+
+		for forbidden in ["get", "list", "watch", "*"] {
+			assert!(
+				!secret_verbs.contains(forbidden),
+				"worker_rbac must never allow `{forbidden}` on secrets: {secret_verbs:?}"
+			);
+		}
+	}
+
+	#[test]
+	fn platform_defaults_blocked_egress_cidrs_match_is_public_cidr() {
+		let profile = ClusterProfile::platform_defaults();
+		profile.validate().expect("platform defaults validate");
+
+		let blocked: BTreeSet<&str> = profile
+			.blocked_egress_cidrs
+			.iter()
+			.map(String::as_str)
+			.collect();
+
+		for required in [
+			"0.0.0.0/8",
+			"10.0.0.0/8",
+			"100.64.0.0/10",
+			"127.0.0.0/8",
+			"169.254.0.0/16",
+			"172.16.0.0/12",
+			"192.168.0.0/16",
+			"224.0.0.0/4",
+			"240.0.0.0/4",
+		] {
+			assert!(
+				blocked.contains(required),
+				"platform_defaults().blocked_egress_cidrs missing {required}: {blocked:?}"
+			);
+			assert!(
+				!crate::spec::is_public_cidr(required),
+				"spec::is_public_cidr must also block {required}"
+			);
+		}
+
+		let expected_from_spec: BTreeSet<String> = crate::spec::BLOCKED_V4_CIDRS
+			.iter()
+			.map(|&(ip, prefix)| format!("{ip}/{prefix}"))
+			.collect();
+		let actual: BTreeSet<String> = profile.blocked_egress_cidrs.iter().cloned().collect();
+		assert_eq!(actual, expected_from_spec);
+
+		for cidr in &profile.blocked_egress_cidrs {
+			assert!(
+				!crate::spec::is_public_cidr(cidr),
+				"{cidr} is in blocked_egress_cidrs so is_public_cidr must reject it"
+			);
+		}
+
+		for public in ["1.1.1.1/32", "8.8.8.8/32", "93.184.216.34/32"] {
+			assert!(crate::spec::is_public_cidr(public));
+			assert!(!blocked.contains(public));
+		}
 	}
 }

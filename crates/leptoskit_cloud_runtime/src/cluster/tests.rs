@@ -25,31 +25,47 @@ use super::*;
 const TEST_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Each release lists the environment's objects of every kind to delete
-/// what it no longer names, so one kind the worker may not list fails every
-/// release. One it may not create fails the first release that has it.
+/// what it no longer names, except volumes (never pruned) and Secrets
+/// (write-only: created, patched, and deleted by deterministic name without
+/// ever listing or reading Secret payloads).
 #[test]
 fn the_worker_may_apply_and_prune_every_kind_it_manages() {
 	let (role, _) = crate::kubernetes::worker_rbac("kube-system", "leptoskit-cloud-worker");
 	let rules = role.rules.unwrap();
+	let allows = |group: &str, plural: &str, verb: &str| {
+		rules.iter().any(|rule| {
+			let names = |list: &Option<Vec<String>>, name: &str| {
+				list.iter().flatten().any(|entry| entry == name)
+			};
+			names(&rule.api_groups, group)
+				&& names(&rule.resources, plural)
+				&& rule.verbs.iter().any(|entry| entry == verb)
+		})
+	};
 
 	for resource in RESOURCES {
-		// A volume is never listed or deleted here.
+		// Volumes are never listed or deleted; Secrets are write-only (never
+		// listed, read, or watched).
 		let verbs: &[&str] = match resource.kind {
 			"PersistentVolumeClaim" => &["create", "patch"],
+			"Secret" => &["create", "patch", "delete"],
 			_ => &["list", "create", "patch", "delete"],
 		};
 
 		for verb in verbs {
-			let allowed = rules.iter().any(|rule| {
-				let names = |list: &Option<Vec<String>>, name: &str| {
-					list.iter().flatten().any(|entry| entry == name)
-				};
-				names(&rule.api_groups, resource.group)
-					&& names(&rule.resources, resource.plural)
-					&& rule.verbs.iter().any(|entry| entry == verb)
-			});
-			assert!(allowed, "the worker may not {verb} {}", resource.plural);
+			assert!(
+				allows(resource.group, resource.plural, verb),
+				"the worker may not {verb} {}",
+				resource.plural
+			);
 		}
+	}
+
+	for forbidden in ["get", "list", "watch", "*"] {
+		assert!(
+			!allows("", "secrets", forbidden),
+			"the worker must not {forbidden} secrets"
+		);
 	}
 }
 
@@ -382,8 +398,25 @@ async fn first_apply_does_not_prune_desired_objects() {
 		!script
 			.requests
 			.iter()
-			.any(|request| request.0 == Method::DELETE)
+			.any(|request| request.0 == Method::GET && request.1.contains("/secrets")),
+		"apply must never GET or LIST secrets"
 	);
+	let deleted_paths: Vec<&str> = script
+		.requests
+		.iter()
+		.filter(|request| request.0 == Method::DELETE)
+		.map(|request| request.1.split('?').next().unwrap())
+		.collect();
+	// Only unused fixed secret names may be deterministically deleted; no
+	// desired object (including `app-secrets`) may be pruned.
+	let ns = spec.environment.namespace();
+	let expected_fixed = [
+		format!("/api/v1/namespaces/{ns}/secrets/db-credentials"),
+		format!("/api/v1/namespaces/{ns}/secrets/image-pull"),
+		format!("/api/v1/namespaces/{ns}/secrets/postgres-ca"),
+	];
+	let expected_refs: Vec<&str> = expected_fixed.iter().map(String::as_str).collect();
+	assert_eq!(deleted_paths, expected_refs);
 	let kinds: Vec<_> = script
 		.requests
 		.iter()
@@ -400,6 +433,125 @@ async fn first_apply_does_not_prune_desired_objects() {
 	);
 
 	assert!(script.polls >= 3);
+	task.abort();
+}
+
+fn fixture_live_deployment(
+	namespace: &str,
+	name: &str,
+	labels: Value,
+	owner_references: Option<Value>,
+) -> Value {
+	let mut value = serde_json::to_value(deployment()).expect("deployment value");
+	value["metadata"]["name"] = json!(name);
+	value["metadata"]["namespace"] = json!(namespace);
+	value["metadata"]["resourceVersion"] = json!("1");
+	value["metadata"]["labels"] = labels;
+	value["metadata"]["managedFields"] = json!([
+		fixtures::runtime_apply_managed(),
+		fixtures::status_managed(),
+	]);
+
+	if let Some(owners) = owner_references {
+		value["metadata"]["ownerReferences"] = owners;
+	}
+
+	value
+}
+
+#[tokio::test]
+async fn prune_deletes_removed_process_and_fixed_secrets_without_listing_secrets() {
+	let mut spec = fixture();
+	let mut plain = spec.processes[0].clone();
+	plain.name = "plain".to_owned();
+	plain.kind = crate::ProcessKind::Service;
+	plain.secret_env.clear();
+	spec.processes.push(plain);
+	spec.policy.quota = crate::Quota::for_processes(&spec.processes);
+
+	let ns = spec.environment.namespace();
+	let live_deployments = vec![
+		fixture_live_deployment(&ns, "app", json!({MANAGED: OWNER}), None),
+		fixture_live_deployment(&ns, "plain", json!({MANAGED: OWNER}), None),
+		fixture_live_deployment(&ns, "old-worker", json!({MANAGED: OWNER}), None),
+		fixture_live_deployment(&ns, "foreign-app", json!({MANAGED: "other"}), None),
+		fixture_live_deployment(
+			&ns,
+			"owned-app",
+			json!({MANAGED: OWNER}),
+			Some(json!([{
+				"apiVersion": "apps/v1",
+				"kind": "Controller",
+				"name": "parent",
+				"uid": "parent-uid"
+			}])),
+		),
+	];
+
+	let (cluster, script, task) = server(Script {
+		live_deployments: Some(live_deployments),
+		not_found_deletes: vec![
+			"/secrets/postgres-ca".to_owned(),
+			"/secrets/image-pull".to_owned(),
+			"/secrets/plain-secrets".to_owned(),
+		],
+		..Default::default()
+	})
+	.await;
+
+	cluster.apply(&spec).await.unwrap();
+
+	let script = script.lock().unwrap();
+	assert!(
+		!script
+			.requests
+			.iter()
+			.any(|(method, path, ..)| *method == Method::GET && path.contains("/secrets")),
+		"must issue zero GET requests to /secrets"
+	);
+
+	let deleted_paths: Vec<&str> = script
+		.requests
+		.iter()
+		.filter(|(method, ..)| *method == Method::DELETE)
+		.map(|(_, path, ..)| path.split('?').next().unwrap())
+		.collect();
+
+	for expected in [
+		format!("/api/v1/namespaces/{ns}/secrets/old-worker-secrets"),
+		format!("/api/v1/namespaces/{ns}/secrets/plain-secrets"),
+		format!("/api/v1/namespaces/{ns}/secrets/db-credentials"),
+		format!("/api/v1/namespaces/{ns}/secrets/postgres-ca"),
+		format!("/api/v1/namespaces/{ns}/secrets/image-pull"),
+		format!("/apis/apps/v1/namespaces/{ns}/deployments/old-worker"),
+	] {
+		assert!(
+			deleted_paths.contains(&expected.as_str()),
+			"missing expected delete {expected} in {deleted_paths:?}"
+		);
+	}
+
+	let secret_pos = deleted_paths
+		.iter()
+		.position(|p| p.ends_with("/secrets/old-worker-secrets"))
+		.unwrap();
+	let deploy_pos = deleted_paths
+		.iter()
+		.position(|p| p.ends_with("/deployments/old-worker"))
+		.unwrap();
+	assert!(secret_pos < deploy_pos);
+
+	for preserved in [
+		"/secrets/app-secrets",
+		"/secrets/foreign-app-secrets",
+		"/secrets/owned-app-secrets",
+	] {
+		assert!(
+			!deleted_paths.iter().any(|p| p.ends_with(preserved)),
+			"must not delete {preserved}: {deleted_paths:?}"
+		);
+	}
+
 	task.abort();
 }
 

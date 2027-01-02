@@ -6,6 +6,7 @@
 //! boundary used by [`crate::up`], returning a structured [`VerifyReport`] that
 //! can be rendered as human-readable text or machine-readable JSON.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
@@ -226,7 +227,9 @@ fn verify_cluster(
 		runner,
 	));
 
-	// 3. Worker RBAC ValidatingAdmissionPolicy & binding.
+	// 3. Worker RBAC ClusterRole (write-only secrets) and ValidatingAdmissionPolicy.
+	checks.push(check_worker_rbac(options.dry_run, kc, runner));
+
 	for (check_name, kind) in [
 		("worker_admission_policy", "validatingadmissionpolicy"),
 		(
@@ -258,10 +261,6 @@ fn verify_cluster(
 		namespaces.push("registry");
 	}
 
-	if primary_edge && config.control_plane.is_some() {
-		namespaces.push(CONTROL_NAMESPACE);
-	}
-
 	for ns in namespaces {
 		checks.push(check_object_exists(
 			&format!("network_policy:{ns}/platform-ingress"),
@@ -283,6 +282,38 @@ fn verify_cluster(
 		kc,
 		runner,
 	));
+
+	if primary_edge && config.control_plane.is_some() {
+		for (ns, policy) in [
+			(CONTROL_NAMESPACE, "default-deny-ingress"),
+			(CONTROL_NAMESPACE, "control-ingress"),
+			(CONTROL_NAMESPACE, "relay-ingress"),
+			(CONTROL_NAMESPACE, "control-db-ingress"),
+			("kube-system", "control-dns"),
+		] {
+			checks.push(check_object_exists(
+				&format!("network_policy:{ns}/{policy}"),
+				"networkpolicy",
+				policy,
+				Some(ns),
+				options.dry_run,
+				kc,
+				runner,
+			));
+		}
+	}
+
+	if config.workers.is_some() {
+		checks.push(check_object_exists(
+			"network_policy:kube-system/cluster-worker-egress",
+			"networkpolicy",
+			"cluster-worker-egress",
+			Some("kube-system"),
+			options.dry_run,
+			kc,
+			runner,
+		));
+	}
 
 	// 5. Required operator CRDs established.
 	for crd in [
@@ -572,6 +603,119 @@ fn check_runtime_class(
 		name: format!("runtime_class:{runtime_class}"),
 		status: CheckStatus::Pass,
 		detail: format!("RuntimeClass/{runtime_class} present (handler={handler})"),
+	}
+}
+
+fn secrets_verbs_in_role(parsed: &Value) -> BTreeSet<String> {
+	let rules = parsed["rules"].as_array().map_or(&[][..], Vec::as_slice);
+	let mut verbs_out = BTreeSet::new();
+
+	for rule in rules {
+		let api_groups = rule["apiGroups"].as_array().map_or(&[][..], Vec::as_slice);
+		let resources = rule["resources"].as_array().map_or(&[][..], Vec::as_slice);
+		let verbs = rule["verbs"].as_array().map_or(&[][..], Vec::as_slice);
+		let matches_core = api_groups
+			.iter()
+			.any(|group| matches!(group.as_str(), Some("" | "*")));
+		let matches_secrets = resources
+			.iter()
+			.any(|resource| matches!(resource.as_str(), Some("secrets" | "*")));
+
+		if matches_core && matches_secrets {
+			for verb in verbs.iter().filter_map(Value::as_str) {
+				verbs_out.insert(verb.to_owned());
+			}
+		}
+	}
+
+	verbs_out
+}
+
+fn check_worker_rbac(
+	dry_run: bool,
+	kc: Option<&Path>,
+	runner: &mut dyn CommandRunner,
+) -> CheckResult {
+	let name = "worker_rbac";
+	let args = vec![
+		"get".into(),
+		"clusterrole".into(),
+		"leptoskit-cloud-runtime".into(),
+		"-o".into(),
+		"json".into(),
+	];
+
+	let output = match kubectl(runner, kc, &args) {
+		Ok(out) => out,
+		Err(error) => {
+			return CheckResult {
+				name: name.into(),
+				status: CheckStatus::Fail,
+				detail: error.to_string(),
+			};
+		}
+	};
+
+	if dry_run {
+		return CheckResult {
+			name: name.into(),
+			status: CheckStatus::DryRun,
+			detail: "would verify ClusterRole/leptoskit-cloud-runtime grants write-only secrets \
+			         verbs (create, patch, delete) without get/list/watch"
+				.into(),
+		};
+	}
+
+	let parsed: Value = match serde_json::from_str(&output) {
+		Ok(val) => val,
+		Err(error) => {
+			return CheckResult {
+				name: name.into(),
+				status: CheckStatus::Fail,
+				detail: format!("invalid ClusterRole JSON: {error}"),
+			};
+		}
+	};
+
+	let secret_verbs = secrets_verbs_in_role(&parsed);
+	let forbidden: Vec<&str> = ["get", "list", "watch", "*"]
+		.into_iter()
+		.filter(|verb| secret_verbs.contains(*verb))
+		.collect();
+
+	if !forbidden.is_empty() {
+		return CheckResult {
+			name: name.into(),
+			status: CheckStatus::Fail,
+			detail: format!(
+				"ClusterRole/leptoskit-cloud-runtime must not grant read/wildcard secrets verb(s): {}",
+				forbidden.join(", ")
+			),
+		};
+	}
+
+	let missing: Vec<&str> = ["create", "patch", "delete"]
+		.into_iter()
+		.filter(|verb| !secret_verbs.contains(*verb))
+		.collect();
+
+	if !missing.is_empty() {
+		return CheckResult {
+			name: name.into(),
+			status: CheckStatus::Fail,
+			detail: format!(
+				"ClusterRole/leptoskit-cloud-runtime missing required write-only secrets verb(s): {}",
+				missing.join(", ")
+			),
+		};
+	}
+
+	CheckResult {
+		name: name.into(),
+		status: CheckStatus::Pass,
+		detail: "ClusterRole/leptoskit-cloud-runtime grants write-only secrets verbs (create, \
+		         patch, delete)"
+			.into(),
 	}
 }
 
@@ -1081,7 +1225,15 @@ mod tests {
 			.collect();
 		assert!(checks.contains(&"nodes"));
 		assert!(checks.contains(&"runtime_class:gvisor"));
+		assert!(checks.contains(&"worker_rbac"));
 		assert!(checks.contains(&"worker_admission_policy"));
+		assert!(checks.contains(&"network_policy:leptoskit-cloud-control/default-deny-ingress"));
+		assert!(checks.contains(&"network_policy:leptoskit-cloud-control/control-ingress"));
+		assert!(checks.contains(&"network_policy:leptoskit-cloud-control/relay-ingress"));
+		assert!(checks.contains(&"network_policy:leptoskit-cloud-control/control-db-ingress"));
+		assert!(checks.contains(&"network_policy:kube-system/control-dns"));
+		assert!(checks.contains(&"network_policy:kube-system/cluster-worker-egress"));
+		assert!(!checks.contains(&"network_policy:leptoskit-cloud-control/platform-ingress"));
 		assert!(checks.contains(&"postgres_shard:shared"));
 
 		assert!(checks.contains(&"postgres_shard:shared-2"));
@@ -1119,7 +1271,15 @@ mod tests {
 		));
 		// 2. runtimeclass gvisor
 		responses.push_back(Ok(r#"{"handler":"runsc"}"#.into()));
-		// 3. VAP + binding
+		// 3. worker_rbac + VAP + binding
+		responses.push_back(Ok(serde_json::to_string(
+			&leptoskit_cloud_runtime::kubernetes::worker_rbac(
+				"kube-system",
+				"leptoskit-cloud-worker",
+			)
+			.0,
+		)
+		.unwrap()));
 		responses.push_back(Ok(
 			"validatingadmissionpolicy/leptoskit-cloud-worker-scope".into()
 		));
@@ -1157,6 +1317,15 @@ mod tests {
 			cluster
 				.checks
 				.iter()
+				.find(|c| c.name == "worker_rbac")
+				.unwrap()
+				.status,
+			CheckStatus::Pass
+		);
+		assert_eq!(
+			cluster
+				.checks
+				.iter()
 				.find(|c| c.name == "postgres_shard:shared")
 				.unwrap()
 				.status,
@@ -1171,5 +1340,55 @@ mod tests {
 				.status,
 			CheckStatus::Fail
 		);
+	}
+
+	#[test]
+	fn worker_rbac_check_requires_write_only_secrets_and_rejects_read_verbs() {
+		let mut runner = MockRunner {
+			responses: VecDeque::from([Ok(serde_json::to_string(
+				&leptoskit_cloud_runtime::kubernetes::worker_rbac(
+					"kube-system",
+					"leptoskit-cloud-worker",
+				)
+				.0,
+			)
+			.unwrap())]),
+			commands: Vec::new(),
+		};
+		let pass = check_worker_rbac(false, None, &mut runner);
+		assert_eq!(pass.status, CheckStatus::Pass, "{pass:?}");
+
+		for bad_verb in ["get", "list", "watch", "*"] {
+			let role = serde_json::json!({
+				"rules": [{
+					"apiGroups": [""],
+					"resources": ["secrets"],
+					"verbs": ["create", "patch", "delete", bad_verb]
+				}]
+			});
+			let mut runner = MockRunner {
+				responses: VecDeque::from([Ok(role.to_string())]),
+				commands: Vec::new(),
+			};
+			let fail = check_worker_rbac(false, None, &mut runner);
+			assert_eq!(fail.status, CheckStatus::Fail, "must reject {bad_verb}");
+			assert!(fail.detail.contains(bad_verb), "{fail:?}");
+		}
+
+		// Missing required write verb also fails.
+		let missing_patch = serde_json::json!({
+			"rules": [{
+				"apiGroups": [""],
+				"resources": ["secrets"],
+				"verbs": ["create", "delete"]
+			}]
+		});
+		let mut runner = MockRunner {
+			responses: VecDeque::from([Ok(missing_patch.to_string())]),
+			commands: Vec::new(),
+		};
+		let fail = check_worker_rbac(false, None, &mut runner);
+		assert_eq!(fail.status, CheckStatus::Fail);
+		assert!(fail.detail.contains("patch"), "{fail:?}");
 	}
 }

@@ -1006,9 +1006,24 @@ pub enum SpecError {
 	ConfidentialSleepUnsupported { process: String },
 }
 
-fn is_public_cidr(cidr: &str) -> bool {
+/// Non-public IPv4 CIDR ranges refused in tenant egress allowlists and
+/// blocked by `ClusterProfile::platform_defaults`: unspecified,
+/// RFC 1918 private, RFC 6598 CGNAT/mesh, loopback, link-local/IMDS,
+/// multicast, and reserved ranges.
+pub(crate) const BLOCKED_V4_CIDRS: &[(std::net::Ipv4Addr, u8)] = &[
+	(std::net::Ipv4Addr::UNSPECIFIED, 8),
+	(std::net::Ipv4Addr::new(10, 0, 0, 0), 8),
+	(std::net::Ipv4Addr::new(100, 64, 0, 0), 10),
+	(std::net::Ipv4Addr::new(127, 0, 0, 0), 8),
+	(std::net::Ipv4Addr::new(169, 254, 0, 0), 16),
+	(std::net::Ipv4Addr::new(172, 16, 0, 0), 12),
+	(std::net::Ipv4Addr::new(192, 168, 0, 0), 16),
+	(std::net::Ipv4Addr::new(224, 0, 0, 0), 4),
+	(std::net::Ipv4Addr::new(240, 0, 0, 0), 4),
+];
+
+pub(crate) fn is_public_cidr(cidr: &str) -> bool {
 	use std::net::IpAddr;
-	use std::net::Ipv4Addr;
 	use std::net::Ipv6Addr;
 
 	let Some((addr_str, prefix_str)) = cidr.split_once('/') else {
@@ -1027,18 +1042,7 @@ fn is_public_cidr(cidr: &str) -> bool {
 				return false;
 			}
 
-			const BLOCKED_V4: &[(Ipv4Addr, u8)] = &[
-				(Ipv4Addr::UNSPECIFIED, 8),
-				(Ipv4Addr::new(10, 0, 0, 0), 8),
-				(Ipv4Addr::new(100, 64, 0, 0), 10),
-				(Ipv4Addr::new(127, 0, 0, 0), 8),
-				(Ipv4Addr::new(169, 254, 0, 0), 16),
-				(Ipv4Addr::new(172, 16, 0, 0), 12),
-				(Ipv4Addr::new(192, 168, 0, 0), 16),
-				(Ipv4Addr::new(224, 0, 0, 0), 4),
-				(Ipv4Addr::new(240, 0, 0, 0), 4),
-			];
-			!BLOCKED_V4.iter().any(|&(blocked, blocked_prefix)| {
+			!BLOCKED_V4_CIDRS.iter().any(|&(blocked, blocked_prefix)| {
 				let min_prefix = prefix.min(blocked_prefix);
 				let mask = u32::MAX << (32 - min_prefix);
 				(u32::from(ip) & mask) == (u32::from(blocked) & mask)

@@ -45,8 +45,11 @@ use crate::Runtime;
 use crate::RuntimeError;
 use crate::RuntimeFuture;
 use crate::SecretValues;
+use crate::kubernetes::DB_CREDENTIALS_SECRET;
+use crate::kubernetes::IMAGE_PULL_SECRET;
 use crate::kubernetes::POSTGRES_CA_KEY;
 use crate::kubernetes::POSTGRES_CA_SECRET;
+use crate::kubernetes::process_secret_name;
 use crate::kubernetes::trusts_postgres_ca;
 use crate::manifests;
 
@@ -447,6 +450,15 @@ impl Cluster {
 
 	/// Deletes the environment's objects that the release no longer names,
 	/// of those `which` covers. Volumes and databases always stay.
+	///
+	/// Secrets are never listed (`worker_rbac` intentionally grants write-only
+	/// `create`/`patch`/`delete` on `secrets` so the worker cannot read Secret
+	/// payloads across the cluster). Instead, stale `<process>-secrets` are
+	/// derived from the namespace's managed `Deployment`s and deleted before
+	/// removing stale `Deployment`s (so retries after transient errors cannot
+	/// orphan secrets), and unused fixed secret names (`db-credentials`,
+	/// `postgres-ca`, `image-pull`) are deleted deterministically while
+	/// ignoring `404 NotFound`.
 	async fn prune(
 		&self,
 		spec: &ReleaseSpec,
@@ -454,6 +466,18 @@ impl Cluster {
 		desired: &BTreeSet<(String, String)>,
 		which: Prune,
 	) -> Result<(), RuntimeError> {
+		let mut candidate_secrets = BTreeSet::new();
+
+		if which == Prune::Everything {
+			for name in [DB_CREDENTIALS_SECRET, POSTGRES_CA_SECRET, IMAGE_PULL_SECRET] {
+				candidate_secrets.insert(name.to_owned());
+			}
+
+			for process in &spec.processes {
+				candidate_secrets.insert(process_secret_name(&process.name));
+			}
+		}
+
 		for resource in RESOURCES {
 			if which == Prune::Autoscalers && !is_autoscaler(resource.kind) {
 				continue;
@@ -463,7 +487,10 @@ impl Cluster {
 				continue;
 			}
 
-			if matches!(resource.kind, "PersistentVolumeClaim" | "Cluster") {
+			if matches!(
+				resource.kind,
+				"PersistentVolumeClaim" | "Cluster" | "Secret"
+			) {
 				continue;
 			}
 
@@ -483,6 +510,13 @@ impl Cluster {
 				.await
 				.map_err(api_error)?;
 
+			if which == Prune::Everything && resource.kind == "Deployment" {
+				collect_managed_deployment_secrets(&existing.items, &mut candidate_secrets);
+				self.prune_secrets(namespace, &candidate_secrets, desired)
+					.await?;
+				candidate_secrets.clear();
+			}
+
 			for object in prune_set(resource.kind, &existing.items, desired)
 				.into_iter()
 				.filter(|name| {
@@ -495,6 +529,30 @@ impl Cluster {
 						.await,
 				)?;
 			}
+		}
+
+		if which == Prune::Everything && !candidate_secrets.is_empty() {
+			self.prune_secrets(namespace, &candidate_secrets, desired)
+				.await?;
+		}
+
+		Ok(())
+	}
+
+	async fn prune_secrets(
+		&self,
+		namespace: &str,
+		candidates: &BTreeSet<String>,
+		desired: &BTreeSet<(String, String)>,
+	) -> Result<(), RuntimeError> {
+		let secrets = Api::<Secret>::namespaced(self.client.clone(), namespace);
+
+		for name in candidates {
+			if desired.contains(&("Secret".to_owned(), name.clone())) {
+				continue;
+			}
+
+			deleted(secrets.delete(name, &DeleteParams::default()).await)?;
 		}
 
 		Ok(())
@@ -1082,6 +1140,30 @@ fn is_autoscaler(kind: &str) -> bool {
 	)
 }
 
+fn is_managed_unowned(resource_kind: &str, object: &DynamicObject) -> bool {
+	object
+		.labels()
+		.get(MANAGED)
+		.is_some_and(|value| value == OWNER)
+		&& object.owner_references().is_empty()
+		&& object
+			.types
+			.as_ref()
+			.is_none_or(|types| types.kind == resource_kind)
+}
+
+fn collect_managed_deployment_secrets(
+	existing: &[DynamicObject],
+	candidates: &mut BTreeSet<String>,
+) {
+	candidates.extend(
+		existing
+			.iter()
+			.filter(|object| is_managed_unowned("Deployment", object))
+			.map(|deployment| process_secret_name(&deployment.name_any())),
+	);
+}
+
 fn prune_set(
 	resource_kind: &str,
 	existing: &[DynamicObject],
@@ -1089,25 +1171,11 @@ fn prune_set(
 ) -> Vec<String> {
 	existing
 		.iter()
-		.filter(|object| {
-			object
-				.labels()
-				.get(MANAGED)
-				.is_some_and(|value| value == OWNER)
-				&& object.owner_references().is_empty()
-		})
+		.filter(|object| is_managed_unowned(resource_kind, object))
 		.filter_map(|object| {
-			// Kubernetes list items normally omit apiVersion and kind, so the
-			// homogeneous resource being listed supplies the kind. An explicit
-			// kind that disagrees is not treated as this resource.
-			let kind = match object.types.as_ref() {
-				Some(types) if types.kind != resource_kind => return None,
-				_ => resource_kind,
-			};
-
 			let name = object.name_any();
-			(!matches!(kind, "PersistentVolumeClaim" | "Cluster")
-				&& !desired.contains(&(kind.to_owned(), name.clone())))
+			(!matches!(resource_kind, "PersistentVolumeClaim" | "Cluster")
+				&& !desired.contains(&(resource_kind.to_owned(), name.clone())))
 			.then_some(name)
 		})
 		.collect()

@@ -9,6 +9,7 @@ use super::credential_keys;
 use super::object;
 use super::placement;
 use super::runtime_profile;
+use super::server_host_cidrs;
 use crate::PlatformError;
 use crate::config::BuildSandboxProfile;
 use crate::config::Cluster;
@@ -17,6 +18,7 @@ use crate::config::EdgeMode;
 use crate::config::PlatformConfig;
 use crate::config::Pool;
 use crate::config::Registry;
+use crate::config::Role;
 use crate::config::WorkersConfig;
 
 /// Namespace running the `LeptosKit` Cloud control plane and its dedicated
@@ -26,6 +28,9 @@ pub const CONTROL_NAMESPACE: &str = "leptoskit-cloud-control";
 /// Namespace running a cluster's notifications hub, when
 /// `workers.notifications_image` is set.
 pub const NOTIFICATIONS_NAMESPACE: &str = "leptoskit-notifications";
+
+/// Namespace running a cluster's analytics collector hub, when deployed.
+pub const ANALYTICS_NAMESPACE: &str = "leptoskit-analytics";
 
 /// The name the hub's Service answers on, as the cluster's `notifications`
 /// facts and its worker's `--notifications-host` must give it.
@@ -560,6 +565,178 @@ pub(super) fn control_plane_documents(
 	Ok((documents, required))
 }
 
+fn namespace_peer(name: &str) -> Value {
+	json!({"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": name}}})
+}
+
+fn namespaced_pod_peer(namespace: &str, label_key: &str, label_value: &str) -> Value {
+	json!({
+		"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": namespace}},
+		"podSelector": {"matchLabels": {label_key: label_value}}
+	})
+}
+
+fn control_plane_http_callers(config: &PlatformConfig) -> Vec<Value> {
+	let mut callers = vec![
+		namespaced_pod_peer("kube-system", "app.kubernetes.io/name", "traefik"),
+		json!({"podSelector": {"matchLabels": {"app": "leptoskit-cloud-relay"}}}),
+		namespaced_pod_peer("kube-system", "app", "leptoskit-cloud-cluster-worker"),
+		namespaced_pod_peer("kube-system", "app", "leptoskit-cloud-build-worker"),
+	];
+
+	if config
+		.workers
+		.as_ref()
+		.is_some_and(|workers| workers.notifications_image.is_some())
+	{
+		callers.push(namespaced_pod_peer(
+			NOTIFICATIONS_NAMESPACE,
+			"app",
+			"leptoskit-cloud-notifications",
+		));
+	}
+
+	callers.push(namespace_peer(ANALYTICS_NAMESPACE));
+	callers
+}
+
+const DNS_PORT: u16 = 53;
+const HTTPS_PORT: u16 = 443;
+const POSTGRES_PORT: u16 = 5432;
+const KUBE_API_PORT: u16 = 6443;
+const CNPG_STATUS_PORT: u16 = 8000;
+const CONTROL_HTTP_PORT: u16 = 8080;
+const CNPG_METRICS_PORT: u16 = 9127;
+const IPV4_BITS: u8 = 32;
+const IPV4_POINT_TO_POINT_PREFIX: u8 = 31;
+
+fn control_db_ingress_policy() -> (&'static str, Value) {
+	(
+		"10-policies",
+		object(
+			"networking.k8s.io/v1",
+			"NetworkPolicy",
+			"control-db-ingress",
+			Some(CONTROL_NAMESPACE),
+			json!({"spec": {
+				"podSelector": {"matchLabels": {"cnpg.io/cluster": "control"}},
+				"policyTypes": ["Ingress"],
+				"ingress": [
+					{
+						"from": [
+							{"podSelector": {"matchLabels": {"app": "leptoskit-cloud-control"}}},
+							{"podSelector": {"matchLabels": {"app": "control-migrate"}}}
+						],
+						"ports": [{"protocol": "TCP", "port": POSTGRES_PORT}]
+					},
+					{
+						"from": [{"podSelector": {"matchLabels": {"cnpg.io/cluster": "control"}}}],
+						"ports": [
+							{"protocol": "TCP", "port": POSTGRES_PORT},
+							{"protocol": "TCP", "port": CNPG_STATUS_PORT}
+						]
+					},
+					{
+						"from": [namespace_peer("cnpg-system")],
+						"ports": [
+							{"protocol": "TCP", "port": POSTGRES_PORT},
+							{"protocol": "TCP", "port": CNPG_STATUS_PORT},
+							{"protocol": "TCP", "port": CNPG_METRICS_PORT}
+						]
+					}
+				]
+			}}),
+		),
+	)
+}
+
+/// Dedicated `NetworkPolicy` manifests isolating `leptoskit-cloud-control`
+/// from the shared platform namespace peer group:
+///
+/// - `default-deny-ingress`: denies all ingress to `leptoskit-cloud-control`
+///   pods by default.
+/// - `control-ingress`: permits TCP 8080 to `Deployment/control` only from
+///   Traefik, `relay`, `cluster-worker`, `build-worker`, and hosted platform
+///   hubs (`leptoskit-notifications` when enabled, `leptoskit-analytics`).
+/// - `relay-ingress`: permits TCP 8080 to `Deployment/relay` only from
+///   Traefik.
+/// - `control-db-ingress`: permits TCP 5432 to CNPG `Cluster/control` only
+///   from `Deployment/control`, `Job/control-migrate`, intra-cluster CNPG
+///   replication pods (TCP 5432/8000), and the `cnpg-system` operator
+///   (TCP 5432/8000/9127) — blocking `kube-system`, `cluster-worker`,
+///   `build-worker`, `relay`, `database`, and tenants.
+/// - `kube-system/control-dns`: permits DNS (UDP/TCP 53) from
+///   `leptoskit-cloud-control` to `kube-dns`.
+pub(super) fn control_plane_network_policies(config: &PlatformConfig) -> Documents {
+	vec![
+		(
+			"10-policies",
+			object(
+				"networking.k8s.io/v1",
+				"NetworkPolicy",
+				"default-deny-ingress",
+				Some(CONTROL_NAMESPACE),
+				json!({"spec": {"podSelector": {}, "policyTypes": ["Ingress"]}}),
+			),
+		),
+		(
+			"10-policies",
+			object(
+				"networking.k8s.io/v1",
+				"NetworkPolicy",
+				"control-ingress",
+				Some(CONTROL_NAMESPACE),
+				json!({"spec": {
+					"podSelector": {"matchLabels": {"app": "leptoskit-cloud-control"}},
+					"policyTypes": ["Ingress"],
+					"ingress": [{
+						"from": control_plane_http_callers(config),
+						"ports": [{"protocol": "TCP", "port": CONTROL_HTTP_PORT}]
+					}]
+				}}),
+			),
+		),
+		(
+			"10-policies",
+			object(
+				"networking.k8s.io/v1",
+				"NetworkPolicy",
+				"relay-ingress",
+				Some(CONTROL_NAMESPACE),
+				json!({"spec": {
+					"podSelector": {"matchLabels": {"app": "leptoskit-cloud-relay"}},
+					"policyTypes": ["Ingress"],
+					"ingress": [{
+						"from": [namespaced_pod_peer("kube-system", "app.kubernetes.io/name", "traefik")],
+						"ports": [{"protocol": "TCP", "port": CONTROL_HTTP_PORT}]
+					}]
+				}}),
+			),
+		),
+		control_db_ingress_policy(),
+		(
+			"10-policies",
+			object(
+				"networking.k8s.io/v1",
+				"NetworkPolicy",
+				"control-dns",
+				Some("kube-system"),
+				json!({"spec": {
+					"podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+					"policyTypes": ["Ingress"],
+					"ingress": [{
+						"from": [namespace_peer(CONTROL_NAMESPACE)],
+						"ports": [
+							{"protocol": "UDP", "port": DNS_PORT},
+							{"protocol": "TCP", "port": DNS_PORT}
+						]
+					}]
+				}}),
+			),
+		),
+	]
+}
+
 /// Worker documents (`60-workers`) and their secret-inventory entries.
 #[expect(
 	clippy::too_many_lines,
@@ -571,9 +748,12 @@ pub(super) fn worker_documents(
 	platform: &Value,
 	workers: &WorkersConfig,
 	worker_name: &str,
+	primary_edge: bool,
 ) -> Result<(Documents, Vec<Value>), PlatformError> {
 	let mut documents = Vec::new();
 	let mut required = Vec::new();
+
+	documents.push(cluster_worker_policy(config, cluster, primary_edge));
 
 	let profile = runtime_profile(config, cluster);
 	let profile_json = serde_json::to_string_pretty(&profile)?;
@@ -1182,6 +1362,123 @@ fn build_daemon(image: &str) -> Value {
 	})
 }
 
+/// First usable IPv4 address in `service_cidr` (Kubernetes' `kubernetes`
+/// Service `ClusterIP`, e.g. `10.43.0.0/16` -> `10.43.0.1/32`), falling back to
+/// `service_cidr` if it cannot be parsed as a host-bearing IPv4 prefix.
+fn kubernetes_api_service_cidr(service_cidr: &str) -> String {
+	let Some((addr, prefix)) = service_cidr.split_once('/') else {
+		return service_cidr.to_owned();
+	};
+	let (Ok(ip), Ok(prefix)) = (addr.parse::<std::net::Ipv4Addr>(), prefix.parse::<u8>()) else {
+		return service_cidr.to_owned();
+	};
+
+	if prefix >= IPV4_POINT_TO_POINT_PREFIX {
+		return service_cidr.to_owned();
+	}
+
+	let mask = if prefix == 0 {
+		0
+	} else {
+		u32::MAX << (IPV4_BITS - prefix)
+	};
+
+	let first = std::net::Ipv4Addr::from((u32::from(ip) & mask) | 1);
+	format!("{first}/{IPV4_BITS}")
+}
+
+/// Explicit least-privilege egress `NetworkPolicy` for `cluster-worker`.
+///
+/// Permits only what the cluster worker actually connects to:
+/// - cluster DNS (`kube-system` / `kube-dns`, UDP/TCP 53),
+/// - the Kubernetes API server (`kubernetes` service IP TCP 443 and server
+///   node CIDRs TCP 6443),
+/// - managed shared Postgres (`database` namespace, TCP 5432),
+/// - the in-cluster control plane (`leptoskit-cloud-control`,
+///   `app=leptoskit-cloud-control`, TCP 8080 on the primary edge cluster), and
+/// - public HTTPS (TCP 443, outside `blocked_egress_cidrs`) for the external
+///   control plane origin, object-storage database backups, and external
+///   registries (plus TCP 6443 when cloud servers advertise a dynamic public
+///   address to mixed existing agents).
+fn cluster_worker_policy(
+	config: &PlatformConfig,
+	cluster: &Cluster,
+	primary_edge: bool,
+) -> (&'static str, Value) {
+	let dns = namespaced_pod_peer("kube-system", "k8s-app", "kube-dns");
+	let blocked = runtime_profile(config, cluster).blocked_egress_cidrs;
+	let api_service_cidr = kubernetes_api_service_cidr(&cluster.service_cidr);
+	let mut egress = vec![
+		json!({
+			"to": [dns],
+			"ports": [
+				{"protocol": "UDP", "port": DNS_PORT},
+				{"protocol": "TCP", "port": DNS_PORT}
+			]
+		}),
+		json!({
+			"to": [{"ipBlock": {"cidr": api_service_cidr}}],
+			"ports": [{"protocol": "TCP", "port": HTTPS_PORT}]
+		}),
+	];
+
+	let api_servers: Vec<Value> = server_host_cidrs(cluster)
+		.into_iter()
+		.map(|cidr| json!({"ipBlock": {"cidr": cidr}}))
+		.collect();
+
+	if !api_servers.is_empty() {
+		egress.push(json!({
+			"to": api_servers,
+			"ports": [{"protocol": "TCP", "port": KUBE_API_PORT}]
+		}));
+	}
+
+	egress.push(json!({
+		"to": [namespace_peer("database")],
+		"ports": [{"protocol": "TCP", "port": POSTGRES_PORT}]
+	}));
+
+	if primary_edge && config.control_plane.is_some() {
+		let control = namespaced_pod_peer(CONTROL_NAMESPACE, "app", "leptoskit-cloud-control");
+		egress.push(json!({
+			"to": [control],
+			"ports": [{"protocol": "TCP", "port": CONTROL_HTTP_PORT}]
+		}));
+	}
+
+	let mixed_cloud_servers = cluster
+		.nodes
+		.values()
+		.any(|node| node.role() == Role::Server && node.cloud())
+		&& cluster.nodes.values().any(|node| !node.cloud());
+	let mut internet_ports = vec![json!({"protocol": "TCP", "port": HTTPS_PORT})];
+
+	if mixed_cloud_servers {
+		internet_ports.push(json!({"protocol": "TCP", "port": KUBE_API_PORT}));
+	}
+
+	egress.push(json!({
+		"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": blocked}}],
+		"ports": internet_ports
+	}));
+
+	(
+		"10-policies",
+		object(
+			"networking.k8s.io/v1",
+			"NetworkPolicy",
+			"cluster-worker-egress",
+			Some("kube-system"),
+			json!({"spec": {
+				"podSelector": {"matchLabels": {"app": "leptoskit-cloud-cluster-worker"}},
+				"policyTypes": ["Egress"],
+				"egress": egress
+			}}),
+		),
+	)
+}
+
 /// What a build may reach. Its steps run an organisation's own code in the
 /// build worker's network, and that pod is in a platform namespace, which the
 /// others admit: without this a step could knock on the platform's databases
@@ -1193,11 +1490,13 @@ fn build_worker_policy(config: &PlatformConfig, cluster: &Cluster) -> (&'static 
 	let namespace = |name: &str| json!({"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": name}}});
 	let mut dns = namespace("kube-system");
 	dns["podSelector"] = json!({"matchLabels": {"k8s-app": "kube-dns"}});
+	let mut control = namespace(CONTROL_NAMESPACE);
+	control["podSelector"] = json!({"matchLabels": {"app": "leptoskit-cloud-control"}});
 	let blocked = runtime_profile(config, cluster).blocked_egress_cidrs;
 	let mut egress = vec![
 		json!({"to": [dns], "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]}),
 		json!({"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": blocked}}]}),
-		json!({"to": [namespace(CONTROL_NAMESPACE)], "ports": [{"protocol": "TCP", "port": 8080}]}),
+		json!({"to": [control], "ports": [{"protocol": "TCP", "port": 8080}]}),
 	];
 
 	if matches!(config.registry, Registry::Zot { .. }) {
