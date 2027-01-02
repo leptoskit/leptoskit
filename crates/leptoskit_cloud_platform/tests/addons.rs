@@ -1715,9 +1715,28 @@ fn platform_a_build_reaches(config: &PlatformConfig) -> Vec<String> {
 		.find(|to| to["ipBlock"]["cidr"] == "0.0.0.0/0")
 		.unwrap();
 	let blocked = internet["ipBlock"]["except"].as_array().unwrap();
-	for private in ["10.0.0.0/8", "169.254.0.0/16", "192.168.0.0/16"] {
+	for private in [
+		"0.0.0.0/8",
+		"10.0.0.0/8",
+		"100.64.0.0/10",
+		"127.0.0.0/8",
+		"169.254.0.0/16",
+		"172.16.0.0/12",
+		"192.168.0.0/16",
+	] {
 		assert!(blocked.contains(&Value::from(private)), "{private}");
 	}
+	let control_peer = to
+		.iter()
+		.find(|to| {
+			to["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"]
+				== "leptoskit-cloud-control"
+		})
+		.expect("build-worker egress rule to leptoskit-cloud-control");
+	assert_eq!(
+		control_peer["podSelector"]["matchLabels"]["app"],
+		"leptoskit-cloud-control"
+	);
 	to.iter()
 		.filter_map(|to| {
 			to["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"].as_str()
@@ -1990,4 +2009,307 @@ fn the_declaration_is_kept_as_written_and_apart_from_the_generated_files() {
 	assert!(!addons::generate(&config).unwrap().contains_key(path));
 	let document: Value = serde_json::from_str(text).unwrap();
 	assert_eq!(document["data"]["platform.toml"], declaration);
+}
+
+fn find_doc<'a>(docs: &'a [Value], kind: &str, name: &str, namespace: &str) -> &'a Value {
+	docs.iter()
+		.find(|d| {
+			d["kind"] == kind
+				&& d["metadata"]["name"] == name
+				&& d["metadata"]["namespace"] == namespace
+		})
+		.unwrap_or_else(|| panic!("{kind}/{name} in {namespace}"))
+}
+
+const DNS_PORT: u16 = 53;
+const HTTPS_PORT: u16 = 443;
+const POSTGRES_PORT: u16 = 5432;
+const KUBE_API_PORT: u16 = 6443;
+const CNPG_STATUS_PORT: u16 = 8000;
+const CONTROL_HTTP_PORT: u16 = 8080;
+const CNPG_METRICS_PORT: u16 = 9127;
+
+#[test]
+fn control_plane_http_ingress_is_scoped_and_excluded_from_platform_peer_group() {
+	let config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	let docs: Vec<Value> = addons::generate(&config)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str(content).unwrap())
+		.collect();
+
+	let platform_policies: Vec<&Value> = docs
+		.iter()
+		.filter(|d| d["kind"] == "NetworkPolicy" && d["metadata"]["name"] == "platform-ingress")
+		.collect();
+	assert!(!platform_policies.is_empty());
+
+	for policy in &platform_policies {
+		assert_ne!(policy["metadata"]["namespace"], "leptoskit-cloud-control");
+		assert!(
+			!policy.to_string().contains("leptoskit-cloud-control"),
+			"platform-ingress must not include leptoskit-cloud-control: {policy}"
+		);
+	}
+
+	let deny = find_doc(
+		&docs,
+		"NetworkPolicy",
+		"default-deny-ingress",
+		"leptoskit-cloud-control",
+	);
+	assert_eq!(deny["spec"]["podSelector"], serde_json::json!({}));
+	assert_eq!(deny["spec"]["policyTypes"], serde_json::json!(["Ingress"]));
+	assert!(deny["spec"].get("ingress").is_none());
+
+	let control_ingress = find_doc(
+		&docs,
+		"NetworkPolicy",
+		"control-ingress",
+		"leptoskit-cloud-control",
+	);
+	assert_eq!(
+		control_ingress["spec"]["podSelector"]["matchLabels"]["app"],
+		"leptoskit-cloud-control"
+	);
+	let rules = control_ingress["spec"]["ingress"].as_array().unwrap();
+	assert_eq!(rules.len(), 1);
+	assert_eq!(
+		rules[0]["ports"],
+		serde_json::json!([{"protocol": "TCP", "port": CONTROL_HTTP_PORT}])
+	);
+
+	let callers = rules[0]["from"].as_array().unwrap();
+	for expected in [
+		serde_json::json!({
+			"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+			"podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}
+		}),
+		serde_json::json!({"podSelector": {"matchLabels": {"app": "leptoskit-cloud-relay"}}}),
+		serde_json::json!({
+			"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+			"podSelector": {"matchLabels": {"app": "leptoskit-cloud-cluster-worker"}}
+		}),
+		serde_json::json!({
+			"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+			"podSelector": {"matchLabels": {"app": "leptoskit-cloud-build-worker"}}
+		}),
+		serde_json::json!({
+			"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "leptoskit-notifications"}},
+			"podSelector": {"matchLabels": {"app": "leptoskit-cloud-notifications"}}
+		}),
+		serde_json::json!({
+			"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "leptoskit-analytics"}}
+		}),
+	] {
+		assert!(
+			callers.contains(&expected),
+			"missing control-ingress caller {expected} in {callers:?}"
+		);
+	}
+
+	assert_eq!(callers.len(), 6);
+
+	let relay_ingress = find_doc(
+		&docs,
+		"NetworkPolicy",
+		"relay-ingress",
+		"leptoskit-cloud-control",
+	);
+	assert_eq!(
+		relay_ingress["spec"]["podSelector"]["matchLabels"]["app"],
+		"leptoskit-cloud-relay"
+	);
+	assert_eq!(
+		relay_ingress["spec"]["ingress"],
+		serde_json::json!([{
+			"from": [{
+				"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+				"podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}
+			}],
+			"ports": [{"protocol": "TCP", "port": CONTROL_HTTP_PORT}]
+		}])
+	);
+}
+
+#[test]
+fn control_plane_postgres_blocks_kube_system_and_worker_ingress() {
+	let config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	let docs: Vec<Value> = addons::generate(&config)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str(content).unwrap())
+		.collect();
+
+	let db_ingress = find_doc(
+		&docs,
+		"NetworkPolicy",
+		"control-db-ingress",
+		"leptoskit-cloud-control",
+	);
+	assert_eq!(
+		db_ingress["spec"]["podSelector"]["matchLabels"]["cnpg.io/cluster"],
+		"control"
+	);
+
+	let db_text = db_ingress.to_string();
+	for forbidden in [
+		"kube-system",
+		"leptoskit-cloud-cluster-worker",
+		"leptoskit-cloud-build-worker",
+		"leptoskit-cloud-relay",
+		"database",
+		"leptoskit-notifications",
+	] {
+		assert!(
+			!db_text.contains(forbidden),
+			"control-db-ingress must not admit {forbidden}: {db_ingress}"
+		);
+	}
+
+	let db_rules = db_ingress["spec"]["ingress"].as_array().unwrap();
+	assert_eq!(db_rules.len(), 3);
+
+	assert_eq!(
+		db_rules[0],
+		serde_json::json!({
+			"from": [
+				{"podSelector": {"matchLabels": {"app": "leptoskit-cloud-control"}}},
+				{"podSelector": {"matchLabels": {"app": "control-migrate"}}}
+			],
+			"ports": [{"protocol": "TCP", "port": POSTGRES_PORT}]
+		})
+	);
+	assert_eq!(
+		db_rules[1],
+		serde_json::json!({
+			"from": [{"podSelector": {"matchLabels": {"cnpg.io/cluster": "control"}}}],
+			"ports": [
+				{"protocol": "TCP", "port": POSTGRES_PORT},
+				{"protocol": "TCP", "port": CNPG_STATUS_PORT}
+			]
+		})
+	);
+	assert_eq!(
+		db_rules[2],
+		serde_json::json!({
+			"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "cnpg-system"}}}],
+			"ports": [
+				{"protocol": "TCP", "port": POSTGRES_PORT},
+				{"protocol": "TCP", "port": CNPG_STATUS_PORT},
+				{"protocol": "TCP", "port": CNPG_METRICS_PORT}
+			]
+		})
+	);
+
+	let dns = find_doc(&docs, "NetworkPolicy", "control-dns", "kube-system");
+	assert_eq!(
+		dns["spec"]["podSelector"]["matchLabels"]["k8s-app"],
+		"kube-dns"
+	);
+	assert_eq!(
+		dns["spec"]["ingress"][0]["from"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"],
+		"leptoskit-cloud-control"
+	);
+}
+
+#[test]
+fn cluster_worker_has_scoped_egress_network_policy() {
+	let config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	let docs: Vec<Value> = addons::generate(&config)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str(content).unwrap())
+		.collect();
+
+	let worker = find_doc(&docs, "Deployment", "cluster-worker", "kube-system");
+	let policy = find_doc(
+		&docs,
+		"NetworkPolicy",
+		"cluster-worker-egress",
+		"kube-system",
+	);
+	assert_eq!(policy["spec"]["policyTypes"], serde_json::json!(["Egress"]));
+	assert_eq!(
+		policy["spec"]["podSelector"]["matchLabels"],
+		worker["spec"]["template"]["metadata"]["labels"]
+	);
+
+	let egress = policy["spec"]["egress"].as_array().unwrap();
+	assert!(egress.iter().any(|rule| {
+		rule["to"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"]
+			== "kube-system"
+			&& rule["to"][0]["podSelector"]["matchLabels"]["k8s-app"] == "kube-dns"
+			&& rule["ports"]
+				== serde_json::json!([
+					{"protocol": "UDP", "port": DNS_PORT},
+					{"protocol": "TCP", "port": DNS_PORT}
+				])
+	}));
+	assert!(egress.iter().any(|rule| {
+		rule["to"] == serde_json::json!([{"ipBlock": {"cidr": "10.43.0.1/32"}}])
+			&& rule["ports"] == serde_json::json!([{"protocol": "TCP", "port": HTTPS_PORT}])
+	}));
+	assert!(egress.iter().any(|rule| {
+		rule["to"] == serde_json::json!([{"ipBlock": {"cidr": "203.0.113.10/32"}}])
+			&& rule["ports"] == serde_json::json!([{"protocol": "TCP", "port": KUBE_API_PORT}])
+	}));
+	assert!(egress.iter().any(|rule| {
+		rule["to"]
+			== serde_json::json!([{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "database"}}}])
+			&& rule["ports"] == serde_json::json!([{"protocol": "TCP", "port": POSTGRES_PORT}])
+	}));
+	assert!(egress.iter().any(|rule| {
+		rule["to"]
+			== serde_json::json!([{
+				"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "leptoskit-cloud-control"}},
+				"podSelector": {"matchLabels": {"app": "leptoskit-cloud-control"}}
+			}])
+			&& rule["ports"] == serde_json::json!([{"protocol": "TCP", "port": CONTROL_HTTP_PORT}])
+	}));
+
+	let internet = egress
+		.iter()
+		.find(|rule| rule["to"][0]["ipBlock"]["cidr"] == "0.0.0.0/0")
+		.expect("internet HTTPS egress rule");
+	assert_eq!(
+		internet["ports"],
+		serde_json::json!([{"protocol": "TCP", "port": HTTPS_PORT}])
+	);
+
+	let except = internet["to"][0]["ipBlock"]["except"].as_array().unwrap();
+	for cidr in [
+		"0.0.0.0/8",
+		"10.0.0.0/8",
+		"100.64.0.0/10",
+		"127.0.0.0/8",
+		"169.254.0.0/16",
+		"172.16.0.0/12",
+		"192.168.0.0/16",
+		"10.42.0.0/16",
+		"10.43.0.0/16",
+	] {
+		assert!(except.contains(&Value::from(cidr)), "missing {cidr}");
+	}
+
+	assert!(!egress.iter().any(|rule| {
+		rule["to"].to_string().contains("leptoskit-cloud-control")
+			&& rule["ports"].to_string().contains("5432")
+	}));
+}
+
+#[test]
+fn secondary_cluster_worker_egress_omits_control_plane_namespace() {
+	let scale = PlatformConfig::parse(include_str!("../examples/scale-1m.toml")).unwrap();
+	let scale_files = addons::generate(&scale).unwrap();
+	let eu2_policy: Value = scale_files
+		.iter()
+		.filter(|(path, _)| path.starts_with("eu/eu-2/addons/"))
+		.map(|(_, content)| serde_json::from_str::<Value>(content).unwrap())
+		.find(|d| d["kind"] == "NetworkPolicy" && d["metadata"]["name"] == "cluster-worker-egress")
+		.expect("eu/eu-2 cluster-worker-egress");
+	assert!(
+		!eu2_policy.to_string().contains("leptoskit-cloud-control"),
+		"secondary cluster worker egress should not allow non-existent in-cluster control plane"
+	);
 }

@@ -627,6 +627,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 					&platform,
 					workers,
 					&format!("{region}-{name}-notifications"),
+					primary_edge,
 				)?;
 				documents.extend(worker_docs);
 				required.extend(worker_secrets);
@@ -778,7 +779,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				}
 			}
 
-			documents.extend(platform_network_policies(cluster, &namespaces));
+			documents.extend(platform_network_policies(config, cluster, &namespaces));
 
 			for (index, (phase, mut document)) in documents.into_iter().enumerate() {
 				if document["kind"] == "Cluster" {
@@ -829,19 +830,30 @@ pub fn declarations(
 	Ok(files)
 }
 
-fn platform_network_policies(cluster: &Cluster, namespaces: &[&str]) -> Documents {
+fn platform_network_policies(
+	config: &PlatformConfig,
+	cluster: &Cluster,
+	namespaces: &[&str],
+) -> Documents {
 	let mut docs = Vec::new();
 	let control_plane_cidrs: Vec<Value> = server_host_cidrs(cluster)
 		.into_iter()
 		.map(|cidr| json!({"ipBlock":{"cidr":cidr}}))
 		.collect();
+	let shared_namespaces: Vec<&str> = namespaces
+		.iter()
+		.copied()
+		.filter(|&ns| ns != workloads::CONTROL_NAMESPACE)
+		.collect();
 
-	for &ns in namespaces {
+	for &ns in &shared_namespaces {
 		// The runtime owns tenant default-deny and egress policies. Protect
 		// each destination namespace with an explicit allowlist of trusted
-		// platform namespaces instead of a denylist.
+		// platform namespaces instead of a denylist. `leptoskit-cloud-control`
+		// is excluded from this shared all-ports peer group and governed by
+		// dedicated least-privilege policies below.
 		let mut ingress = vec![
-			json!({"from":[{"namespaceSelector":{"matchExpressions":[{"key":"kubernetes.io/metadata.name","operator":"In","values":namespaces}]}}]}),
+			json!({"from":[{"namespaceSelector":{"matchExpressions":[{"key":"kubernetes.io/metadata.name","operator":"In","values":shared_namespaces}]}}]}),
 		];
 
 		if !control_plane_cidrs.is_empty()
@@ -869,6 +881,11 @@ fn platform_network_policies(cluster: &Cluster, namespaces: &[&str]) -> Document
 	}
 
 	docs.push(("10-policies",object("networking.k8s.io/v1","NetworkPolicy","tenant-dns",Some("kube-system"),json!({"spec":{"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}},"policyTypes":["Ingress"],"ingress":[{"from":[{"namespaceSelector":{"matchLabels":{"app.kubernetes.io/managed-by":"leptoskit-cloud"}}}],"ports":[{"protocol":"UDP","port":53},{"protocol":"TCP","port":53}]}]}}))));
+
+	if namespaces.contains(&workloads::CONTROL_NAMESPACE) {
+		docs.extend(workloads::control_plane_network_policies(config));
+	}
+
 	docs
 }
 

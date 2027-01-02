@@ -74,6 +74,9 @@ pub(super) struct Script {
 	pub(super) scaler: Option<Scaler>,
 	/// How many requests that let a process sleep answer 503.
 	pub(super) failed_sleeps: usize,
+	/// Path suffixes whose `DELETE` returns 404 `NotFound` (simulating absent
+	/// objects cleaned up deterministically).
+	pub(super) not_found_deletes: Vec<String>,
 	/// How long a rollout may take, when not [`SERVER_DEADLINE`].
 	pub(super) deadline: Option<Duration>,
 	pub(super) custom_pods: Option<Vec<Value>>,
@@ -367,6 +370,25 @@ fn node_stats_response(script: &Script, path: &str) -> Option<Response> {
 }
 
 fn delete_response(script: &mut Script, path: &str) -> Response {
+	if script
+		.not_found_deletes
+		.iter()
+		.any(|suffix| path.ends_with(suffix))
+	{
+		return (
+			StatusCode::NOT_FOUND,
+			axum::Json(json!({
+				"kind": "Status",
+				"apiVersion": "v1",
+				"code": StatusCode::NOT_FOUND.as_u16(),
+				"reason": "NotFound",
+				"message": "not found",
+				"status": "Failure"
+			})),
+		)
+			.into_response();
+	}
+
 	if path.ends_with(&fixture().environment.namespace()) {
 		script.absent = true;
 	}

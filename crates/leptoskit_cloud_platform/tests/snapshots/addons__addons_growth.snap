@@ -411,11 +411,23 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
         "resourcequotas",
         "limitranges",
         "serviceaccounts",
-        "secrets",
         "services"
       ],
       "verbs": [
         "list",
+        "create",
+        "patch",
+        "delete"
+      ]
+    },
+    {
+      "apiGroups": [
+        ""
+      ],
+      "resources": [
+        "secrets"
+      ],
+      "verbs": [
         "create",
         "patch",
         "delete"
