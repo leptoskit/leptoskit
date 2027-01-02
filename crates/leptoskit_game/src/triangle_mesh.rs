@@ -136,18 +136,47 @@ impl TriangleMesh {
 	fn corners_of(&self, triangle: &Triangle) -> [Vec3; 3] {
 		triangle.points.map(|point| self.points[point as usize])
 	}
+
+	/// Visits every triangle whose bounding box overlaps `[low, high]` in
+	/// mesh-local space, using the SAH [`BoxTree`] with zero heap allocation.
+	pub(crate) fn visit_triangles_in_aabb(
+		&self,
+		low: Vec3,
+		high: Vec3,
+		mut found: impl FnMut(u32, [Vec3; 3]),
+	) {
+		let distance = |node_low: Vec3, node_high: Vec3| {
+			if node_low.cmple(high).all() && node_high.cmpge(low).all() {
+				0.0
+			} else {
+				f32::INFINITY
+			}
+		};
+
+		self.tree.visit(0.0, distance, |places| {
+			for index in places {
+				let corners = self.corners_of(&self.triangles[index]);
+				let tri_low = corners[0].min(corners[1]).min(corners[2]);
+				let tri_high = corners[0].max(corners[1]).max(corners[2]);
+
+				if tri_low.cmple(high).all() && tri_high.cmpge(low).all() {
+					found(index as u32, corners);
+				}
+			}
+
+			0.0
+		});
+	}
 }
 
 /// A model that is solid and stands still: people walk on it, their feet lie
-/// on it, and rays and spheres stop at it.
+/// on it, dynamic [`RigidBody`](crate::RigidBody) objects collide and rest on
+/// it, and rays and spheres stop at it.
 ///
 /// It is where its entity's [`Transform3d`](crate::Transform3d) says, and like
 /// any collider it does not mind the scale of that. Both sides of each
 /// triangle are solid, and there is nothing inside: whoever is in a closed
 /// model walks around in it.
-///
-/// A [`RigidBody`](crate::RigidBody) falls through it. For what falls, put a
-/// [`Collider`](crate::Collider) where it lands.
 ///
 /// ```
 /// use std::sync::Arc;

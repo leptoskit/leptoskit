@@ -90,7 +90,7 @@ impl Solid {
 		};
 		let (lowest, highest) = match form {
 			Form::Shape(shape) => collider_aabb(placed.at, placed.turn, shape),
-			Form::Mesh(_) => (placed.lowest, placed.highest),
+			Form::Compound(_) | Form::Mesh(_) => (placed.lowest, placed.highest),
 		};
 
 		Self {
@@ -116,6 +116,20 @@ impl Solid {
 
 				if let Some((distance, normal)) = hit {
 					found(distance, normal);
+				}
+			}
+			Form::Compound(parts) => {
+				let mut limit = furthest;
+
+				for part in parts.iter() {
+					let part_pos = at + turn * part.offset;
+					let part_rot = (turn * part.rotation).normalize();
+
+					if let Some((distance, normal)) =
+						ray_vs_shape(point, Vec3::NEG_Y, limit, part_pos, part_rot, part.shape)
+					{
+						limit = found(distance, normal);
+					}
 				}
 			}
 			Form::Mesh(mesh) => {
