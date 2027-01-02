@@ -14,7 +14,10 @@ use crate::ecs::hash::FastMap;
 use crate::hierarchy::Transform3d;
 use crate::physics::Collider;
 use crate::physics::ColliderShape;
+use crate::physics::CompoundCollider;
+use crate::physics::CompoundPart;
 use crate::physics::collider_aabb;
+use crate::physics::compound_aabb;
 use crate::triangle_mesh::MeshCollider;
 use crate::triangle_mesh::TriangleMesh;
 
@@ -44,14 +47,23 @@ const ABREAST: u64 = 4;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Form {
 	Shape(ColliderShape),
+	Compound(Arc<[CompoundPart]>),
 	Mesh(Arc<TriangleMesh>),
+}
+
+/// Which collider component on an entity this entry came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum ColliderKind {
+	Shape,
+	Compound,
+	Mesh,
 }
 
 /// An entity's collider. It can have one of each kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Whose {
 	pub entity: Entity,
-	pub is_mesh: bool,
+	pub kind: ColliderKind,
 }
 
 /// A collider and where it is.
@@ -75,7 +87,7 @@ impl Placed {
 		Self {
 			whose: Whose {
 				entity,
-				is_mesh: false,
+				kind: ColliderKind::Shape,
 			},
 			at,
 			turn: place.rotation,
@@ -84,6 +96,26 @@ impl Placed {
 			is_sensor: collider.is_sensor,
 			lowest,
 			highest,
+		}
+	}
+
+	pub fn of_compound(entity: Entity, place: &Transform3d, collider: &CompoundCollider) -> Self {
+		let (at, turn) = (place.translation, place.rotation.normalize());
+		let (raw_low, raw_high) = compound_aabb(at, turn, &collider.parts);
+		let slack = SLACK[0] + (raw_high - raw_low) * SLACK[1] + at.abs().max_element() * SLACK[2];
+
+		Self {
+			whose: Whose {
+				entity,
+				kind: ColliderKind::Compound,
+			},
+			at,
+			turn,
+			form: Form::Compound(Arc::clone(&collider.parts)),
+			layer: collider.layer,
+			is_sensor: collider.is_sensor,
+			lowest: raw_low - slack,
+			highest: raw_high + slack,
 		}
 	}
 
@@ -97,7 +129,7 @@ impl Placed {
 		Self {
 			whose: Whose {
 				entity,
-				is_mesh: true,
+				kind: ColliderKind::Mesh,
 			},
 			at,
 			turn,
@@ -189,6 +221,7 @@ pub(crate) struct ColliderIndex {
 	/// Cells that emptied, for the next ones to fill.
 	spare: Vec<Vec<Placed>>,
 	looked: Looked,
+	looked_at_compounds: Looked,
 	looked_at_meshes: Looked,
 }
 
@@ -297,6 +330,12 @@ impl ColliderIndex {
 		});
 		self.looked = looked;
 
+		let mut looked = std::mem::take(&mut self.looked_at_compounds);
+		let compounds = ecs.for_each_written(&mut looked, |entity, place, collider| {
+			self.put(Placed::of_compound(entity, place, collider));
+		});
+		self.looked_at_compounds = looked;
+
 		let mut looked = std::mem::take(&mut self.looked_at_meshes);
 		let meshes = ecs.for_each_written(&mut looked, |entity, place, collider| {
 			self.put(Placed::of_mesh(entity, place, collider));
@@ -305,7 +344,7 @@ impl ColliderIndex {
 
 		// Everything there is has been put in, so if the numbers differ, some of
 		// it is gone.
-		if self.homes.len() != shapes + meshes {
+		if self.homes.len() != shapes + compounds + meshes {
 			self.forget_what_is_gone(ecs);
 		}
 	}
@@ -413,9 +452,14 @@ impl ColliderIndex {
 		let mut on_layer = self.on_layer;
 
 		let except = except.iter().flat_map(|entity| {
-			[false, true].map(|is_mesh| Whose {
+			[
+				ColliderKind::Shape,
+				ColliderKind::Compound,
+				ColliderKind::Mesh,
+			]
+			.map(|kind| Whose {
 				entity: *entity,
-				is_mesh,
+				kind,
 			})
 		});
 
@@ -478,10 +522,10 @@ impl ColliderIndex {
 
 	fn forget_what_is_gone(&mut self, ecs: &EcsStore) {
 		let is_gone = |whose: &Whose| {
-			let has_collider = if whose.is_mesh {
-				ecs.has_component::<MeshCollider>(whose.entity)
-			} else {
-				ecs.has_component::<Collider>(whose.entity)
+			let has_collider = match whose.kind {
+				ColliderKind::Shape => ecs.has_component::<Collider>(whose.entity),
+				ColliderKind::Compound => ecs.has_component::<CompoundCollider>(whose.entity),
+				ColliderKind::Mesh => ecs.has_component::<MeshCollider>(whose.entity),
 			};
 
 			!has_collider || !ecs.has_component::<Transform3d>(whose.entity)
