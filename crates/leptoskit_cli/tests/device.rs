@@ -2029,9 +2029,11 @@ if [ "$1" = "-list-avds" ]; then
 	echo Pixel_Fallback
 	exit 0
 fi
+echo $$ > emu.pid
+trap 'exit 0' TERM
 touch emu_booted
 exec 3<>gate
-read -r -t 30 hold <&3 || true"#,
+read -r hold <&3"#,
 	);
 	let path = with_fake(
 		root,
@@ -2062,7 +2064,12 @@ exit 2"#,
 	assert!(!root.join("emu_booted").exists());
 
 	let fallback = boot(&[]);
-	let _ = std::fs::write(root.join("gate"), "done\n");
+
+	if let Ok(pid) = std::fs::read_to_string(root.join("emu.pid")) {
+		let _ = std::process::Command::new("kill")
+			.args(["-TERM", pid.trim()])
+			.status();
+	}
 
 	assert!(fallback.status.success(), "{fallback:?}");
 	let stderr = String::from_utf8_lossy(&fallback.stderr);
