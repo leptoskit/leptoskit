@@ -1,29 +1,34 @@
 //! The recipe commands. Each prints one JSON object and exits 0, or 1 on a failure.
 use crate::{
 	bench,
+	codec::Choice,
 	describe::{self, Example},
 	evaluate,
 	failure::{Code, Failure, Result, envelope},
 	picture,
 	query::{self, Query, Shot},
+	serve,
+	session::Session,
 	store::Store,
 };
 use serde_json::{Value, json};
 use std::{
 	collections::{BTreeMap, BTreeSet},
+	io::{self, BufRead, Write},
 	path::Path,
 	process::ExitCode,
 	str::FromStr,
 };
 
-const COMMANDS: [&str; 5] = ["describe", "check", "run", "query", "bench"];
-const USAGE: &str = "describe [TOPIC] | check RECIPE | run RECIPE --out FOLDER [--parent \
-	REVISION] | query FOLDER status|summary|budget|measure PART|changes [--from REVISION]|section \
+const COMMANDS: [&str; 6] = ["describe", "check", "run", "query", "bench", SERVE];
+const SERVE: &str = "serve";
+const USAGE: &str = "describe [TOPIC] | check RECIPE [--encoder direct|libktx] | run RECIPE --out FOLDER \
+	[--parent REVISION] [--encoder direct|libktx] | query FOLDER status|summary|budget|measure PART|changes [--from REVISION]|section \
 	PART --axis x|y|z --at-mm N|picture PART --camera FILE [--clay]|silhouette PART --camera \
 	FILE|difference PART --camera FILE [--from REVISION] [--threshold N] [--clay]|turntable PART \
-	--camera FILE --views N [--clay] [--revision REVISION] | bench PARENT EDITED [--warmups N] \
-	[--repetitions N] | bench FOLDER PART --camera FILE [--clay] [--revision REVISION] [--warmups \
-	N] [--repetitions N]";
+	--camera FILE --views N [--clay] [--revision REVISION] | bench PARENT EDITED [--encoder direct|libktx] \
+	[--warmups N] [--repetitions N] | bench FOLDER PART --camera FILE [--clay] [--revision REVISION] [--warmups \
+	N] [--repetitions N] | bench visibility [--warmups N] [--repetitions N] | serve";
 // Options that stand alone. Every other `--name` takes the word after it.
 const SWITCHES: [&str; 1] = ["clay"];
 
@@ -85,6 +90,10 @@ impl Words {
 		Ok(Some(value))
 	}
 
+	fn encoder(&mut self) -> Result<Choice> {
+		Ok(self.option("encoder")?.unwrap_or_default())
+	}
+
 	fn switch(&mut self, name: &str) -> bool {
 		self.switches.remove(name)
 	}
@@ -139,7 +148,7 @@ fn drawn(kind: &str, words: &mut Words) -> Result<Query> {
 	})
 }
 
-fn ask(mut words: Words) -> Result<Value> {
+fn ask(mut words: Words, session: &mut Session) -> Result<Value> {
 	let folder = words.word(1, "the folder of an evaluation")?.to_owned();
 	let revision: Option<String> = words.option("revision")?;
 	let kind = words.word(2, "what to ask")?.to_owned();
@@ -180,11 +189,22 @@ fn ask(mut words: Words) -> Result<Value> {
 		&Store::open(Path::new(&folder))?,
 		revision.as_deref(),
 		&question,
+		session,
 	)
 }
 
-// Times an edit from one recipe to another or, when a camera is named, a picture.
+// Times an edit from one recipe to another or, when a camera is named, a picture. The one
+// word `visibility` times rays, which needs neither.
 fn time(mut words: Words) -> Result<Value> {
+	if words.plain.len() == 2 && words.plain[1] == "visibility" {
+		let turns = bench::Turns {
+			warmups: words.option("warmups")?.unwrap_or(1),
+			repetitions: words.option("repetitions")?.unwrap_or(bench::SKIES),
+		};
+		words.done(2)?;
+		return bench::sky(turns);
+	}
+
 	let first = words
 		.word(1, "a recipe, or the folder of an evaluation")?
 		.to_owned();
@@ -196,9 +216,10 @@ fn time(mut words: Words) -> Result<Value> {
 	let camera: Option<String> = words.option("camera")?;
 
 	let Some(camera) = camera else {
+		let choice = words.encoder()?;
 		words.done(3)?;
 
-		return bench::edit(Path::new(&first), Path::new(&second), turns);
+		return bench::edit(Path::new(&first), Path::new(&second), choice, turns);
 	};
 
 	let revision: Option<String> = words.option("revision")?;
@@ -216,7 +237,12 @@ fn time(mut words: Words) -> Result<Value> {
 	)
 }
 
-fn dispatch(mut words: Words, examples: &[Example], fixed: &[&str]) -> Result<Value> {
+fn dispatch(
+	mut words: Words,
+	examples: &[Example],
+	fixed: &[&str],
+	session: &mut Session,
+) -> Result<Value> {
 	match words.word(0, "a command")? {
 		"describe" => {
 			let topic = words.plain.get(1).cloned();
@@ -225,18 +251,26 @@ fn dispatch(mut words: Words, examples: &[Example], fixed: &[&str]) -> Result<Va
 		}
 		"check" => {
 			let recipe = words.word(1, "a recipe file")?.to_owned();
+			let choice = words.encoder()?;
 			words.done(2)?;
-			evaluate::check(Path::new(&recipe))
+			evaluate::check(Path::new(&recipe), choice)
 		}
 		"run" => {
 			let recipe = words.word(1, "a recipe file")?.to_owned();
 			let out: String = words.required("out")?;
 			let parent: Option<String> = words.option("parent")?;
+			let choice = words.encoder()?;
 			words.done(2)?;
-			evaluate::run(Path::new(&recipe), Path::new(&out), parent.as_deref())
+			evaluate::run(
+				Path::new(&recipe),
+				Path::new(&out),
+				parent.as_deref(),
+				choice,
+			)
 		}
-		"query" => ask(words),
+		"query" => ask(words, session),
 		"bench" => time(words),
+		SERVE => Err(usage("`serve` takes no other word; it reads its requests")),
 		other => {
 			let known: Vec<_> = COMMANDS.iter().chain(fixed).collect();
 			Err(usage(format!("there is no command `{other}`")).allowed(json!(known)))
@@ -255,11 +289,32 @@ pub fn reply(args: &[String], examples: &[Example], fixed: &[&str]) -> Option<Re
 		return None;
 	}
 
-	Some(Words::parse(args).and_then(|words| dispatch(words, examples, fixed)))
+	let mut session = Session::default();
+	let words = Words::parse(args);
+	Some(words.and_then(|words| dispatch(words, examples, fixed, &mut session)))
 }
 
-/// Runs a recipe command and prints its one reply.
+/// Replies to requests until there are no more. What one of them opened or drew is there
+/// for the next.
+pub fn serve(
+	requests: &mut impl BufRead,
+	replies: &mut impl Write,
+	examples: &[Example],
+) -> io::Result<()> {
+	let mut session = Session::default();
+	serve::serve(requests, replies, |args| {
+		dispatch(Words::parse(args)?, examples, &[], &mut session)
+	})
+}
+
+/// Runs a recipe command and prints its one reply, or its replies if it is `serve`.
 pub fn run(args: &[String], examples: &[Example], fixed: &[&str]) -> Option<ExitCode> {
+	if args == [SERVE] {
+		let served = serve(&mut io::stdin().lock(), &mut io::stdout().lock(), examples);
+		// Whoever reads the replies is gone, or nothing more can be read.
+		return Some(served.map_or(ExitCode::FAILURE, |()| ExitCode::SUCCESS));
+	}
+
 	let pretty = args.iter().any(|arg| arg == "--pretty");
 	let args: Vec<_> = args
 		.iter()

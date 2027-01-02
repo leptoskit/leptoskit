@@ -1,7 +1,7 @@
 //! The two fixtures, run through the same commands an agent uses.
 use crate::{
 	DEFAULT_SEED, FIXED, LEVELS, PIGMENT_FILES, cli,
-	codec::{Codec, Program},
+	codec::{Choice, Codec, Encoder},
 	digest::{self, sha256},
 	evaluate::{self, MAX_RAY_TESTS, Project},
 	failure::{Code, Failure},
@@ -9,6 +9,8 @@ use crate::{
 	pins::{self, Pin, Pins},
 	query::{self, Query},
 	recipe::{Op, Recipe},
+	seen::Remembered,
+	session::Session,
 	stone,
 	store::{REVISIONS_KEPT, Store},
 	texture,
@@ -82,7 +84,12 @@ impl Bench {
 		parent: Option<&str>,
 	) -> std::result::Result<Value, Failure> {
 		let path = self.recipe(recipe).expect("a writable scratch folder");
-		evaluate::run(&path, &self.store(), parent)
+		evaluate::run(&path, &self.store(), parent, Choice::Direct)
+	}
+
+	fn run_by(&self, recipe: &Value, choice: Choice) -> std::result::Result<Value, Failure> {
+		let path = self.recipe(recipe).expect("a writable scratch folder");
+		evaluate::run(&path, &self.store(), None, choice)
 	}
 
 	pub(crate) fn ask(&self, query: &Query) -> std::result::Result<Value, Failure> {
@@ -94,7 +101,8 @@ impl Bench {
 		revision: Option<&str>,
 		query: &Query,
 	) -> std::result::Result<Value, Failure> {
-		query::answer(&Store::open(&self.store())?, revision, query)
+		let mut session = Session::default();
+		query::answer(&Store::open(&self.store())?, revision, query, &mut session)
 	}
 
 	fn revision(&self, reply: &Value) -> Result<PathBuf> {
@@ -118,8 +126,7 @@ pub(crate) fn parsed(text: &str) -> Value {
 	serde_json::from_str(text).expect("a fixture is JSON")
 }
 
-// Texture encoding needs KTX-Software. Everything else is proved without it, on the
-// same recipe with its textures taken away.
+// The same recipe with its textures taken away, for what has nothing to do with them.
 pub(crate) fn untextured(text: &str) -> Value {
 	let mut recipe = parsed(text);
 	let root = recipe.as_object_mut().expect("an object");
@@ -221,13 +228,13 @@ fn names(folder: &Path) -> Result<BTreeSet<String>> {
 
 // A program named as the encoder is, that says and does what the script tells it.
 #[cfg(unix)]
-fn program(folder: &Path, script: &str) -> Result<Program> {
+fn program(folder: &Path, script: &str) -> Result<Encoder> {
 	use std::os::unix::fs::PermissionsExt;
 	fs::create_dir_all(folder)?;
 	let path = folder.join(texture::ENCODER);
 	fs::write(&path, script)?;
 	fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
-	Ok(Program::find_in(folder.as_os_str())?)
+	Ok(Encoder::find_in(folder.as_os_str())?)
 }
 
 #[test]
@@ -246,12 +253,11 @@ fn stone_recipe_gives_the_models_of_the_fixed_command() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires KTX-Software 4.4.2 on PATH"]
 fn stone_recipe_gives_the_five_files_of_the_fixed_command() -> Result<()> {
 	let bench = Bench::new()?.with_pigment()?;
 	let fixed = bench.root.path().join("fixed");
 	crate::export(&fixed, DEFAULT_SEED)?;
-	let estimate = evaluate::check(&bench.recipe(&parsed(STONE))?)?;
+	let estimate = evaluate::check(&bench.recipe(&parsed(STONE))?, Choice::Direct)?;
 	assert_eq!(estimate["meshes"][0]["triangles"], 1496);
 	assert_eq!(estimate["textures"][2]["width"], 256);
 	let reply = bench.run(&parsed(STONE))?;
@@ -270,10 +276,11 @@ fn stone_recipe_gives_the_five_files_of_the_fixed_command() -> Result<()> {
 }
 
 // The digest of everything an operation writes for the pinned shapes, in the order
-// that `pins.rs` lists them: mesh buffers, mips, files.
-fn written() -> Result<[Vec<String>; 3]> {
+// that `pins.rs` lists them: mesh buffers, mips, texture files, models.
+fn written() -> Result<[Vec<String>; 4]> {
 	let bench = Bench::new()?.with_pigment()?;
-	let (mut buffers, mut mips, mut models) = (Vec::new(), Vec::new(), Vec::new());
+	let (mut buffers, mut models) = (Vec::new(), Vec::new());
+	let (mut mips, mut encoded) = (Vec::new(), Vec::new());
 
 	for text in [STONE, WALL, SPINDLE, SHELL] {
 		let project = Project::load(&bench.recipe(&parsed(text))?)?;
@@ -288,32 +295,30 @@ fn written() -> Result<[Vec<String>; 3]> {
 			let Op::Texture(texture) = &step.op else {
 				continue;
 			};
-			let folder = tempfile::tempdir()?;
-			let [width, _] = project.texture_size(texture)?;
+			let size = project.texture_size(texture)?;
 			let pixels = project.pixels(texture)?;
-			let levels = evaluate::encoder(texture.encoding).mips(folder.path(), &pixels, width)?;
-			let mut all = Vec::new();
-
-			for level in levels {
-				all.extend(fs::read(level)?);
-			}
-
+			let map = evaluate::map(texture.encoding);
+			let levels = map.levels(&pixels, size);
+			let all: Vec<_> = levels.iter().flat_map(|level| &level.pixels).collect();
+			let all: Vec<u8> = all.into_iter().flatten().copied().collect();
 			mips.push(sha256(&all));
+			encoded.push(sha256(&map.direct(&pixels, size)?));
 		}
 	}
 
-	Ok([buffers, mips, models])
+	Ok([buffers, mips, encoded, models])
 }
 
 // Fails on any change to the bytes an operation writes. Do not edit this test to pass
 // it: renew the digests in `pins.rs`, which names every cached result afresh.
 #[test]
 fn operations_write_what_their_pins_say() -> Result<()> {
-	let [buffers, mips, models] = written()?;
+	let [buffers, mips, encoded, models] = written()?;
 
 	for (name, pin, found) in [
 		("REVOLVE", &pins::REVOLVE, buffers),
 		("TEXTURE", &pins::TEXTURE, mips),
+		("DIRECT", &pins::DIRECT, encoded),
 		("GLB", &pins::GLB, models),
 	] {
 		let found: Vec<_> = found.iter().map(String::as_str).collect();
@@ -379,12 +384,12 @@ fn a_renewed_pin_renames_what_it_pins() -> Result<()> {
 		assert_ne!(writer.revision, now.revision);
 	}
 
-	let encoder = Program {
+	let encoder = Encoder {
 		codec: Codec {
 			encoder: "an encoder".into(),
 			identity: "one build of it".into(),
 		},
-		path: PathBuf::new(),
+		program: Some(PathBuf::new()),
 	};
 	let project = Project::load(&bench.recipe(&parsed(WALL))?)?;
 	let now = project.plan(Some(&encoder))?;
@@ -489,7 +494,10 @@ fn another_encoder_is_another_revision() -> Result<()> {
 	assert!(plain.codec.identity.starts_with("sha256:"), "{plain:?}");
 	assert_ne!(plain.codec, tuned.codec);
 	assert_eq!(plain.codec, moved.codec, "the same bytes in another place");
-	assert_eq!(plain.path, root.join("plain").join(texture::ENCODER));
+	assert_eq!(
+		plain.program,
+		Some(root.join("plain").join(texture::ENCODER))
+	);
 
 	let project = Project::load(&bench.recipe(&parsed(WALL))?)?;
 	let (first, second) = (project.plan(Some(&plain))?, project.plan(Some(&tuned))?);
@@ -505,8 +513,8 @@ fn another_encoder_is_another_revision() -> Result<()> {
 	let mut search = idle.as_os_str().to_owned();
 	search.push(":");
 	search.push(root.join("tuned"));
-	assert_eq!(Program::find_in(&search)?.codec, tuned.codec);
-	let failure = Program::find_in(idle.as_os_str()).expect_err("no encoder");
+	assert_eq!(Encoder::find_in(&search)?.codec, tuned.codec);
+	let failure = Encoder::find_in(idle.as_os_str()).expect_err("no encoder");
 	assert_eq!(failure.detail().code, Code::CodecFailed);
 
 	// Without an encoder a texture has no name, so the recipe has no revision.
@@ -517,7 +525,7 @@ fn another_encoder_is_another_revision() -> Result<()> {
 	assert_eq!(failure.detail().code, Code::CodecFailed);
 	assert!(
 		Project::load(&bench.recipe(&untextured(WALL))?)?
-			.encoder()?
+			.encoder(Choice::Libktx)?
 			.is_none()
 	);
 	Ok(())
@@ -537,10 +545,10 @@ fn a_remembered_encoder_is_digested_again_when_it_changes() -> Result<()> {
 	let later = now + Duration::from_mins(1);
 
 	// A file this new could be written again within the same tick of its clock.
-	let (found, fresh) = Program::recall_in(search, None, now)?;
+	let (found, fresh) = Encoder::recall_in(search, None, now)?;
 	assert_eq!(found.codec, first.codec);
 	assert_eq!(fresh, None);
-	let (found, remembered) = Program::recall_in(search, None, later)?;
+	let (found, remembered) = Encoder::recall_in(search, None, later)?;
 	assert_eq!(found.codec, first.codec);
 	let remembered = remembered.context("a settled program is remembered")?;
 
@@ -548,8 +556,8 @@ fn a_remembered_encoder_is_digested_again_when_it_changes() -> Result<()> {
 	// remembered comes back, and there is no other road for it.
 	let mut marked = json!(remembered);
 	marked["identity"] = json!("sha256:planted");
-	let marked: crate::codec::Remembered = serde_json::from_value(marked)?;
-	let (found, kept) = Program::recall_in(search, Some(&marked), later)?;
+	let marked: Remembered = serde_json::from_value(marked)?;
+	let (found, kept) = Encoder::recall_in(search, Some(&marked), later)?;
 	assert_eq!(found.codec.identity, "sha256:planted");
 	assert_eq!(kept.as_ref(), Some(&marked));
 
@@ -563,7 +571,7 @@ fn a_remembered_encoder_is_digested_again_when_it_changes() -> Result<()> {
 		.open(&path)?
 		.set_modified(modified)?;
 	assert_eq!(fs::metadata(&path)?.modified()?, modified);
-	let (found, renewed) = Program::recall_in(search, Some(&marked), later)?;
+	let (found, renewed) = Encoder::recall_in(search, Some(&marked), later)?;
 	assert_eq!(
 		found.codec.identity,
 		format!("sha256:{}", sha256(b"#!/bin/sh\nexit 1\n"))
@@ -582,12 +590,11 @@ fn what_the_encoder_says_is_quoted_not_printed() -> Result<()> {
 		"#!/bin/sh\necho 'written to standard output'\necho 'the pixels are refused' >&2\nexit 3\n";
 	let encoder = program(&bench.root.path().join("loud"), script)?;
 	let error = texture::Map::Visibility
-		.write_as(
-			&encoder.path,
+		.with_program(
+			&encoder.program.context("a program")?,
 			bench.root.path(),
-			"ramp.ktx2",
-			[2, 2],
 			&[[0; 3]; 4],
+			[2, 2],
 		)
 		.expect_err("an encoder that fails");
 	let said = format!("{error:#}");
@@ -678,38 +685,90 @@ fn a_section_reaches_both_ends_of_a_part() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires KTX-Software 4.4.2 on PATH"]
 fn wall_fixture_publishes_with_its_visibility_ramp() -> Result<()> {
 	let bench = Bench::new()?;
 	let reply = bench.run(&parsed(WALL))?;
-	assert_eq!(
-		reply["rebuilt"],
-		json!(["visibility", "earth[0]", "earth[1]"])
-	);
+	let results = json!(["visibility", "earth[0]", "earth[1]"]);
+	assert_eq!(reply["rebuilt"], results);
+	assert_eq!(reply["process"]["encoderProcesses"], 0);
 	let budget = bench.ask(&Query::Budget)?;
 	assert_eq!(budget["withinBudget"], true);
 	assert_eq!(budget["textures"][0]["file"], "prop_visibility.ktx2");
 	let summary = bench.ask(&Query::Summary)?;
-	let identity = summary["codec"]["identity"].as_str().context("a codec")?;
-	assert_eq!(identity, Program::find()?.codec.identity);
+	assert_eq!(summary["codec"], json!(Encoder::direct().codec));
+
+	let mut recipe = parsed(WALL);
+	recipe["steps"][2]["roughness"] = json!(0.5);
+	assert_eq!(bench.run(&recipe)?["reused"], results);
+	Ok(())
+}
+
+// Whoever wants to hold the two encoders against each other gets both from one store, each
+// under its own names.
+#[test]
+#[ignore = "requires KTX-Software 4.4.2 on PATH"]
+fn the_encoder_of_ktx_software_is_there_for_the_asking() -> Result<()> {
+	let bench = Bench::new()?;
+	let wall = parsed(WALL);
+	let direct = bench.run(&wall)?;
+	let other = bench.run_by(&wall, Choice::Libktx)?;
+	assert_ne!(other["revision"], direct["revision"]);
+	assert_eq!(other["rebuilt"], json!(["visibility"]));
+	assert_eq!(other["process"]["encoderProcesses"], 3);
+	let codec = bench.ask(&Query::Summary)?["codec"].clone();
+	assert_eq!(codec, json!(Encoder::find()?.codec));
+	let changes = bench.ask(&Query::Changes { from: None })?;
+	assert_eq!(changes["files"]["changed"], json!(["prop_visibility.ktx2"]));
 
 	// The store noted the digest, and the next run names its textures by that note.
 	let noted: Value = serde_json::from_slice(&fs::read(bench.store().join("encoder.json"))?)?;
-	assert_eq!(noted["identity"], identity);
-	let mut recipe = parsed(WALL);
+	assert_eq!(noted["identity"], codec["identity"]);
+	let mut recipe = wall.clone();
 	recipe["steps"][2]["roughness"] = json!(0.5);
-	let second = bench.run(&recipe)?;
-	assert_eq!(
-		second["reused"],
-		json!(["visibility", "earth[0]", "earth[1]"])
+	let edited = bench.run_by(&recipe, Choice::Libktx)?;
+	assert_eq!(edited["rebuilt"], json!([]));
+	assert_eq!(bench.run(&wall)?["revision"], direct["revision"]);
+	Ok(())
+}
+
+// An unpacked release and a Nix profile keep the library of `ktx` in a folder where a
+// system does not look by itself.
+#[cfg(unix)]
+#[test]
+fn a_program_finds_the_library_that_came_with_it() -> Result<()> {
+	let bench = Bench::new()?;
+	let root = bench.root.path().canonicalize()?;
+	let says = "#!/bin/sh\necho \"$LD_LIBRARY_PATH\"\n";
+	let release = root.join("release");
+	let encoder = program(&release.join("bin"), says)?;
+	let path = encoder.program.context("a program")?;
+	let told = |path: &Path| -> Result<Vec<PathBuf>> {
+		let said = String::from_utf8(crate::codec::start(path).output()?.stdout)?;
+		let folders = std::env::split_paths(said.trim_end());
+		Ok(folders
+			.filter_map(|folder| folder.canonicalize().ok())
+			.collect())
+	};
+	let library = release.join("lib");
+	fs::create_dir(&library)?;
+	assert!(
+		!told(&path)?.contains(&library),
+		"a folder without a libktx"
 	);
+	fs::write(library.join("libktx.so.0"), "a library")?;
+	assert!(told(&path)?.contains(&library));
+
+	// A profile is a folder of links to the files of the release.
+	let profile = root.join("profile");
+	fs::create_dir(&profile)?;
+	std::os::unix::fs::symlink(&path, profile.join(texture::ENCODER))?;
+	assert!(told(&profile.join(texture::ENCODER))?.contains(&library));
 	Ok(())
 }
 
 // A revision records everything that decided it, so a change of one pixel shows as the
 // edit it is, and rebuilds the one texture that reads it.
 #[test]
-#[ignore = "requires KTX-Software 4.4.2 on PATH"]
 fn a_changed_input_is_an_edit() -> Result<()> {
 	let bench = Bench::new()?.with_pigment()?;
 	bench.run(&parsed(STONE))?;
@@ -1424,7 +1483,7 @@ fn inputs_are_read_only_under_their_lock() -> Result<()> {
 	let mut pixels = fs::read(&pigment)?;
 	pixels[0] ^= 1;
 	fs::write(&pigment, &pixels)?;
-	let failure = evaluate::check(&recipe).expect_err("a changed input");
+	let failure = evaluate::check(&recipe, Choice::Direct).expect_err("a changed input");
 	assert_eq!(failure.detail().code, Code::InvalidInput);
 	assert_eq!(
 		failure.detail().field.as_deref(),
@@ -1437,7 +1496,7 @@ fn inputs_are_read_only_under_their_lock() -> Result<()> {
 	let mut lock = parsed(STONE_LOCK);
 	lock["inputs"]["pigmentColour"]["file"] = json!("../recipe.json");
 	fs::write(&lock_path, lock.to_string())?;
-	let failure = evaluate::check(&recipe).expect_err("a path out of the folder");
+	let failure = evaluate::check(&recipe, Choice::Direct).expect_err("a path out of the folder");
 	assert!(
 		failure
 			.detail()
@@ -1449,7 +1508,7 @@ fn inputs_are_read_only_under_their_lock() -> Result<()> {
 	let mut lock = parsed(STONE_LOCK);
 	lock["inputs"]["pigmentColour"]["width"] = json!("wide");
 	fs::write(&lock_path, lock.to_string())?;
-	let failure = evaluate::check(&recipe).expect_err("a width that is no number");
+	let failure = evaluate::check(&recipe, Choice::Direct).expect_err("a width that is no number");
 	assert_eq!(
 		failure.detail().field.as_deref(),
 		Some("inputs.pigmentColour.width")
@@ -1458,7 +1517,8 @@ fn inputs_are_read_only_under_their_lock() -> Result<()> {
 	let mut unlisted = parsed(STONE);
 	unlisted["steps"][1]["source"]["name"] = json!("moss");
 	fs::write(&lock_path, STONE_LOCK)?;
-	let failure = evaluate::check(&bench.recipe(&unlisted)?).expect_err("an input not locked");
+	let failure = evaluate::check(&bench.recipe(&unlisted)?, Choice::Direct)
+		.expect_err("an input not locked");
 	assert_eq!(failure.detail().code, Code::UnknownReference);
 	assert_eq!(failure.detail().step.as_deref(), Some("colour"));
 	assert_eq!(
@@ -1503,20 +1563,27 @@ fn a_link_out_of_the_folder_is_not_read() -> Result<()> {
 }
 
 // What an encoder is called when it must not be reached: starting it fails.
-fn no_program() -> Program {
-	Program {
+fn no_program() -> Encoder {
+	Encoder {
 		codec: Codec {
 			encoder: "an encoder".into(),
 			identity: "one build of it".into(),
 		},
-		path: PathBuf::new(),
+		program: Some(PathBuf::new()),
 	}
 }
 
 fn textures(store: &Path) -> Result<Vec<String>> {
 	let mut cached = names(&store.join("cache"))?;
-	cached.retain(|name| name.starts_with("texture-"));
+	cached.retain(|name| name.starts_with("image-"));
 	Ok(cached.into_iter().collect())
+}
+
+// Those of them that are published as they are, each beside the entry that proves it.
+fn texture_files(store: &Path) -> Result<Vec<String>> {
+	let mut cached = textures(store)?;
+	cached.retain(|name| Path::new(name).extension().is_some());
+	Ok(cached)
 }
 
 // An input can change after the run has proved it and before a step encodes it. What
@@ -1604,7 +1671,6 @@ fn an_input_that_changes_once_proved_is_not_encoded() -> Result<()> {
 
 // The same with a real encoder, which would take the wrong pixels without a word.
 #[test]
-#[ignore = "requires KTX-Software 4.4.2 on PATH"]
 fn a_run_after_a_changed_input_publishes_what_the_lock_names() -> Result<()> {
 	let quiet = Bench::new()?.with_pigment()?;
 	let reply = quiet.run(&parsed(STONE))?;
@@ -1621,7 +1687,7 @@ fn a_run_after_a_changed_input_publishes_what_the_lock_names() -> Result<()> {
 	let proved = fs::read(&pigment)?;
 	let store = Store::create(&bench.store())?;
 	let project = Project::load(&recipe)?;
-	let encoder = project.encoder()?;
+	let encoder = project.encoder(Choice::Direct)?;
 	fs::write(&pigment, vec![200; proved.len()])?;
 	let changed = project.evaluate(encoder.as_ref(), pins::CURRENT, &store.lock()?, None);
 	let cached = textures(&bench.store())?;
@@ -1635,6 +1701,89 @@ fn a_run_after_a_changed_input_publishes_what_the_lock_names() -> Result<()> {
 	let failure = changed.expect_err("an input that changed");
 	assert_eq!(failure.detail().code, Code::InvalidInput, "{failure}");
 	assert_eq!(cached, Vec::<String>::new());
+	Ok(())
+}
+
+// The digest of an input is remembered as that of an encoder is, and no longer than the
+// file stands still. What a step encodes is proved by its bytes all the same.
+#[cfg(unix)]
+#[test]
+fn a_remembered_input_is_digested_again_when_it_changes() -> Result<()> {
+	let bench = Bench::new()?.with_pigment()?;
+	let recipe = bench.recipe(&parsed(STONE))?;
+	let later = SystemTime::now() + Duration::from_mins(1);
+	let recalled = |project: &Project| -> Result<Vec<Remembered>> {
+		Ok(serde_json::from_value(json!(project.remembered()))?)
+	};
+
+	// Files this new could be written again within the same tick of their clock.
+	assert_eq!(recalled(&Project::load(&recipe)?)?, []);
+	let noted = recalled(&Project::recall(&recipe, &[], later)?)?;
+	assert_eq!(noted.len(), PIGMENT_FILES.len());
+
+	// The first input under a digest that no file has. The lock names it, and only the
+	// note says that the file holds it: while the file stands, the note is believed.
+	let planted = sha256(b"planted");
+	let lock = bench.root.path().join("inputs.lock.json");
+	let real = noted[0].identity.clone();
+	fs::write(&lock, STONE_LOCK.replace(&real, &planted))?;
+	assert!(Project::recall(&recipe, &noted, later).is_err());
+	let mut marked = noted.clone();
+	marked[0].identity = planted;
+	let project = Project::recall(&recipe, &marked, later)?;
+	assert_eq!(recalled(&project)?, marked);
+
+	// Its pixels are not encoded on the word of a note.
+	let store = Store::create(&bench.store())?;
+	let encoder = project.encoder(Choice::Direct)?;
+	let failure = project
+		.evaluate(encoder.as_ref(), pins::CURRENT, &store.lock()?, None)
+		.expect_err("pixels that the lock does not name");
+	assert_eq!(failure.detail().code, Code::InvalidInput, "{failure}");
+	assert_eq!(textures(&bench.store())?, Vec::<String>::new());
+
+	// A rewrite of the same length that puts the old time back is a rewrite.
+	fs::write(&lock, STONE_LOCK)?;
+	let pigment = bench.root.path().join(PIGMENT_FILES[0]);
+	let modified = fs::metadata(&pigment)?.modified()?;
+	let mut pixels = fs::read(&pigment)?;
+	pixels[7] ^= 1;
+	std::thread::sleep(Duration::from_millis(20));
+	fs::write(&pigment, &pixels)?;
+	fs::File::options()
+		.write(true)
+		.open(&pigment)?
+		.set_modified(modified)?;
+	let failure = Project::recall(&recipe, &noted, later)
+		.err()
+		.context("an input that changed")?;
+	assert_eq!(failure.detail().measured, Some(json!(sha256(&pixels))));
+	Ok(())
+}
+
+// A run leaves its notes in the store, and the next one takes them from there.
+#[cfg(unix)]
+#[test]
+fn a_store_keeps_what_was_seen_of_the_inputs() -> Result<()> {
+	use std::os::unix::fs::MetadataExt;
+	let bench = Bench::new()?.with_pigment()?;
+	let mut recipe = parsed(STONE);
+	let note = bench.store().join("inputs.json");
+	bench.run(&recipe)?;
+	assert!(!note.exists(), "the inputs are too new to be known again");
+
+	// Until then every run takes the digests, and the first after that notes them.
+	std::thread::sleep(Duration::from_millis(2100));
+	bench.run(&recipe)?;
+	let noted: Vec<Remembered> = serde_json::from_slice(&fs::read(&note)?)?;
+	assert_eq!(noted.len(), PIGMENT_FILES.len());
+
+	// Nothing new to note, and a recipe that reads no input takes nothing away.
+	let written = fs::metadata(&note)?.ino();
+	recipe["steps"][4]["roughness"] = json!(0.5);
+	bench.run(&recipe)?;
+	bench.run(&untextured(WALL))?;
+	assert_eq!(fs::metadata(&note)?.ino(), written);
 	Ok(())
 }
 
@@ -1654,7 +1803,7 @@ fn inputs_are_sized_before_they_are_read() -> Result<()> {
 		.write(true)
 		.open(&pigment)?
 		.set_len(huge)?;
-	let failure = evaluate::check(&recipe).expect_err("a file of another length");
+	let failure = evaluate::check(&recipe, Choice::Direct).expect_err("a file of another length");
 	let detail = failure.detail();
 	assert_eq!(detail.code, Code::InvalidInput);
 	assert_eq!(detail.field.as_deref(), Some("inputs.pigmentColour"));
@@ -1666,7 +1815,7 @@ fn inputs_are_sized_before_they_are_read() -> Result<()> {
 		.arg(&pigment)
 		.status()?;
 	ensure!(made.success(), "mkfifo is needed for this test");
-	let failure = evaluate::check(&recipe).expect_err("a pipe");
+	let failure = evaluate::check(&recipe, Choice::Direct).expect_err("a pipe");
 	assert_eq!(failure.detail().code, Code::InvalidInput);
 	assert_eq!(
 		failure.detail().field.as_deref(),
@@ -1682,16 +1831,17 @@ fn inputs_are_sized_before_they_are_read() -> Result<()> {
 	lock["inputs"]["pigmentColour"]["width"] = json!(1_u64 << 40);
 	lock["inputs"]["pigmentColour"]["height"] = json!(1_u64 << 40);
 	fs::write(&lock_path, lock.to_string())?;
-	let failure = evaluate::check(&recipe).expect_err("a size beyond any texture");
+	let failure = evaluate::check(&recipe, Choice::Direct).expect_err("a size beyond any texture");
 	let detail = failure.detail();
 	assert_eq!(detail.measured, Some(json!([1_u64 << 40, 1_u64 << 40])));
 	assert_eq!(detail.allowed, Some(json!([1, 4096])));
 
-	let failure = evaluate::check(bench.root.path()).expect_err("a folder as the recipe");
+	let failure =
+		evaluate::check(bench.root.path(), Choice::Direct).expect_err("a folder as the recipe");
 	assert_eq!(failure.detail().code, Code::InvalidInput);
 	let long = bench.root.path().join("long.json");
 	fs::File::create(&long)?.set_len(5 << 20)?;
-	let failure = evaluate::check(&long).expect_err("a recipe beyond the limit");
+	let failure = evaluate::check(&long, Choice::Direct).expect_err("a recipe beyond the limit");
 	assert_eq!(failure.detail().code, Code::LimitExceeded);
 	assert_eq!(failure.detail().measured, Some(json!(5 << 20)));
 	Ok(())
@@ -1702,7 +1852,7 @@ fn inputs_are_sized_before_they_are_read() -> Result<()> {
 #[test]
 fn work_is_counted_and_bounded_before_it_starts() -> Result<()> {
 	let bench = Bench::new()?;
-	let estimate = evaluate::check(&bench.recipe(&untextured(STONE))?)?;
+	let estimate = evaluate::check(&bench.recipe(&untextured(STONE))?, Choice::Direct)?;
 	let tests = estimate["work"]["visibilityTests"]
 		.as_u64()
 		.context("a count")?;
@@ -1740,7 +1890,8 @@ fn work_is_counted_and_bounded_before_it_starts() -> Result<()> {
 			.starts_with("no `segments` value of level 0 in step `pebble` fits"),
 		"{failure}"
 	);
-	let refused = evaluate::check(&bench.recipe(&heavy)?).expect_err("the estimate as well");
+	let refused =
+		evaluate::check(&bench.recipe(&heavy)?, Choice::Direct).expect_err("the estimate as well");
 	assert_eq!(refused.detail().code, Code::LimitExceeded);
 
 	// One level too heavy beside two that fit: the advice is a count, and it holds.
@@ -1752,7 +1903,8 @@ fn work_is_counted_and_bounded_before_it_starts() -> Result<()> {
 		.as_array_mut()
 		.context("outputs")?
 		.truncate(3);
-	let failure = evaluate::check(&bench.recipe(&heavy)?).expect_err("three heavy levels");
+	let failure =
+		evaluate::check(&bench.recipe(&heavy)?, Choice::Direct).expect_err("three heavy levels");
 	let next = &failure.detail().next;
 	let fit: u64 = next
 		.strip_prefix("set `segments` of level 0 in step `pebble` to ")
@@ -1761,11 +1913,11 @@ fn work_is_counted_and_bounded_before_it_starts() -> Result<()> {
 		.parse()?;
 	heavy["steps"][0]["profile"]["levels"][0]["segments"] = json!(fit + 1);
 	assert!(
-		evaluate::check(&bench.recipe(&heavy)?).is_err(),
+		evaluate::check(&bench.recipe(&heavy)?, Choice::Direct).is_err(),
 		"one more is too many"
 	);
 	heavy["steps"][0]["profile"]["levels"][0]["segments"] = json!(fit);
-	let estimate = evaluate::check(&bench.recipe(&heavy)?)?;
+	let estimate = evaluate::check(&bench.recipe(&heavy)?, Choice::Direct)?;
 	assert!(estimate["work"]["visibilityTests"].as_u64() <= Some(MAX_RAY_TESTS));
 	Ok(())
 }
@@ -1923,6 +2075,133 @@ fn damaged_cache_entry_is_reported_and_never_published() -> Result<()> {
 	Ok(())
 }
 
+// Every texture is one file, in the cache and in each revision that publishes it. Nobody
+// may write to it, because a change in one place would be a change in all.
+#[cfg(unix)]
+#[test]
+fn revisions_share_the_files_of_their_textures() -> Result<()> {
+	use std::os::unix::fs::MetadataExt;
+	let bench = Bench::new()?.with_pigment()?;
+	let mut recipe = parsed(STONE);
+	let mut inodes = Vec::new();
+
+	for roughness in [0.5, 0.6] {
+		recipe["steps"][4]["roughness"] = json!(roughness);
+		let reply = bench.run(&recipe)?;
+		let folder = bench.revision(&reply)?;
+		let record: Value = serde_json::from_slice(&fs::read(folder.join("revision.json"))?)?;
+		let mut found = BTreeSet::new();
+
+		for texture in record["textures"].as_array().context("textures")? {
+			let path = folder.join(texture["file"].as_str().context("a file")?);
+			let data = fs::metadata(&path)?;
+			assert_eq!(json!(sha256(&fs::read(&path)?)), texture["sha256"]);
+			assert_eq!(json!(data.len()), texture["bytes"]);
+			assert_eq!(data.mode() & 0o777, 0o444, "{}", path.display());
+			found.insert(data.ino());
+		}
+
+		inodes.push(found);
+	}
+
+	let cache = bench.store().join("cache");
+	let cached: BTreeSet<_> = texture_files(&bench.store())?
+		.iter()
+		.map(|name| Ok(fs::metadata(cache.join(name))?.ino()))
+		.collect::<Result<_>>()?;
+	assert_eq!(cached.len(), 3);
+	assert_eq!(inodes, [cached.clone(), cached]);
+	Ok(())
+}
+
+// A cached file is held to the digest that it was stored with each time a revision takes
+// it. Whatever else stands in its place is reported, and a run rebuilds it once it is gone.
+#[test]
+fn a_damaged_texture_is_reported_and_never_published() -> Result<()> {
+	type Damage = fn(&Path) -> Result<()>;
+	let damages: [(&str, Damage); 4] = [
+		("other bytes", |file| {
+			let mut bytes = fs::read(file)?;
+			*bytes.last_mut().context("a texture")? ^= 1;
+			fs::remove_file(file)?;
+			Ok(fs::write(file, bytes)?)
+		}),
+		("nothing in it", |file| {
+			fs::remove_file(file)?;
+			Ok(fs::write(file, "")?)
+		}),
+		("a folder", |file| {
+			fs::remove_file(file)?;
+			Ok(fs::create_dir(file)?)
+		}),
+		#[cfg(unix)]
+		("a link to the same bytes", |file| {
+			let aside = file.with_extension("aside");
+			fs::rename(file, &aside)?;
+			Ok(std::os::unix::fs::symlink(aside, file)?)
+		}),
+	];
+
+	for (what, damage) in damages {
+		let bench = Bench::new()?.with_pigment()?;
+		let mut recipe = parsed(STONE);
+		bench.run(&recipe)?;
+		let before = published(&bench.store())?;
+		let cached = texture_files(&bench.store())?;
+		let file = bench.store().join("cache").join(&cached[0]);
+		damage(&file)?;
+		recipe["steps"][4]["roughness"] = json!(0.5);
+		let failure = bench.run(&recipe).expect_err(what);
+		assert_eq!(failure.detail().code, Code::InvalidStore, "{what}");
+		assert_eq!(published(&bench.store())?, before, "{what}");
+		let moved = follow_to_the_end(&bench, &recipe, failure)?;
+		assert_eq!(moved.len(), 1, "{what}: {moved:?}");
+		assert_eq!(moved[0].0, file, "{what}");
+		let after = files(&bench.revision(&bench.ask(&Query::Summary)?)?)?;
+		let textures = |files: &BTreeMap<PathBuf, String>| -> BTreeSet<String> {
+			let files = files.iter();
+			files
+				.filter(|(path, _)| path.extension().is_some_and(|kind| kind == "ktx2"))
+				.map(|(_, digest)| digest.clone())
+				.collect()
+		};
+		assert_eq!(textures(&after), textures(&before), "{what}");
+	}
+
+	Ok(())
+}
+
+// A full cache lets a texture go with its entry. The revisions keep theirs, and what stands
+// in the place of a cached file without an entry to prove it is somebody else's.
+#[test]
+fn a_full_cache_gives_up_textures_that_are_published() -> Result<()> {
+	let bench = Bench::new()?.with_pigment()?;
+	let recipe = parsed(STONE);
+	let reply = bench.run(&recipe)?;
+	let before = published(&bench.store())?;
+	let cache = bench.store().join("cache");
+	let cached = textures(&bench.store())?;
+	assert_eq!(cached.len(), 6, "three entries and three files");
+	let changed = cache.join(&cached[1]);
+	fs::remove_file(&changed)?;
+	fs::write(&changed, "mine")?;
+	let mut full = Store::open(&bench.store())?;
+	full.cache_bytes = 0;
+	full.lock()?.sweep()?;
+	assert_eq!(names(&cache)?, cached[..2].iter().cloned().collect());
+	assert_eq!(published(&bench.store())?, before);
+
+	// Without its entry too, and still no run writes over it.
+	fs::remove_file(cache.join(&cached[0]))?;
+	fs::remove_dir_all(bench.revision(&reply)?)?;
+	let failure = bench.run(&recipe).expect_err("somebody else's file");
+	assert_eq!(fs::read(&changed)?, b"mine");
+	follow_to_the_end(&bench, &recipe, failure)?;
+	assert_eq!(textures(&bench.store())?, cached);
+	assert_eq!(published(&bench.store())?, before);
+	Ok(())
+}
+
 // The name of a revision says what its files should hold. Before an evaluation answers
 // "unchanged", it proves that they still do.
 #[test]
@@ -1975,7 +2254,7 @@ fn a_published_file_that_changed_is_not_served() -> Result<()> {
 // than what is damaged, and after that the same recipe goes through.
 #[test]
 fn advice_for_a_damaged_store_loses_nothing() -> Result<()> {
-	for damaged in ["head.json", "last-run.json", "revision.json"] {
+	for damaged in ["head.json", "last-run.json", "inputs.json", "revision.json"] {
 		let bench = Bench::new()?;
 		let recipe = untextured(WALL);
 		let folder = bench.revision(&bench.run(&recipe)?)?;
@@ -2398,7 +2677,7 @@ fn writers_of_one_store_take_turns() -> Result<()> {
 					let mut wrong = Vec::new();
 
 					for recipe in &recipes {
-						let known = evaluate::run(recipe, &store, None)
+						let known = evaluate::run(recipe, &store, None, Choice::Direct)
 							.and_then(|_| Store::open(&store)?.lock()?.known());
 
 						match known {
@@ -2897,7 +3176,7 @@ fn a_folder_in_the_place_of_a_revision_is_left_there() -> Result<()> {
 	bench.run(&recipe)?;
 	recipe["steps"][1]["roughness"] = json!(0.5);
 	let path = bench.recipe(&recipe)?;
-	let planned = evaluate::check(&path)?;
+	let planned = evaluate::check(&path, Choice::Direct)?;
 	let taken = bench.revision(&planned)?;
 	fs::create_dir(&taken)?;
 	fs::write(taken.join("personal.glb"), "my model")?;
@@ -3251,6 +3530,10 @@ fn recipe_modules_name_no_asset() {
 	for (module, source) in [
 		("advice", include_str!("advice.rs")),
 		("bench", include_str!("bench.rs")),
+		("block", include_str!("block.rs")),
+		("bc5", include_str!("block/bc5.rs")),
+		("bc7", include_str!("block/bc7.rs")),
+		("bvh", include_str!("bvh.rs")),
 		("camera", include_str!("camera.rs")),
 		("cli", include_str!("cli.rs")),
 		("codec", include_str!("codec.rs")),
@@ -3258,12 +3541,16 @@ fn recipe_modules_name_no_asset() {
 		("digest", include_str!("digest.rs")),
 		("evaluate", include_str!("evaluate.rs")),
 		("failure", include_str!("failure.rs")),
+		("ktx2", include_str!("ktx2.rs")),
 		("package", include_str!("package.rs")),
 		("picture", include_str!("picture.rs")),
 		("pins", include_str!("pins.rs")),
 		("query", include_str!("query.rs")),
 		("recipe", include_str!("recipe.rs")),
 		("revolve", include_str!("revolve.rs")),
+		("seen", include_str!("seen.rs")),
+		("serve", include_str!("serve.rs")),
+		("session", include_str!("session.rs")),
 		("store", include_str!("store.rs")),
 		("strict", include_str!("strict.rs")),
 		("studio", include_str!("studio.rs")),

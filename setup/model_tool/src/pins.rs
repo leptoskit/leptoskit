@@ -42,8 +42,8 @@ pub const REVOLVE: Pin = Pin {
 	],
 };
 
-/// The mips that `texture` hands to the encoder. What the encoder makes of them is
-/// pinned by the encoder's own digest and options, in the same key.
+/// The mips that `texture` hands to an encoder. What the encoder makes of them is
+/// pinned by the encoder's own name and options, in the same key.
 pub const TEXTURE: Pin = Pin {
 	version: 1,
 	digests: &[
@@ -51,6 +51,18 @@ pub const TEXTURE: Pin = Pin {
 		"50cc9f227c09ec17a9d9bc1d7eed99f628905e48412a4e1e68f539b12eeb7536",
 		"caf2a97fa7d8715726c71dffd64cdbee6f9e99c653afa2c0f0a8f90cb2bcae83",
 		"caf2a97fa7d8715726c71dffd64cdbee6f9e99c653afa2c0f0a8f90cb2bcae83",
+	],
+};
+
+/// The texture files that the encoder in this tool writes for the same mips. This names
+/// that encoder, and so stands in the key of every texture that it encodes.
+pub const DIRECT: Pin = Pin {
+	version: 1,
+	digests: &[
+		"4c61aec06261112bbb3ac7bbf070993b835034e45265f8eac3828dbe097add1c",
+		"3c2bc8ee47a61af89c52534d3d64f699fc40196f12b08ba234038b6c1968283d",
+		"98ad049e60f69e69d49f90b272fdf5a4ec19f3b2e2f446de218a3bc6cb94fdbf",
+		"98ad049e60f69e69d49f90b272fdf5a4ec19f3b2e2f446de218a3bc6cb94fdbf",
 	],
 };
 

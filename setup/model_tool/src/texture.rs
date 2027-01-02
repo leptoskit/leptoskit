@@ -1,31 +1,42 @@
 //! Match `art/texture_mips.py`. Average in linear light or signed normal
-//! space before quantising each mip. KTX-Software handles the BC codecs.
+//! space before quantising each mip. The blocks come from this tool's own encoder, or from
+//! KTX-Software when a caller asks for that one.
 use anyhow::{Context, Result, ensure};
 use glam::Vec3;
 use leptoskit_3d::{Ktx2Format, Ktx2Image};
-use std::{
-	fs,
-	path::{Path, PathBuf},
-	process::Command,
-};
+use rayon::prelude::*;
+use std::{fs, path::Path, process::Command};
 
-use crate::{kernel::RAMP_WIDTH, stone};
+use crate::{
+	block::{self, bc5, bc7},
+	codec,
+	kernel::RAMP_WIDTH,
+	ktx2, stone,
+};
 
 // IEC sRGB transfer curve. Keep both directions together so each mip is
 // averaged in linear light and only the stored bytes carry the transfer.
 const SLOPE: f32 = 12.92;
 const OFFSET: f32 = 0.055;
 const GAMMA: f32 = 2.4;
-/// The program the fixed commands start. Recipes start the one they pinned by digest.
+/// The program of KTX-Software.
 pub const ENCODER: &str = "ktx";
+/// Pixels that one thread takes at a time when a level is rounded to bytes.
+const SHARE: usize = 4096;
 const ENCODED_KNEE: f32 = 0.04045;
 const LINEAR_KNEE: f32 = 0.003_130_8;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Map {
 	Colour,
 	Normal,
 	Visibility,
+}
+
+/// One level of a texture, row by row from the top left.
+pub struct Level {
+	pub size: [usize; 2],
+	pub pixels: Vec<[u8; 4]>,
 }
 
 pub const MAPS: [Map; 3] = [Map::Colour, Map::Normal, Map::Visibility];
@@ -63,15 +74,14 @@ impl Map {
 		}
 	}
 
-	fn decode(self, rgb: [u8; 3]) -> Vec3 {
-		Vec3::from_array(rgb.map(|c| {
-			let x = f32::from(c) / 255.;
-			match self {
-				Self::Colour => from_srgb(x),
-				Self::Normal => 2. * x - 1.,
-				Self::Visibility => x,
-			}
-		}))
+	fn decode(self, byte: u8) -> f32 {
+		let value = f32::from(byte) / 255.;
+
+		match self {
+			Self::Colour => from_srgb(value),
+			Self::Normal => 2. * value - 1.,
+			Self::Visibility => value,
+		}
 	}
 
 	fn encode(self, rgb: Vec3) -> [u8; 4] {
@@ -87,43 +97,75 @@ impl Map {
 		[r, g, b, 255]
 	}
 
-	// Normalise before each reduction because the preceding average shortens
-	// the vector. Keep it in signed float space for the next reduction.
-	pub fn mips(self, folder: &Path, pixels: &[[u8; 3]], mut width: usize) -> Result<Vec<PathBuf>> {
-		let mut data: Vec<_> = pixels.iter().map(|&pixel| self.decode(pixel)).collect();
-		let mut files = Vec::new();
+	/// Every level from `pixels` down to one pixel. Normals are made one long before each
+	/// reduction because the preceding average shortens them, and stay in signed float space
+	/// for the next. Any other map has its first level as it came: a byte that is decoded
+	/// and encoded again is the same byte.
+	pub fn levels(self, pixels: &[[u8; 3]], size: [usize; 2]) -> Vec<Level> {
+		let decoded: [f32; 256] = std::array::from_fn(|byte| self.decode(byte as u8));
+		let decode = |pixel: &[u8; 3]| Vec3::from_array(pixel.map(|b| decoded[usize::from(b)]));
+		let mut data: Vec<_> = pixels.iter().map(decode).collect();
+		let mut levels = vec![if self == Self::Normal {
+			self.rounded(&mut data, size)
+		} else {
+			let pixels = pixels.iter().map(|&[r, g, b]| [r, g, b, 255]).collect();
+			Level { size, pixels }
+		}];
 
-		loop {
-			if self == Self::Normal {
-				for normal in &mut data {
-					*normal = normal.normalize();
-				}
-			}
-
-			let bytes: Vec<_> = data.iter().flat_map(|&p| self.encode(p)).collect();
-			let file = folder.join(format!("{}.raw", files.len()));
-			fs::write(&file, bytes)?;
-			files.push(file);
-
-			if width == 1 {
-				break;
-			}
-
-			data = halve(&data, width);
-			width /= 2;
+		while let Some(&Level { size, .. }) = levels.last().filter(|level| level.size[0] > 1) {
+			data = halve(&data, size[0]);
+			let size = size.map(|side| (side / 2).max(1));
+			levels.push(self.rounded(&mut data, size));
 		}
 
-		Ok(files)
+		levels
+	}
+
+	fn rounded(self, data: &mut [Vec3], size: [usize; 2]) -> Level {
+		let each = data.par_iter_mut().with_min_len(SHARE);
+		let encode = |pixel: &mut Vec3| {
+			if self == Self::Normal {
+				*pixel = pixel.normalize();
+			}
+
+			self.encode(*pixel)
+		};
+		Level {
+			size,
+			pixels: each.map(encode).collect(),
+		}
 	}
 
 	fn write(self, dir: &Path, pixels: &[[u8; 3]]) -> Result<()> {
-		self.write_as(
-			Path::new(ENCODER),
-			dir,
-			self.name(),
-			[self.width(), stone::HEIGHT],
-			pixels,
-		)
+		let bytes = self.direct(pixels, [self.width(), stone::HEIGHT])?;
+		fs::write(dir.join(self.name()), bytes)?;
+		Ok(())
+	}
+
+	/// What the file holds for the graphics card.
+	pub fn format(self) -> Ktx2Format {
+		match self {
+			Self::Colour => Ktx2Format::Bc7RgbaUnormSrgb,
+			Self::Normal => Ktx2Format::Bc5RgUnorm,
+			Self::Visibility => Ktx2Format::Bc7RgbaUnorm,
+		}
+	}
+
+	/// Encode `pixels` of the given width and height with this map's codec, in this process.
+	pub fn direct(self, pixels: &[[u8; 3]], size: [usize; 2]) -> Result<Vec<u8>> {
+		let encode = if self == Self::Normal {
+			bc5::encode
+		} else {
+			bc7::encode
+		};
+		let levels = self.levels(pixels, size);
+		let blocks: Vec<_> = levels
+			.iter()
+			.map(|level| block::level(&level.pixels, level.size, encode))
+			.collect();
+		let bytes = ktx2::write(self.format(), size, &blocks);
+		self.check(&bytes, size)?;
+		Ok(bytes)
 	}
 
 	/// What `ktx create` is told besides the size, the levels and the files. A texture's
@@ -157,59 +199,52 @@ impl Map {
 		if self == Self::Normal { "bc5" } else { "bc7" }
 	}
 
-	/// Encode `pixels` of the given width and height as `dir/name` with this map's codec,
-	/// run by the program at `encoder`.
-	pub fn write_as(
+	/// The same from the `ktx` at `program`, which reads and writes files in `dir`.
+	pub fn with_program(
 		self,
-		encoder: &Path,
+		program: &Path,
 		dir: &Path,
-		name: &str,
-		[width, height]: [usize; 2],
 		pixels: &[[u8; 3]],
-	) -> Result<()> {
-		let tmp = tempfile::tempdir_in(dir)?;
-		let folder = tmp.path();
-		let files = self.mips(folder, pixels, width)?;
-		let basis = folder.join("basis.ktx2");
-		let target = dir.join(name);
-		let mut create = Command::new(encoder);
-		create.args([
-			"create",
-			"--raw",
-			"--width",
-			&width.to_string(),
-			"--height",
-			&height.to_string(),
-			"--levels",
-			&files.len().to_string(),
-		]);
-		create.args(self.create_options());
-		run(create.args(files).arg(&basis))?;
-		run(Command::new(encoder)
-			.args(["transcode", "--target", self.target()])
-			.arg(basis)
-			.arg(&target))?;
-		run(Command::new(encoder).arg("validate").arg(&target))?;
-		self.check(
-			&Ktx2Image::parse(&fs::read(target)?)?,
-			name,
-			[width, height],
-		)
+		size: [usize; 2],
+	) -> Result<Vec<u8>> {
+		let mut files = Vec::new();
+
+		for (index, level) in self.levels(pixels, size).iter().enumerate() {
+			let file = dir.join(format!("{index}.raw"));
+			fs::write(&file, level.pixels.as_flattened())?;
+			files.push(file);
+		}
+
+		let [basis, target] = ["basis.ktx2", "target.ktx2"].map(|name| dir.join(name));
+		let start = |command: &str| {
+			let mut started = codec::start(program);
+			started.arg(command);
+			started
+		};
+		run(start("create")
+			.args(["--raw", "--width", &size[0].to_string()])
+			.args(["--height", &size[1].to_string()])
+			.args(["--levels", &files.len().to_string()])
+			.args(self.create_options())
+			.args(files)
+			.arg(&basis))?;
+		run(start("transcode")
+			.args(["--target", self.target()])
+			.args([&basis, &target]))?;
+		run(start("validate").arg(&target))?;
+		let bytes = fs::read(target)?;
+		self.check(&bytes, size)?;
+		Ok(bytes)
 	}
 
-	fn check(self, map: &Ktx2Image, name: &str, [width, height]: [usize; 2]) -> Result<()> {
-		let format = match self {
-			Self::Colour => Ktx2Format::Bc7RgbaUnormSrgb,
-			Self::Normal => Ktx2Format::Bc5RgUnorm,
-			Self::Visibility => Ktx2Format::Bc7RgbaUnorm,
-		};
-
+	fn check(self, file: &[u8], [width, height]: [usize; 2]) -> Result<()> {
+		let map = Ktx2Image::parse(file)?;
 		ensure!(
-			map.format == format
+			map.format == self.format()
 				&& map.width as usize == width
 				&& map.height as usize == height
 				&& map.levels.len() == width.ilog2() as usize + 1,
-			"invalid mip chain for {name}"
+			"the encoder wrote another texture than it was asked for"
 		);
 		Ok(())
 	}
@@ -266,5 +301,16 @@ mod tests {
 	fn checker_averages_in_linear_light() {
 		let grey = halve(&[Vec3::ZERO, Vec3::ONE, Vec3::ONE, Vec3::ZERO], 2);
 		assert_eq!(Map::Colour.encode(grey[0]), [188, 188, 188, 255]);
+	}
+
+	// What lets the first level of a colour or a data map skip the way there and back.
+	#[test]
+	fn a_byte_survives_linear_light() {
+		for byte in 0..=u8::MAX {
+			for map in [Map::Colour, Map::Visibility] {
+				let back = map.encode(Vec3::splat(map.decode(byte)));
+				assert_eq!(back, [byte, byte, byte, 255]);
+			}
+		}
 	}
 }

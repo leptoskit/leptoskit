@@ -9,6 +9,7 @@ use crate::{
 		EXPONENT, MAX_LEVELS, MAX_LOBES, MAX_METRES, MAX_NODES, MAX_ROWS, MAX_SEGMENTS, MAX_STEPS,
 		MAX_TRIANGLES, MAX_WAVES, OPERATIONS, VERSION,
 	},
+	serve::{MAX_LINE, SERVED},
 	store::{CACHE_BYTES, REVISIONS_KEPT},
 	studio::GROUND_SPAN,
 };
@@ -74,8 +75,9 @@ fn revolve() -> Value {
 		"limits": {
 			"trianglesPerLevel": MAX_TRIANGLES,
 			"visibilityTests": format!(
-				"{MAX_RAY_TESTS} for all levels of a recipe together. A level costs about \
-				 triangles squared times two; `check` gives the count and the seconds it means"
+				"{MAX_RAY_TESTS} for all levels of a recipe together. A level counts for about \
+				 triangles squared times two; `check` gives the count, and the seconds of one \
+				 core that the rays take"
 			),
 		},
 		"failures": [
@@ -104,14 +106,16 @@ fn texture() -> Value {
 			\"height\": N}}}. rgb8 is rows of red, green, blue bytes from the top left, \
 			a power of two a side, at least as wide as tall. The file must be a regular file \
 			of exactly width * height * 3 bytes",
-		"encoder": "the first `ktx` on PATH, tested with KTX-Software 4.4.2. The digest of \
-			that program and the options it is given are part of every texture's name, so \
-			another encoder or another setting is another revision. `summary` shows it as \
-			`codec`",
+		"encoder": "the one in this tool, which needs no other program. `--encoder libktx` on \
+			`check`, `run` and `bench` takes the first `ktx` on PATH instead, to compare the \
+			two; it is tested with KTX-Software 4.4.2. What an encoder writes, or the digest \
+			of its program, is part of every texture's name, so another encoder is another \
+			revision. `summary` shows it as `codec`",
 		"failures": [
 			"invalid-input: a file is missing, leaves the folder, is not a regular file, has \
 			 another length than declared, or no longer has its digest",
-			"codec-failed: no `ktx` is on PATH, or it refused the pixels; the message quotes it",
+			"codec-failed: `--encoder libktx` finds no `ktx` on PATH, or that program refused \
+			 the pixels; the message quotes it",
 		],
 	})
 }
@@ -297,6 +301,21 @@ fn overview(examples: &[Example]) -> Value {
 			"bench PARENT EDITED": "time the edit from PARENT to EDITED in fresh processes, \
 				with the load average of the host before and after",
 			"bench FOLDER PART --camera FILE": "time a picture of a part the same way",
+			"serve": "answer requests from standard input until it ends, one JSON object a \
+				line: {id, args}. See `serve` below",
+		},
+		"serve": {
+			"request": "{\"id\": anything, optional, \"args\": the words of a command, such as \
+				[\"query\", \"FOLDER\", \"status\"]}",
+			"reply": "one line for each request, in order: what the command prints, with the id \
+				of the request, or null. A mistake is a reply like any other, and the next \
+				request is read",
+			"commands": SERVED,
+			"maxLineBytes": MAX_LINE,
+			"why": "the GPU, the shaders, the models and the pictures drawn lately stay in \
+				memory, so a second picture takes a small part of the time of the first. The \
+				files of a revision are proved for every request all the same",
+			"end": "close standard input. It exits with 0 once every request has its reply",
 		},
 		"options": {
 			"--revision REVISION": "for query, except status: an earlier revision, or the \
@@ -316,6 +335,8 @@ fn overview(examples: &[Example]) -> Value {
 			"integrity": "a cached result carries its digest and is checked when read; a \
 				revision that is published again is checked against the digests in its record. \
 				Damage fails with invalid-store and the path to move away, and is never published",
+			"textures": "revisions share the files of their textures through hard links, so those \
+				are read-only. Copy one to edit it",
 			"cacheBytes": CACHE_BYTES,
 			"revisionsKept": REVISIONS_KEPT,
 		},

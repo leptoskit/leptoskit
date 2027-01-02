@@ -3,7 +3,7 @@
 //! Nothing that a reader can reach changes unless every check passed.
 use crate::{
 	advice,
-	codec::{self, Codec, Program, Remembered},
+	codec::{self, Choice, Codec, Encoder},
 	digest::sha256,
 	failure::{Code, Failure, Result},
 	kernel,
@@ -14,7 +14,8 @@ use crate::{
 		Texture, VERSION, names_file, thinner,
 	},
 	revolve::{Flaw, Grid},
-	store::{REVISION_CHARS, Store, Writer},
+	seen::Remembered,
+	store::{ENCODER, INPUTS, REVISION_CHARS, Store, Writer},
 	strict::{self, Fault},
 	texture::Map,
 };
@@ -22,9 +23,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
 	collections::BTreeMap,
-	fs::{self, File},
+	fs::{self, File, Metadata},
 	io::Read,
 	path::{Path, PathBuf},
+	time::SystemTime,
 };
 
 /// Part of every key, with the pin of the operation that the key names.
@@ -34,17 +36,18 @@ const RAMP: [usize; 2] = [kernel::RAMP_WIDTH; 2];
 const MAX_TEXTURE: usize = 4096;
 /// A recipe or lock file larger than this is not one that an agent wrote.
 const MAX_TEXT_BYTES: u64 = 4 << 20;
-/// Ray tests that one evaluation may ask of the visibility pass: about fourteen seconds
-/// of one core. A level at the triangle limit alone needs about half of this.
+/// Ray tests that one evaluation may ask of the visibility pass, counted as if each ray
+/// were held to every box. That is the most work there can be, whatever the shape. A level
+/// at the triangle limit alone needs about half of this.
 pub const MAX_RAY_TESTS: u64 = 2_000_000_000;
-/// A level of 21,840 triangles, counted as 954 million tests, took 6.7 to 6.8 seconds of
-/// one core of a 2.2 GHz Xeon that was busy with other work. An estimate is this rough.
-const RAY_TESTS_PER_SECOND: u64 = 140_000_000;
+/// What one core of a 2.3 GHz Xeon casts at 200,000 triangles, rounded down. Smaller levels
+/// go faster, so an estimate is rough and on the safe side.
+const RAYS_PER_SECOND: u64 = 3_000_000;
 /// Further failed checks that a failure carries along.
 const RELATED: usize = 2;
 /// The two kinds of step result that a store caches.
 pub const MESH: &str = "mesh";
-pub const IMAGE: &str = "texture";
+pub const IMAGE: &str = "image";
 
 /// The lock file: every outside file a recipe may read, with its digest.
 #[derive(Deserialize)]
@@ -77,6 +80,8 @@ struct Pixels {
 	name: String,
 	path: PathBuf,
 	input: Input,
+	/// What spares the next run the digest of this file.
+	remembered: Option<Remembered>,
 }
 
 /// One locked input as a revision records it.
@@ -97,7 +102,7 @@ pub struct Project {
 pub struct Plan<'a> {
 	project: &'a Project,
 	pub parts: Vec<Resolved<'a>>,
-	encoder: Option<&'a Program>,
+	encoder: Option<&'a Encoder>,
 	pins: Pins,
 	/// The key of every result, by name. A changed key is a changed result.
 	pub results: BTreeMap<String, String>,
@@ -167,6 +172,9 @@ pub struct Picture {
 	pub height: usize,
 }
 
+/// The textures of an evaluation, each with the bytes of its file.
+type Textures = Vec<(Picture, Vec<u8>)>;
+
 /// A failed check and how far it missed, as a share of what was allowed.
 struct Miss {
 	excess: f64,
@@ -192,11 +200,11 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 
 // A path may name a pipe that never ends, or a file far larger than it is said to be.
 // Its kind and its length are settled before a byte of it is read.
-fn length(path: &Path) -> Result<u64> {
+fn regular(path: &Path) -> Result<Metadata> {
 	let data = fs::metadata(path).map_err(|error| Failure::io("read", path, &error))?;
 
 	if data.is_file() {
-		return Ok(data.len());
+		return Ok(data);
 	}
 
 	Err(Failure::new(
@@ -208,7 +216,7 @@ fn length(path: &Path) -> Result<u64> {
 
 /// The bytes of a file that an agent wrote: a regular file within the text limit.
 pub fn written(path: &Path) -> Result<Vec<u8>> {
-	let length = length(path)?;
+	let length = regular(path)?.len();
 
 	if length > MAX_TEXT_BYTES {
 		return Err(Failure::new(
@@ -255,38 +263,70 @@ fn inside(folder: &Path, relative: &str, field: &str) -> Result<PathBuf> {
 }
 
 impl Pixels {
+	fn field(&self) -> String {
+		format!("inputs.{}", self.name)
+	}
+
+	fn declared(&self) -> u64 {
+		(self.input.width * self.input.height * 3) as u64
+	}
+
+	// Fails unless a file of this length can be the image that the lock declares.
+	fn sized(&self, found: u64) -> Result<()> {
+		if found == self.declared() {
+			return Ok(());
+		}
+
+		Err(Failure::new(
+			Code::InvalidInput,
+			format!(
+				"input `{}` is {found} bytes, declared {} by {}",
+				self.name, self.input.width, self.input.height
+			),
+			"declare the size the file has, with three bytes a pixel and no header",
+		)
+		.field(self.field())
+		.measured(found)
+		.allowed(self.declared()))
+	}
+
+	fn look(&self) -> Result<Metadata> {
+		let data = regular(&self.path).map_err(|failure| failure.field(self.field()))?;
+		self.sized(data.len())?;
+		Ok(data)
+	}
+
+	/// Proves that the file is the one that the lock lists, by its bytes, or by what an
+	/// earlier run noted of them while the file stands as it stood then.
+	fn prove(&mut self, noted: &[Remembered], now: SystemTime) -> Result<()> {
+		let before = self.look()?;
+		let wanted = &self.input.sha256;
+		let known = noted
+			.iter()
+			.find(|known| known.identity == *wanted && known.is_of(&before));
+		self.remembered = if let Some(known) = known {
+			Some(known.clone())
+		} else {
+			self.read()?;
+			Remembered::of([&before, &self.look()?], now, wanted.as_str())
+		};
+		Ok(())
+	}
+
 	/// The bytes of the file, if they are the ones that the lock lists. The file can
 	/// change between any two looks at it, so what is proved here is the very buffer
 	/// that is returned, and never what an earlier look found.
 	fn read(&self) -> Result<Vec<u8>> {
-		let Self { name, path, input } = self;
-		let field = format!("inputs.{name}");
-		let declared = (input.width * input.height * 3) as u64;
-		let sized = |found: u64| {
-			if found == declared {
-				return Ok(());
-			}
-
-			Err(Failure::new(
-				Code::InvalidInput,
-				format!(
-					"input `{name}` is {found} bytes, declared {} by {}",
-					input.width, input.height
-				),
-				"declare the size the file has, with three bytes a pixel and no header",
-			)
-			.field(field.as_str())
-			.measured(found)
-			.allowed(declared))
-		};
-		sized(length(path).map_err(|failure| failure.field(field.as_str()))?)?;
+		let Self { path, input, .. } = self;
+		let (field, declared) = (self.field(), self.declared());
+		self.look()?;
 
 		// A file that has grown since is read no further than it takes to tell.
 		let mut bytes = Vec::new();
 		File::open(path)
 			.and_then(|file| file.take(declared + 1).read_to_end(&mut bytes))
 			.map_err(|error| Failure::io("read", path, &error).field(field.as_str()))?;
-		sized(bytes.len() as u64)?;
+		self.sized(bytes.len() as u64)?;
 		let found = sha256(&bytes);
 
 		if found == input.sha256 {
@@ -295,7 +335,7 @@ impl Pixels {
 
 		Err(Failure::new(
 			Code::InvalidInput,
-			format!("input `{name}` no longer matches its lock"),
+			format!("input `{}` no longer matches its lock", self.name),
 			format!(
 				"restore {}, or set `{field}.sha256` to the measured digest if the new file is \
 				 intended",
@@ -332,7 +372,7 @@ impl Locked {
 			.allowed(json!([1, MAX_TEXTURE])));
 		}
 
-		let pixels = Pixels {
+		Ok(Pixels {
 			name: name.to_owned(),
 			path: inside(folder, file, &field)?,
 			input: Input {
@@ -341,15 +381,19 @@ impl Locked {
 				width: *width,
 				height: *height,
 			},
-		};
-		pixels.read()?;
-		Ok(pixels)
+			remembered: None,
+		})
 	}
 }
 
 impl Project {
 	/// Reads the recipe and proves every locked input before anything is built.
 	pub fn load(path: &Path) -> Result<Self> {
+		Self::recall(path, &[], SystemTime::now())
+	}
+
+	/// The same, sparing the digest of an input that stands as it was `noted`.
+	pub fn recall(path: &Path, noted: &[Remembered], now: SystemTime) -> Result<Self> {
 		let text = String::from_utf8(written(path)?).map_err(|_| {
 			Failure::new(
 				Code::InvalidRecipe,
@@ -397,13 +441,22 @@ impl Project {
 			let folder = lock_path.parent().unwrap_or(folder);
 
 			for (name, locked) in &parsed.inputs {
-				let pixels = locked.resolve(folder, name)?;
+				let mut pixels = locked.resolve(folder, name)?;
+				pixels.prove(noted, now)?;
 				project.inputs.insert(name.clone(), pixels);
 			}
 		}
 
 		project.sources()?;
 		Ok(project)
+	}
+
+	/// What to note of the inputs, for the next run to recall.
+	pub fn remembered(&self) -> Vec<&Remembered> {
+		self.inputs
+			.values()
+			.filter_map(|pixels| pixels.remembered.as_ref())
+			.collect()
 	}
 
 	// The pixels that a texture step names, or the refusal that lists the names there
@@ -511,8 +564,8 @@ impl Project {
 		Err(Failure::new(
 			Code::LimitExceeded,
 			format!(
-				"the recipe asks for {total} visibility tests, about {} seconds of one core",
-				total / RAY_TESTS_PER_SECOND
+				"the recipe asks for {total} visibility tests, above the {MAX_RAY_TESTS} that one \
+				 evaluation may take"
 			),
 			next,
 		)
@@ -530,30 +583,30 @@ impl Project {
 		steps.any(|step| matches!(step.op, Op::Texture(_)))
 	}
 
-	/// The encoder this recipe needs, found and pinned. None for a recipe without
-	/// textures, which evaluates on a machine that has no encoder.
-	pub fn encoder(&self) -> Result<Option<Program>> {
-		self.textured().then(Program::find).transpose()
+	/// The chosen encoder, found and named. None for a recipe without textures, which
+	/// needs none.
+	pub fn encoder(&self, choice: Choice) -> Result<Option<Encoder>> {
+		self.textured().then(|| Encoder::of(choice)).transpose()
 	}
 
-	// As `encoder`, for a run into a store. The digest of the program is most of the
-	// time of a small edit, so the store notes it with what the filesystem said about
-	// the file, and it is taken again only when that no longer holds.
-	fn recalled(&self, writer: &Writer) -> Result<Option<Program>> {
-		if !self.textured() {
-			return Ok(None);
+	// As `encoder`, for a run into a store. The digest of a program is most of the time of
+	// a small edit, so the store notes it with what the filesystem said about the file, and
+	// it is taken again only when that no longer holds.
+	fn recalled(&self, choice: Choice, writer: &Writer) -> Result<Option<Encoder>> {
+		if choice == Choice::Direct || !self.textured() {
+			return self.encoder(choice);
 		}
 
-		let noted: Option<Remembered> = writer.encoder()?;
-		let (program, now) = Program::recall(noted.as_ref())?;
+		let noted: Option<Remembered> = writer.noted(ENCODER)?;
+		let (encoder, now) = Encoder::recall(noted.as_ref())?;
 
 		if let Some(now) = &now
 			&& noted.as_ref() != Some(now)
 		{
-			writer.set_encoder(now)?;
+			writer.note(ENCODER, now)?;
 		}
 
-		Ok(Some(program))
+		Ok(Some(encoder))
 	}
 
 	/// The width and height of a texture step, from its lock entry or its kind.
@@ -567,7 +620,7 @@ impl Project {
 			Some(pixels) => json!(pixels.input),
 			None => json!({"ramp": RAMP}),
 		};
-		let map = encoder(texture.encoding);
+		let map = map(texture.encoding);
 		Ok(key(&json!([
 			"texture",
 			pin,
@@ -579,15 +632,15 @@ impl Project {
 	}
 
 	/// Names every result and the revision by everything that decides their bytes.
-	pub fn plan<'a>(&'a self, encoder: Option<&'a Program>) -> Result<Plan<'a>> {
+	pub fn plan<'a>(&'a self, encoder: Option<&'a Encoder>) -> Result<Plan<'a>> {
 		self.plan_with(encoder, pins::CURRENT)
 	}
 
 	/// The same, under pins other than the ones this build was compiled with.
-	pub fn plan_with<'a>(&'a self, encoder: Option<&'a Program>, pins: Pins) -> Result<Plan<'a>> {
+	pub fn plan_with<'a>(&'a self, encoder: Option<&'a Encoder>, pins: Pins) -> Result<Plan<'a>> {
 		let codec = || {
 			encoder
-				.map(|program| &program.codec)
+				.map(|encoder| &encoder.codec)
 				.ok_or_else(codec::missing)
 		};
 		let mut results = BTreeMap::new();
@@ -681,7 +734,8 @@ impl Work {
 	}
 }
 
-pub fn encoder(encoding: Encoding) -> Map {
+/// What a texture step is to the encoders.
+pub fn map(encoding: Encoding) -> Map {
 	match encoding {
 		Encoding::Colour => Map::Colour,
 		Encoding::Normal => Map::Normal,
@@ -778,70 +832,84 @@ impl Plan<'_> {
 		&self,
 		id: &str,
 		texture: &Texture,
-		program: &Program,
+		encoder: &Encoder,
 		writer: &Writer,
 	) -> Result<Vec<u8>> {
-		let refuse = |error: String| {
-			Failure::new(
-				Code::CodecFailed,
-				format!("step `{id}` could not encode `{}`: {error}", texture.file),
-				format!(
-					"check that {} is the `ktx` of KTX-Software; what it said is in the message",
-					program.path.display()
-				),
-			)
-			.step(id)
+		let map = map(texture.encoding);
+		let size = self.project.texture_size(texture)?;
+		let pixels = self.project.pixels(texture)?;
+		let refuse = |error: anyhow::Error, next: String| {
+			let message = format!("step `{id}` could not encode `{}`: {error:#}", texture.file);
+			Failure::new(Code::CodecFailed, message, next).step(id)
+		};
+		let Some(program) = &encoder.program else {
+			let next = "this is a mistake in the tool; `--encoder libktx` does without that part";
+			return map
+				.direct(&pixels, size)
+				.map_err(|error| refuse(error, next.to_owned()));
 		};
 		let scratch = writer.stage()?;
-		encoder(texture.encoding)
-			.write_as(
-				&program.path,
-				scratch.path(),
-				&texture.file,
-				self.project.texture_size(texture)?,
-				&self.project.pixels(texture)?,
-			)
-			.map_err(|error| refuse(format!("{error:#}")))?;
-		read(&scratch.path().join(&texture.file))
+		map.with_program(program, scratch.path(), &pixels, size)
+			.map_err(|error| {
+				let next = format!(
+					"check that {} is the `ktx` of KTX-Software; what it said is in the message",
+					program.display()
+				);
+				refuse(error, next)
+			})
+	}
+
+	// Takes one texture into `stage`, from the cache or through it. What comes out was read
+	// where it will be published, and its digest is the one that it was proved by.
+	fn texture(
+		&self,
+		(id, texture): (&str, &Texture),
+		writer: &Writer,
+		stage: &Path,
+		work: &mut Work,
+	) -> Result<(Picture, Vec<u8>)> {
+		let encoder = self.encoder.ok_or_else(codec::missing)?;
+		let pin = self.pins.texture;
+		let key = self.project.texture_key(pin, texture, &encoder.codec)?;
+		let to = stage.join(&texture.file);
+		let cached = writer.cached_file(IMAGE, &key, &to)?;
+		work.note(id.to_owned(), cached.is_some());
+		let (bytes, sha256) = if let Some(cached) = cached {
+			cached
+		} else {
+			// One to build the Basis file, one to transcode, one to validate.
+			work.children += if encoder.program.is_some() { 3 } else { 0 };
+			let bytes = self.encode(id, texture, encoder, writer)?;
+			writer.cache_file(IMAGE, &key, &bytes)?;
+			writer
+				.cached_file(IMAGE, &key, &to)?
+				.ok_or_else(|| writer.damaged(IMAGE, &key))?
+		};
+		let [width, height] = self.project.texture_size(texture)?;
+		let picture = Picture {
+			file: texture.file.clone(),
+			step: id.to_owned(),
+			sha256,
+			bytes: bytes.len(),
+			width,
+			height,
+		};
+		Ok((picture, bytes))
 	}
 
 	// Build into `stage` only. The cache takes a result once the step that made it
 	// has validated it; whole-file checks come later and guard the revision.
-	fn build(&self, writer: &Writer, stage: &Path, work: &mut Work) -> Result<Vec<Picture>> {
+	fn build(&self, writer: &Writer, stage: &Path, work: &mut Work) -> Result<Textures> {
 		let put = |file: &str, bytes: &[u8]| {
 			let path = stage.join(file);
 			fs::write(&path, bytes).map_err(|error| Failure::io("write", &path, &error))
 		};
-		let mut pictures = Vec::new();
+		let mut pictures = Textures::new();
 
 		for step in &self.project.recipe.steps {
-			let Op::Texture(texture) = &step.op else {
-				continue;
-			};
-			let program = self.encoder.ok_or_else(codec::missing)?;
-			let pin = self.pins.texture;
-			let key = self.project.texture_key(pin, texture, &program.codec)?;
-			let cached = writer.cached(IMAGE, &key)?;
-			work.note(step.id.clone(), cached.is_some());
-			let bytes = if let Some(bytes) = cached {
-				bytes
-			} else {
-				// One to build the Basis file, one to transcode, one to validate.
-				work.children += 3;
-				let bytes = self.encode(&step.id, texture, program, writer)?;
-				writer.cache(IMAGE, &key, &bytes)?;
-				bytes
-			};
-			put(&texture.file, &bytes)?;
-			let [width, height] = self.project.texture_size(texture)?;
-			pictures.push(Picture {
-				file: texture.file.clone(),
-				step: step.id.clone(),
-				sha256: sha256(&bytes),
-				bytes: bytes.len(),
-				width,
-				height,
-			});
+			if let Op::Texture(texture) = &step.op {
+				pictures.push(self.texture((&step.id, texture), writer, stage, work)?);
+			}
 		}
 
 		for part in &self.parts {
@@ -866,14 +934,22 @@ impl Plan<'_> {
 		Ok(pictures)
 	}
 
-	// Reload every staged file through the game loader and hold it to its checks.
-	fn inspect(&self, stage: &Path) -> Result<Vec<Part>> {
+	// Reload every staged model through the game loader and hold it to its checks. Levels
+	// share their textures, so those are read once, when they are staged.
+	fn inspect(&self, stage: &Path, textures: &Textures) -> Result<Vec<Part>> {
+		let staged = |name: &str| {
+			let mut textures = textures.iter();
+			let found = textures.find(|(picture, _)| picture.file == name);
+			found
+				.map(|(_, bytes)| bytes.clone())
+				.ok_or_else(|| format!("`{name}` is not a texture of this recipe"))
+		};
 		let mut parts = Vec::new();
 		let mut misses = Vec::new();
 
 		for part in &self.parts {
 			let (file, node) = (&part.output.file, part.node);
-			let loaded = package::reload(stage, file, &node.name, &surface(part))?;
+			let loaded = package::reload(stage, file, &node.name, &surface(part), staged)?;
 			let measured = package::measure(&loaded);
 			let (checks, failed) = gauge(part, &measured);
 			misses.extend(failed);
@@ -916,7 +992,7 @@ impl Plan<'_> {
 					.map(|(name, version)| (name.to_owned(), version))
 					.into(),
 			},
-			codec: self.encoder.map(|program| program.codec.clone()),
+			codec: self.encoder.map(|encoder| encoder.codec.clone()),
 			recipe: self.project.recipe.to_value(),
 			inputs: inputs
 				.map(|(name, pixels)| (name.clone(), pixels.input.clone()))
@@ -931,6 +1007,8 @@ impl Plan<'_> {
 	pub fn estimate(&self) -> Result<Value> {
 		let loads = self.project.loads();
 		let tests: u64 = loads.iter().map(|load| load.tests).sum();
+		let points = loads.iter().map(|load| load.grid.points());
+		let rays = kernel::rays(points.sum());
 		let meshes: Vec<_> = loads
 			.iter()
 			.map(|load| {
@@ -961,7 +1039,7 @@ impl Plan<'_> {
 			"work": {
 				"visibilityTests": tests,
 				"allowed": MAX_RAY_TESTS,
-				"estimatedSeconds": tests as f64 / RAY_TESTS_PER_SECOND as f64,
+				"estimatedSeconds": rays as f64 / RAYS_PER_SECOND as f64,
 			},
 		}))
 	}
@@ -1070,9 +1148,9 @@ impl Revision {
 }
 
 /// Validates a recipe and its inputs and says what evaluating it would build.
-pub fn check(recipe: &Path) -> Result<Value> {
+pub fn check(recipe: &Path, choice: Choice) -> Result<Value> {
 	let project = Project::load(recipe)?;
-	let encoder = project.encoder()?;
+	let encoder = project.encoder(choice)?;
 	project.plan(encoder.as_ref())?.estimate()
 }
 
@@ -1082,10 +1160,10 @@ pub fn check(recipe: &Path) -> Result<Value> {
 ///
 /// With `parent`, the evaluation publishes only if `head` still names that revision,
 /// so an edit made from a revision that another edit has replaced is told so.
-pub fn run(recipe: &Path, folder: &Path, parent: Option<&str>) -> Result<Value> {
+pub fn run(recipe: &Path, folder: &Path, parent: Option<&str>, choice: Choice) -> Result<Value> {
 	let store = Store::create(folder)?;
 	let writer = store.lock()?;
-	let outcome = transact(recipe, &writer, parent);
+	let outcome = transact(recipe, &writer, parent, choice);
 	writer.set_last_run(&crate::failure::envelope(&outcome))?;
 	outcome
 }
@@ -1109,10 +1187,18 @@ fn moved(store: &Path, parent: &str, head: Option<&str>) -> Failure {
 	.allowed(parent)
 }
 
-fn transact(recipe: &Path, writer: &Writer, parent: Option<&str>) -> Result<Value> {
+fn transact(recipe: &Path, writer: &Writer, parent: Option<&str>, choice: Choice) -> Result<Value> {
 	writer.sweep()?;
-	let project = Project::load(recipe)?;
-	let encoder = project.recalled(writer)?;
+	let noted: Vec<Remembered> = writer.noted(INPUTS)?.unwrap_or_default();
+	let project = Project::recall(recipe, &noted, SystemTime::now())?;
+	let seen = project.remembered();
+
+	// A recipe that reads none leaves the notes of another as they are.
+	if !seen.is_empty() && !seen.iter().copied().eq(&noted) {
+		writer.note(INPUTS, &seen)?;
+	}
+
+	let encoder = project.recalled(choice, writer)?;
 	project.evaluate(encoder.as_ref(), pins::CURRENT, writer, parent)
 }
 
@@ -1121,7 +1207,7 @@ impl Project {
 	/// that changed since `load` stops it before any of its pixels are encoded.
 	pub fn evaluate(
 		&self,
-		encoder: Option<&Program>,
+		encoder: Option<&Encoder>,
 		pins: Pins,
 		writer: &Writer,
 		parent: Option<&str>,
@@ -1150,7 +1236,9 @@ impl Project {
 		} else {
 			let stage = writer.stage()?;
 			let textures = plan.build(writer, stage.path(), &mut work)?;
-			let record = plan.record(plan.inspect(stage.path())?, textures);
+			let parts = plan.inspect(stage.path(), &textures)?;
+			let pictures = textures.into_iter().map(|(picture, _)| picture);
+			let record = plan.record(parts, pictures.collect());
 			writer.publish(stage, &plan.revision, &record)?;
 		}
 

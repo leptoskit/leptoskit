@@ -12,29 +12,24 @@ const HEAD: usize = 33;
 /// A length, a kind, the keyword with the zero that ends it, a digest and a checksum.
 const CHUNK: usize = 4 + 4 + KEYWORD.len() + 1 + digest::CHARS + 4;
 
-/// The CRC-32 that ends every chunk, of its kind and its data.
-fn checksum(bytes: &[u8]) -> u32 {
-	!bytes.iter().fold(u32::MAX, |sum, &byte| {
-		(0..8).fold(sum ^ u32::from(byte), |sum, _| {
-			(sum >> 1) ^ (0xedb8_8320 * (sum & 1))
-		})
-	})
+/// The chunk that stamps a picture for a place. `parts` are the file without it.
+fn chunk(place: &str, parts: [&[u8]; 2]) -> Vec<u8> {
+	let [head, rest] = parts;
+	let digest = digest::text(&digest::joined(&[place.as_bytes(), b"\n", head, rest]));
+	let data = [KEYWORD, b"\0", digest.as_bytes()].concat();
+	let named = [b"tEXt", data.as_slice()].concat();
+	[
+		&(data.len() as u32).to_be_bytes(),
+		named.as_slice(),
+		&crc32fast::hash(&named).to_be_bytes(),
+	]
+	.concat()
 }
 
 /// The same picture, stamped for the place that it belongs in.
 pub fn stamped(png: &[u8], place: &str) -> Vec<u8> {
 	let (head, rest) = png.split_at(HEAD.min(png.len()));
-	let digest = digest::sha256(&[place.as_bytes(), b"\n", png].concat());
-	let data = [KEYWORD, b"\0", digest.as_bytes()].concat();
-	let chunk = [b"tEXt", data.as_slice()].concat();
-	[
-		head,
-		&(data.len() as u32).to_be_bytes(),
-		&chunk,
-		&checksum(&chunk).to_be_bytes(),
-		rest,
-	]
-	.concat()
+	[head, &chunk(place, [head, rest]), rest].concat()
 }
 
 /// Whether a file is, to the byte, what `stamped` made for that place.
@@ -43,7 +38,7 @@ pub fn is_stamped(file: &[u8], place: &str) -> bool {
 		return false;
 	};
 	rest.split_at_checked(CHUNK)
-		.is_some_and(|(_, rest)| stamped(&[head, rest].concat(), place) == file)
+		.is_some_and(|(stamp, rest)| stamp == chunk(place, [head, rest]))
 }
 
 #[cfg(test)]
@@ -63,7 +58,7 @@ mod tests {
 	#[test]
 	fn a_stamped_picture_is_the_same_picture() -> anyhow::Result<()> {
 		// The checksum of the chunk that ends every PNG, as its specification prints it.
-		assert_eq!(checksum(b"IEND"), 0xae42_6082);
+		assert_eq!(crc32fast::hash(b"IEND"), 0xae42_6082);
 		let file = stamped(&picture()?, "a/b.png");
 		let mut reader = png::Decoder::new(std::io::Cursor::new(&file)).read_info()?;
 		let mut rgba = vec![0; reader.output_buffer_size()];

@@ -10,16 +10,19 @@ description = "Private CPU model recipes, queries, beach stone export and game-r
 [dependencies]
 anyhow.workspace = true
 bevy_mikktspace = { version = "=1.0.0", default-features = false, features = ["std"] }
+crc32fast.workspace = true
 glam = { workspace = true, features = ["f64"] }
 leptoskit_3d = { workspace = true, features = ["renderer"] }
 libm = "=0.2.16"
 png.workspace = true
+rayon.workspace = true
+ring.workspace = true
+rustc-hash.workspace = true
 serde = { workspace = true, features = ["derive"] }
 # Numbers must read the same in every build, so the exact parser is named here and not
 # left to whatever another workspace member happens to switch on.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 serde_path_to_error.workspace = true
-sha2.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dependencies]
@@ -28,6 +31,8 @@ rustix = { workspace = true, features = ["fs"] }
 [dev-dependencies]
 # The game's own way to draw a still, which pictures are proved against.
 leptoskit_game.workspace = true
+# A decoder that shares no code with the encoder it is held against.
+texture2ddecoder.workspace = true
 
 [lints]
 workspace = true

@@ -5,6 +5,7 @@ use crate::{
 	failure::{Code, Failure, Result},
 	package::{self, Surface},
 	picture::{self, Subject},
+	session::Session,
 	store::Store,
 };
 use glam::Vec3;
@@ -55,7 +56,13 @@ pub struct Shot {
 	pub clay: bool,
 }
 
-pub fn answer(store: &Store, revision: Option<&str>, query: &Query) -> Result<Value> {
+/// Pictures are drawn in `session`, which may have seen other questions before.
+pub fn answer(
+	store: &Store,
+	revision: Option<&str>,
+	query: &Query,
+	session: &mut Session,
+) -> Result<Value> {
 	if matches!(query, Query::Status) {
 		// The folder has one status. Taking a revision and ignoring it would answer a
 		// question that was not asked.
@@ -101,8 +108,8 @@ pub fn answer(store: &Store, revision: Option<&str>, query: &Query) -> Result<Va
 				.collect::<Result<_>>()?;
 			Ok(json!({"revision": record.id, "sections": cuts}))
 		}
-		Query::Picture(shot) => picture::picture(&subject(store, &record, shot)),
-		Query::Silhouette(shot) => picture::silhouette(&subject(store, &record, shot)),
+		Query::Picture(shot) => picture::picture(&subject(store, &record, shot), session),
+		Query::Silhouette(shot) => picture::silhouette(&subject(store, &record, shot), session),
 		Query::Difference {
 			shot,
 			from,
@@ -110,10 +117,10 @@ pub fn answer(store: &Store, revision: Option<&str>, query: &Query) -> Result<Va
 		} => {
 			let from = earlier(store, &id, from.as_deref())?;
 			let before: Revision = store.record(&from)?;
-			picture::difference(&subject(store, &record, shot), &before, *threshold)
+			picture::difference(&subject(store, &record, shot), &before, *threshold, session)
 		}
 		Query::Turntable { shot, views } => {
-			picture::turntable(&subject(store, &record, shot), *views)
+			picture::turntable(&subject(store, &record, shot), *views, session)
 		}
 	}
 }
@@ -382,7 +389,8 @@ fn section(
 	};
 	store.verify(&record.id, &part.file, &part.sha256)?;
 	let folder = store.folder(&record.id);
-	let loaded = package::reload(&folder, &part.file, &part.node, &surface)?;
+	let beside = |name: &str| package::beside(&folder, name);
+	let loaded = package::reload(&folder, &part.file, &part.node, &surface, beside)?;
 	let at = (at_mm / MM) as f32;
 	let [low, high] = [0, 1].map(|end| part.measured.bounds_m[end][axis]);
 	// A point on the plane has to count as one side of it. It counts as above, except
