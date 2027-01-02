@@ -143,7 +143,7 @@ struct Sent {
 
 /// The retained link between a game world and a scene. One per scene.
 #[derive(Debug, Default)]
-pub(crate) struct SceneSync {
+pub struct SceneSync {
 	/// The world `drawn` is from, and how much of it has been drawn.
 	seen: Option<(WorldId, Seen)>,
 	drawn: FastMap<(Entity, Source), Drawn>,
@@ -151,6 +151,8 @@ pub(crate) struct SceneSync {
 	arrived: Vec<Entity>,
 	/// What each [`Parts3d`] asks for that its model cannot do.
 	refused: BTreeMap<Entity, Refused>,
+	/// Scene nodes currently posed by [`crate::FractureGroup`]s.
+	pub(crate) posed_part_groups: Vec<NodeId>,
 	/// The entities drawn between two fixed steps in this sync, and in the one
 	/// before it.
 	gliding: Roll,
@@ -168,6 +170,45 @@ pub(crate) struct SceneSync {
 }
 
 impl SceneSync {
+	/// Creates an empty [`leptoskit_3d::World`] with game-scale node and asset
+	/// limits suitable for syncing with [`Self::sync_world`].
+	#[must_use]
+	pub fn empty_scene() -> leptoskit_3d::World {
+		Self::scene()
+	}
+
+	/// Brings `scene` up to date with `world` without custom UI panel painting
+	/// (panels fall back to flat placeholders), posing any fractured multi-part
+	/// groups in the same tick.
+	pub fn sync_world(
+		&mut self,
+		world: &mut World,
+		scene: &mut leptoskit_3d::World,
+	) -> Result<(), Error> {
+		self.sync(world, scene, &mut |_, width, height| {
+			vec![0; (width * height * 4) as usize]
+		})
+	}
+
+	/// Number of distinct [`leptoskit_3d::Asset`] handles currently loaded in
+	/// the synced scene (instances sharing the same `Arc<Asset>` count once).
+	#[must_use]
+	pub fn loaded_asset_count(&self) -> usize {
+		self.assets.len()
+	}
+
+	/// Number of drawn scene nodes currently maintained in the synced scene.
+	#[must_use]
+	pub fn drawn_node_count(&self) -> usize {
+		self.drawn.len()
+	}
+
+	/// The scene node currently displaying `entity`'s [`Mesh3d`], if drawn.
+	#[must_use]
+	pub fn node_of(&self, entity: Entity) -> Option<NodeId> {
+		self.model_node(entity)
+	}
+
 	/// An empty scene for a game. The default limits are for scenes a guest
 	/// builds; a game is trusted with as many nodes and assets as it spawns.
 	pub(crate) fn scene() -> leptoskit_3d::World {
@@ -193,6 +234,7 @@ impl SceneSync {
 	) -> Result<(), Error> {
 		let ops = self.changes(world, scene, paint);
 		scene.apply(ops);
+		crate::parts_bodies::pose_part_bodies(world, self, scene);
 
 		for event in scene.take_events() {
 			if let Event::AssetFailed { message, .. } = event {

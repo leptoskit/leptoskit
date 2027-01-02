@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use glam::Mat3;
+use glam::Mat4;
 use glam::Quat;
 use glam::Vec3;
 use glam::Vec4;
@@ -295,6 +296,72 @@ fn show_op(node: NodeId, part: String, visible: bool) -> Op {
 		part,
 		visible,
 	}
+}
+
+/// Every node index of `asset` ordered with parents strictly before children,
+/// preserving deterministic file order among siblings.
+pub(crate) fn topological_node_order(asset: &Asset) -> Vec<usize> {
+	let parts: Vec<Option<usize>> = asset.parts().map(|part| part.parent).collect();
+	let count = parts.len();
+	let mut children: Vec<Vec<usize>> = vec![Vec::new(); count];
+	let mut roots = Vec::new();
+
+	for (index, parent) in parts.iter().copied().enumerate() {
+		match parent {
+			Some(parent_idx) if parent_idx < count && parent_idx != index => {
+				children[parent_idx].push(index);
+			}
+			_ => roots.push(index),
+		}
+	}
+
+	let mut order = Vec::with_capacity(count);
+	let mut visited = vec![false; count];
+	let mut stack: Vec<usize> = roots.into_iter().rev().collect();
+
+	while let Some(node) = stack.pop() {
+		if visited[node] {
+			continue;
+		}
+
+		visited[node] = true;
+		order.push(node);
+		push_unvisited_children(&children[node], &visited, &mut stack);
+	}
+
+	// Include any detached cycle nodes deterministically if a malformed asset exists.
+	for (index, &was_visited) in visited.iter().enumerate() {
+		if !was_visited {
+			order.push(index);
+		}
+	}
+
+	order
+}
+
+fn push_unvisited_children(children: &[usize], visited: &[bool], stack: &mut Vec<usize>) {
+	for &child in children.iter().rev() {
+		if !visited[child] {
+			stack.push(child);
+		}
+	}
+}
+
+/// Cumulative rest-pose matrix from each node's local space to model space.
+pub(crate) fn rest_model_matrices(asset: &Asset) -> Vec<Mat4> {
+	let parts: Vec<(Option<usize>, PartPose)> =
+		asset.parts().map(|part| (part.parent, part.rest)).collect();
+	let mut matrices = vec![Mat4::IDENTITY; parts.len()];
+
+	for index in topological_node_order(asset) {
+		let (parent, rest) = parts[index];
+		let above = parent
+			.and_then(|parent_idx| matrices.get(parent_idx).copied())
+			.unwrap_or(Mat4::IDENTITY);
+		matrices[index] = above * rest.to_matrix();
+	}
+
+	matrices
 }
 
 #[cfg(test)]
