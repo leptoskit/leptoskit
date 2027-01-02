@@ -696,6 +696,93 @@ mod domains {
 	}
 }
 
+/// Managed analytics (`support/analytics.rs`), on Postgres.
+mod analytics {
+	use super::app;
+	use super::support::analytics;
+
+	#[tokio::test]
+	async fn an_app_with_analytics_is_served_by_the_collector() {
+		if let Some((_postgres, app)) = app().await {
+			analytics::an_app_with_analytics_is_served_by_the_collector(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_collector_is_told_what_it_may_collect_and_where() {
+		if let Some((_postgres, app)) = app().await {
+			analytics::a_collector_is_told_what_it_may_collect_and_where(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn an_analytics_tenant_outlives_the_releases_that_use_it() {
+		if let Some((_postgres, app)) = app().await {
+			analytics::an_analytics_tenant_outlives_the_releases_that_use_it(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_rolled_back_or_rescaled_release_keeps_its_analytics() {
+		if let Some((_postgres, app)) = app().await {
+			analytics::a_rolled_back_or_rescaled_release_keeps_its_analytics(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_collector_serves_only_its_own_cluster() {
+		if let Some((_postgres, app)) = app().await {
+			analytics::a_collector_serves_only_its_own_cluster(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn revoking_a_worker_gives_its_analytics_tenants_new_values() {
+		if let Some((_postgres, app)) = app().await {
+			analytics::revoking_a_worker_gives_its_analytics_tenants_new_values(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_copied_analytics_value_opens_nowhere_else() {
+		if let Some((_postgres, app)) = app().await {
+			analytics::a_copied_analytics_value_opens_nowhere_else(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn analytics_move_with_their_project() {
+		if let Some((_postgres, app)) = app().await {
+			analytics::analytics_move_with_their_project(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_deleted_project_names_its_analytics_databases() {
+		if let Some((_postgres, app)) = app().await {
+			analytics::a_deleted_project_names_its_analytics_databases(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn counted_analytics_are_never_billed() {
+		let Some(server) = super::postgres::Postgres::start() else {
+			return;
+		};
+		let db = leptoskit_db::Db::connect(&server.database())
+			.await
+			.expect("connect");
+		db.migrate(leptoskit_cloud::POSTGRES_MIGRATIONS)
+			.await
+			.expect("the Postgres migrations apply");
+		let app = super::support::app_with(db, |config| {
+			config.catalogue = Some(super::support::billing::catalogue());
+		})
+		.await;
+		analytics::counted_analytics_are_never_billed(&app).await;
+	}
+}
+
 /// Hosted notifications (`support/notifications.rs`), on Postgres.
 mod notifications {
 	use super::app;

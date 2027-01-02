@@ -911,6 +911,13 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 					.to_owned(),
 			));
 			}
+			WorkerRole::Analytics => {
+				return Err(CommandError::Usage(
+					"this worker is paired as an analytics collector, which takes no jobs; run \
+					 the collector with its pairing instead"
+						.to_owned(),
+				));
+			}
 			WorkerRole::Build => {
 				validate_build_sandbox(
 					&arguments,
@@ -1003,6 +1010,7 @@ async fn run(arguments: Run, shutdown: watch::Receiver<bool>) -> Result<(), Comm
 			WorkerRole::Build => "build",
 			WorkerRole::Cluster => "cluster",
 			WorkerRole::Notifications => "notifications",
+			WorkerRole::Analytics => "analytics",
 		}
 	);
 	Ok(worker.run(shutdown).await?)

@@ -847,30 +847,41 @@ pub(crate) async fn release_secrets(
 		return Ok(Ok(crate::workers::LeasedSecrets::default()));
 	};
 	// A managed database's address is put together here, not kept as one
-	// of the environment's secrets; so are hosted notifications' token and
-	// database address.
+	// of the environment's secrets; so are hosted notifications' and managed
+	// analytics' tokens and database addresses.
 	let managed = input.database.is_some();
 	let hosted = input.notifications.is_some();
+	let deployment = match job.deployment_id {
+		Some(id) => {
+			Deployment::query()
+				.filter(|row| row.id.eq(id))
+				.first(tx)
+				.await?
+		}
+		None => None,
+	};
+	// The release's job says nothing of its analytics: its plan does.
+	let collected = deployment
+		.as_ref()
+		.is_some_and(|row| row.plan.0.analytics.is_some());
 	let names: Vec<String> = secret_names(&input.spec.0)
 		.into_iter()
 		.filter(|name| !(managed && name.as_str() == DATABASE_URL))
 		.filter(|name| !(hosted && name.as_str() == crate::notifications::TOKEN_ENV))
+		.filter(|name| !(collected && name.as_str() == crate::analytics::TOKEN_ENV))
 		.cloned()
 		.collect();
 
-	if names.is_empty() && !managed && !hosted {
+	if names.is_empty() && !managed && !hosted && !collected {
 		return Ok(Ok(crate::workers::LeasedSecrets::default()));
 	}
 
-	let Some(deployment_id) = job.deployment_id else {
+	if job.deployment_id.is_none() {
 		return Err(rpc::Error::server("a release job has no deployment"));
-	};
+	}
+
 	// Removed since it was queued: the release fails, and nothing is leased.
-	let Some(deployment) = Deployment::query()
-		.filter(|row| row.id.eq(deployment_id))
-		.first(tx)
-		.await?
-	else {
+	let Some(deployment) = deployment else {
 		return Ok(Err("its environment was removed".to_owned()));
 	};
 	let (organization, project, environment) = owners(tx, &deployment).await?;
@@ -885,7 +896,7 @@ pub(crate) async fn release_secrets(
 	let vault = &services.shipping().vault;
 
 	// A release goes to its deployment's cluster and no other.
-	if (managed || hosted) && job.cluster_id != Some(deployment.cluster_id) {
+	if (managed || hosted || collected) && job.cluster_id != Some(deployment.cluster_id) {
 		return Ok(Err("this release isn't queued for its deployment's \
 		               cluster"
 			.to_owned()));
@@ -930,6 +941,24 @@ pub(crate) async fn release_secrets(
 		None
 	};
 
+	let analytics = if collected {
+		match super::analytics::credentials(
+			tx,
+			vault,
+			&organization,
+			&environment,
+			deployment.cluster_id,
+		)
+		.await?
+		{
+			Ok(credentials) => Some(credentials),
+
+			Err(why) => return Ok(Err(why)),
+		}
+	} else {
+		None
+	};
+
 	match super::config::lease(tx, vault, &lessee, &names).await {
 		Ok(mut values) => {
 			if let Some(address) = address {
@@ -944,6 +973,10 @@ pub(crate) async fn release_secrets(
 
 			if let Some(credentials) = credentials {
 				values.extend(super::notifications::leased(tx, &lessee, credentials).await?);
+			}
+
+			if let Some(credentials) = analytics {
+				values.extend(super::analytics::leased(tx, &lessee, credentials).await?);
 			}
 
 			Ok(Ok(crate::workers::LeasedSecrets::new(values)))
@@ -1114,19 +1147,18 @@ fn fine_print(plan: &Plan, placement_uncertain: bool) -> Vec<String> {
 	fine_print
 }
 
-/// Decides what a deployment's release needs made: a Postgres app's
-/// database, and its role's password sealed, and its tenant on the
-/// cluster's notifications hub, with its own database and the token the app
-/// and the hub share. The cluster's worker makes the databases when the
-/// release reaches it.
+/// Decides what a deployment's release needs made for its `plan`: a Postgres
+/// app's database, and its role's password sealed, and its tenants on the
+/// cluster's notifications hub and analytics collector, each with its own
+/// database and the token the app and the service share. The cluster's worker
+/// makes the databases when the release reaches it.
 async fn ensure_databases(
 	tx: &Tx,
 	shipping: &Shipping,
 	(organization, project, environment, cluster): (&Org, &Project, &Environment, &Cluster),
-	database: Option<release::PlannedDatabase>,
-	notifications: bool,
+	plan: &Plan,
 ) -> rpc::Result<()> {
-	if let Some(planned) = database {
+	if let Some(planned) = plan.postgres.clone() {
 		super::databases::ensure(
 			tx,
 			&shipping.vault,
@@ -1151,8 +1183,20 @@ async fn ensure_databases(
 		)));
 	}
 
-	if notifications {
+	if plan.notifications.is_some() {
 		super::notifications::ensure(
+			tx,
+			&shipping.vault,
+			organization,
+			project,
+			environment,
+			cluster.id,
+		)
+		.await?;
+	}
+
+	if plan.analytics.is_some() {
+		super::analytics::ensure(
 			tx,
 			&shipping.vault,
 			organization,
@@ -1253,8 +1297,6 @@ pub(crate) async fn deploy(
 			.await?;
 	}
 
-	let planned_database = plan.postgres.clone();
-	let planned_notifications = plan.notifications.is_some();
 	let number = next_number(cx.tx(), &environment).await?;
 	let source_detail = format!(
 		"builds from {} ({})",
@@ -1293,14 +1335,7 @@ pub(crate) async fn deploy(
 	// After the deployment's row, so of two first deployments at once the
 	// second is told one is in flight.
 	let place = (&organization, &project, &environment, &cluster);
-	ensure_databases(
-		cx.tx(),
-		shipping,
-		place,
-		planned_database,
-		planned_notifications,
-	)
-	.await?;
+	ensure_databases(cx.tx(), shipping, place, &row.plan.0).await?;
 
 	// The archive stays while this deployment needs it, and a while after.
 	let mut archive = archive;
@@ -1707,20 +1742,24 @@ fn secrets_wanted(missing: &[String]) -> (String, String) {
 	}
 }
 
-/// The secrets a recorded `spec` starts with that `environment` no longer
-/// has, leaving out the values that aren't kept as its secrets: a managed
-/// database's address, and hosted notifications' token.
+/// The secrets a recorded `spec` of `plan` starts with that `environment` no
+/// longer has, leaving out the values that aren't kept as its secrets: a
+/// managed database's address, and hosted notifications' and managed
+/// analytics' tokens.
 async fn missing_secrets(
 	tx: &Tx,
 	environment: Id<Environment>,
 	spec: &leptoskit_cloud_runtime::ReleaseSpec,
-	managed: bool,
-	hosted: bool,
+	plan: &Plan,
 ) -> rpc::Result<Vec<String>> {
+	let managed = plan.postgres.is_some();
+	let hosted = plan.notifications.is_some();
+	let collected = plan.analytics.is_some();
 	let names = secret_names(spec)
 		.into_iter()
 		.filter(|name| !(managed && name.as_str() == DATABASE_URL))
-		.filter(|name| !(hosted && name.as_str() == crate::notifications::TOKEN_ENV));
+		.filter(|name| !(hosted && name.as_str() == crate::notifications::TOKEN_ENV))
+		.filter(|name| !(collected && name.as_str() == crate::analytics::TOKEN_ENV));
 	Ok(super::config::missing(tx, environment, names).await?)
 }
 
@@ -1745,6 +1784,21 @@ async fn rollback_notifications(
 	super::notifications::for_rollback(tx, target.number, environment, cluster)
 		.await
 		.map(Some)
+}
+
+/// Refuses a rollback or rescale to `target` when it uses managed analytics
+/// its environment or `cluster` no longer has.
+async fn check_rollback_analytics(
+	tx: &Tx,
+	target: &Deployment,
+	environment: &Environment,
+	cluster: Id<Cluster>,
+) -> rpc::Result<()> {
+	if target.plan.0.analytics.is_none() {
+		return Ok(());
+	}
+
+	super::analytics::check_rollback(tx, target.number, environment, cluster).await
 }
 
 /// Points a recorded spec's notifications where the hub is now, and gives
@@ -1834,14 +1888,8 @@ pub(crate) async fn rollback(
 	let database = rollback_database(cx.tx(), &target, &environment, placement.cluster_id).await?;
 	let hosted =
 		rollback_notifications(cx.tx(), &target, &environment, placement.cluster_id).await?;
-	let missing = missing_secrets(
-		cx.tx(),
-		environment_id,
-		&spec,
-		database.is_some(),
-		hosted.is_some(),
-	)
-	.await?;
+	check_rollback_analytics(cx.tx(), &target, &environment, placement.cluster_id).await?;
+	let missing = missing_secrets(cx.tx(), environment_id, &spec, &target.plan.0).await?;
 
 	if !missing.is_empty() {
 		// In the shape of every rollback refusal: the deployment, what it
@@ -2195,10 +2243,9 @@ async fn refuse_scale_without_secrets(
 	tx: &Tx,
 	environment: &Environment,
 	spec: &leptoskit_cloud_runtime::ReleaseSpec,
-	database: bool,
-	notifications: bool,
+	plan: &Plan,
 ) -> rpc::Result<()> {
-	let missing = missing_secrets(tx, environment.id, spec, database, notifications).await?;
+	let missing = missing_secrets(tx, environment.id, spec, plan).await?;
 
 	if !missing.is_empty() {
 		return Err(rpc::Error::conflict(format!(
@@ -2228,14 +2275,7 @@ async fn refuse_wake_without_secrets(
 	live: &Deployment,
 ) -> rpc::Result<()> {
 	if let Some(spec) = live.spec.0.as_ref() {
-		let missing = missing_secrets(
-			tx,
-			environment.id,
-			spec,
-			live.plan.0.postgres.is_some(),
-			live.plan.0.notifications.is_some(),
-		)
-		.await?;
+		let missing = missing_secrets(tx, environment.id, spec, &live.plan.0).await?;
 
 		if !missing.is_empty() {
 			// As a rollback says it: what it needs, and the command that
@@ -2325,14 +2365,8 @@ pub(crate) async fn apply_live_scale(
 
 	let database = rollback_database(cx.tx(), &live, environment, placement.cluster_id).await?;
 	let hosted = rollback_notifications(cx.tx(), &live, environment, placement.cluster_id).await?;
-	refuse_scale_without_secrets(
-		cx.tx(),
-		environment,
-		&spec,
-		database.is_some(),
-		hosted.is_some(),
-	)
-	.await?;
+	check_rollback_analytics(cx.tx(), &live, environment, placement.cluster_id).await?;
+	refuse_scale_without_secrets(cx.tx(), environment, &spec, &live.plan.0).await?;
 
 	let database = repoint_database(&mut spec, database);
 	let notifications = repoint(&mut spec, hosted);
@@ -2821,6 +2855,8 @@ pub(crate) async fn before_removal(
 	// And its notifications: the hub drops the tenant now, and the
 	// cluster's worker its database.
 	let notifications = super::notifications::removing(tx, environment_id).await?;
+	// And its analytics, the same way.
+	let analytics = super::analytics::removing(tx, environment_id).await?;
 	let job = jobs::queue(
 		tx,
 		Queue {
@@ -2835,6 +2871,7 @@ pub(crate) async fn before_removal(
 				database,
 				database_shard,
 				notifications,
+				analytics,
 			}),
 		},
 	)
@@ -3415,14 +3452,7 @@ pub(crate) async fn queue_resume_release(
 	.await?;
 	// The spec's secrets are read as they are now, when the release is
 	// claimed: a name the environment no longer keeps would wake nothing.
-	let missing = missing_secrets(
-		tx,
-		environment.id,
-		&spec,
-		database.is_some(),
-		notifications.is_some(),
-	)
-	.await?;
+	let missing = missing_secrets(tx, environment.id, &spec, &live.plan.0).await?;
 
 	if !missing.is_empty() {
 		return Ok(false);
@@ -3728,8 +3758,8 @@ fn wake_if_idle_hibernation(placement: &mut Placement) {
 	}
 }
 
-/// A resume settles the routes and notifications of the spec it actually
-/// applied. Only billing suspensions remain recorded until application.
+/// A resume settles the routes, notifications and analytics of the spec it
+/// actually applied. Only billing suspensions remain recorded until application.
 async fn resume_applied(
 	tx: &Tx,
 	job: &Job,
@@ -3755,13 +3785,23 @@ async fn resume_applied(
 		.map(|route| route.hostname.as_str())
 		.collect();
 	super::domains::released(tx, live.environment_id, &routed).await?;
-	super::notifications::released(
-		tx,
-		live.environment_id,
-		live.plan.0.notifications.is_some(),
-		job,
-	)
-	.await
+	tenants_released(tx, live, job).await
+}
+
+/// `deployment`'s release `job` was applied: its environment's tenants on the
+/// cluster's shared services are served as its plan says.
+async fn tenants_released(tx: &Tx, deployment: &Deployment, job: &Job) -> leptoskit_db::Result<()> {
+	let environment = deployment.environment_id;
+	let plan = &deployment.plan.0;
+	super::notifications::released(tx, environment, plan.notifications.is_some(), job).await?;
+	super::analytics::released(tx, environment, plan.analytics.is_some(), job).await
+}
+
+/// A release `job` ended. Whatever happened, a tenant's database may have the
+/// password the release leased now: its shared service opens it again.
+async fn tenants_release_ended(tx: &Tx, job: &Job) -> leptoskit_db::Result<()> {
+	super::notifications::release_ended(tx, job).await?;
+	super::analytics::release_ended(tx, job).await
 }
 
 /// What a release's outcome does to its deployment and the environment:
@@ -3776,9 +3816,7 @@ pub(crate) async fn release_finished(
 	job: &Job,
 	outcome: &ReleaseOutcome,
 ) -> rpc::Result<()> {
-	// Whatever happened, the database may have the password the release
-	// leased now: the hub opens it again.
-	super::notifications::release_ended(tx, job).await?;
+	tenants_release_ended(tx, job).await?;
 
 	let Some(mut changing) = changing_for(tx, job).await? else {
 		return Ok(());
@@ -3867,13 +3905,7 @@ pub(crate) async fn release_finished(
 				super::databases::applied(tx, environment_id).await?;
 			}
 
-			super::notifications::released(
-				tx,
-				environment_id,
-				changing.row.plan.0.notifications.is_some(),
-				job,
-			)
-			.await?;
+			tenants_released(tx, &changing.row, job).await?;
 
 			wake_if_idle_hibernation(&mut placement);
 

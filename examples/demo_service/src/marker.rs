@@ -88,7 +88,9 @@ use sha2::Sha256;
 /// (`apple_push_keys`).
 /// Format 41 adds how many bytes of usage data a project's analytics holds
 /// (`analytics_retention.usage_bytes`).
-pub const GENERATION_FORMAT: u32 = 41;
+/// Format 42 adds each Cloud environment's tenant on its cluster's shared
+/// analytics collector (`analytics_tenants`, `analytics_leases`).
+pub const GENERATION_FORMAT: u32 = 42;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

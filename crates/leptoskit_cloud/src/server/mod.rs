@@ -18,6 +18,7 @@
 //! operation: every one answers `Unauthorized`.
 
 pub mod account;
+pub(crate) mod analytics;
 pub(crate) mod apple_push_key;
 mod audit;
 mod authorize;

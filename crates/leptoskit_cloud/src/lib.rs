@@ -65,6 +65,7 @@
 
 pub mod access;
 pub mod account;
+pub mod analytics;
 pub mod archive;
 pub mod billing;
 pub mod cms;
