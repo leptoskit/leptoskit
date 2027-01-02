@@ -6786,6 +6786,7 @@ dependencies = [
 name = "leptoskit_game"
 version = "0.5.2"
 dependencies = [
+ "cpal",
  "glam",
  "js-sys",
  "leptoskit_3d",
@@ -6796,6 +6797,8 @@ dependencies = [
  "log",
  "png 0.17.16",
  "rayon",
+ "rtrb",
+ "symphonia",
  "thiserror 2.0.21",
  "wasm-bindgen",
  "wasm-bindgen-futures",

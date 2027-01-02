@@ -1055,6 +1055,55 @@ How well a change hides is up to the models:
 - A shape that moves clothes belongs in every level. Otherwise the knee goes through the wrapper in the one without.
 - Keep the outline and the colours. Hair is the first thing to look different, so make its strands wider as you take some away.
 
+## Sound
+
+A silent world feels weightless, and lip-sync drifts when speech follows a mix-ahead buffer instead of what has left the speakers. `AudioMixer` mixes 3D spatial sound and physical material impacts in pure Rust with no extra dependencies. Turn on the opt-in `audio` feature on `leptoskit_game` to decode MP3 and Ogg Vorbis files and stream directly to the speakers.
+
+### Play sounds and sync lips
+
+Install `AudioOutputPlugin` (with the `audio` feature) to open the system audio device on macOS, Linux, and Windows, or Web Audio when paired with `web` in a browser. If a machine has no audio output device, such as a headless server, the engine logs a single warning once and runs cleanly in silence.
+
+```rust
+use leptoskit::game::AudioClip;
+use leptoskit::game::AudioMixer;
+use leptoskit::game::AudioOutputPlugin;
+use leptoskit::game::GameApp;
+use leptoskit::game::SpatialAudioSource;
+
+let mut app = GameApp::new();
+app.add_plugin(AudioOutputPlugin);
+
+let clip = AudioClip::from_ogg(include_bytes!("../assets/line.ogg"))?;
+let id = app.world_mut().get_mut::<AudioMixer>().unwrap().add_clip(clip);
+let voice = app.world_mut().spawn((SpatialAudioSource::new(id),));
+```
+
+- **Decode MP3 and Ogg Vorbis** with `AudioClip::from_mp3`, `AudioClip::from_ogg`, or `AudioClip::decode`. Stereo recordings downmix cleanly to mono at their original sample rate, and corrupt or truncated data returns an `AudioError`.
+- **Follow what was heard** with `source.heard_secs()` or `source.heard_cursor_samples()`. Both account for buffer and hardware latency so `Character::say_from` stays locked to the audible voice rather than the mix-ahead cursor.
+- **Pause without clicks** with `mixer.pause()` or `source.pause()`. Playback freezes its cursor immediately and fades cleanly to silence well within 100 ms; `resume()` continues from the exact paused sample.
+- **In a browser**, Web Audio starts suspended until the first pointer, key, or touch gesture and resumes automatically once unlocked.
+
+### Material impact sounds
+
+When two things collide, one call synthesizes and spatializes the impact with no sound files required. Built-in materials (`Wood`, `Clay`, `Stone`, `Metal`, `Cloth`, `Earth`, and `Water`) combine via Hertzian contact stiffness and modal resonances, and cached clips reuse a fixed voice pool with zero steady-state heap allocations.
+
+```rust
+use leptoskit::game::ImpactMaterial;
+use leptoskit::game::ImpactStrength;
+use leptoskit::game::glam::Vec3;
+use leptoskit::game::play_impact;
+
+play_impact(
+	world,
+	ImpactMaterial::Wood,
+	ImpactMaterial::Stone,
+	ImpactStrength::from_speed(3.2),
+	Vec3::new(1.5, 0.4, -2.0),
+);
+```
+
+Pass `ImpactStrength::LIGHT`, `ImpactStrength::MEDIUM`, `ImpactStrength::HARD`, a normalized `0.0..=1.0` float, or `ImpactStrength::from_speed(mps)`. Call `mixer.set_material_profile` to tune resonances, damping, hardness, or noise for any material, and `mixer.prewarm_impacts()` at startup to keep gameplay impacts allocation-free from the very first hit.
+
 ## Implementing `Game`
 
 Enable the `game` feature and implement `Game`. This is the way with no window: it runs as a desktop binary on Linux, macOS, and Windows. The picture uses Vulkan on Linux, Metal on macOS, and Direct3D 12 on Windows. A machine with no GPU adapter paints the same frame on the CPU, and the report says `painter: cpu`.

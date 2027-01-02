@@ -22,10 +22,17 @@ leptoskit_native = { workspace = true, features = ["surface"] }
 leptoskit_yoga = { workspace = true }
 log = { workspace = true }
 png = { workspace = true }
+# Pure-Rust MP3 and Ogg Vorbis decoding, compiled only when `audio` is enabled.
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "ogg", "vorbis"], optional = true }
 thiserror = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon = { workspace = true }
+
+# Desktop live audio output, compiled only when `audio` is enabled.
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))'.dependencies]
+cpal = { version = "0.18.2", optional = true }
+rtrb = { version = "0.4.1", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true, optional = true }
@@ -54,6 +61,23 @@ default = []
 window = ["dep:winit"]
 # `GameCanvas`: a game in a page's `<canvas>`, with WebGPU or WebGL2.
 web = ["dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
+# Live audio output (desktop via `cpal`, browser via Web Audio when paired
+# with `web`) and pure-Rust MP3 / Ogg Vorbis decoding via `symphonia`.
+audio = [
+	"dep:cpal",
+	"dep:rtrb",
+	"dep:symphonia",
+	"web-sys?/AudioBuffer",
+	"web-sys?/AudioBufferSourceNode",
+	"web-sys?/AudioContext",
+	"web-sys?/AudioContextState",
+	"web-sys?/AudioDestinationNode",
+	"web-sys?/AudioNode",
+	"web-sys?/AudioParam",
+	"web-sys?/AudioScheduledSourceNode",
+	"web-sys?/BaseAudioContext",
+	"web-sys?/GainNode",
+]
 
 [lints]
 workspace = true
