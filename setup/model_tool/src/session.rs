@@ -222,8 +222,8 @@ mod tests {
 	#[test]
 	fn what_was_used_longest_ago_goes_first() {
 		let mut kept = Kept::new(10);
-		assert_eq!(kept.put("a".into(), 4, 'a'), []);
-		assert_eq!(kept.put("b".into(), 4, 'b'), []);
+		assert!(kept.put("a".into(), 4, 'a').is_empty());
+		assert!(kept.put("b".into(), 4, 'b').is_empty());
 		assert_eq!(kept.get("a"), Some(&'a'));
 		assert_eq!(kept.put("c".into(), 4, 'c'), ['b']);
 		assert_eq!(kept.get("b"), None);
