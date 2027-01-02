@@ -43,10 +43,11 @@ async fn counts(db: &Db) -> Vec<Value> {
 }
 
 #[tokio::test]
-#[ignore = "requires LEPTOSKIT_ANALYTICS_TEST_POSTGRES pointing to an empty private test database"]
 async fn postgres_retention_serializes_sweeps_with_managed_writes() {
-	let url = std::env::var("LEPTOSKIT_ANALYTICS_TEST_POSTGRES").expect("private Postgres URL");
-	let db = Db::connect(&url).await.unwrap();
+	let Some(cluster) = crate::service::test_postgres::PostgresCluster::start() else {
+		return;
+	};
+	let db = Db::connect(&cluster.database()).await.unwrap();
 	db.migrate(POSTGRES_MIGRATIONS).await.unwrap();
 	db.rollback(POSTGRES_MIGRATIONS, 2).await.unwrap();
 	db.migrate(POSTGRES_MIGRATIONS).await.unwrap();

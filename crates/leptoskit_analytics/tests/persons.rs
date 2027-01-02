@@ -4,6 +4,11 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+#[cfg(feature = "postgres")]
+#[allow(dead_code, reason = "these tests use part of what it offers")]
+#[path = "../../leptoskit_db/tests/support/postgres.rs"]
+mod postgres;
+
 use std::sync::atomic::AtomicU8;
 use std::sync::atomic::Ordering;
 
@@ -906,10 +911,11 @@ async fn the_setting_of_never_writes_no_person_at_all() {
 
 #[cfg(feature = "postgres")]
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires LEPTOSKIT_ANALYTICS_TEST_POSTGRES pointing to a private test database"]
 async fn postgres_processes_persons_and_sessions_like_sqlite() {
-	let url = std::env::var("LEPTOSKIT_ANALYTICS_TEST_POSTGRES").expect("private Postgres URL");
-	let db = Db::connect(&url).await.unwrap();
+	let Some(cluster) = postgres::PostgresCluster::start() else {
+		return;
+	};
+	let db = Db::connect(&cluster.database()).await.unwrap();
 	db.migrate(service::POSTGRES_MIGRATIONS).await.unwrap();
 	let (router, _live) = service::routes_with(
 		db.clone(),
@@ -1013,10 +1019,11 @@ async fn postgres_processes_persons_and_sessions_like_sqlite() {
 
 #[cfg(feature = "postgres")]
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires LEPTOSKIT_ANALYTICS_TEST_POSTGRES pointing to a private test database"]
 async fn postgres_refuses_to_merge_two_identified_persons() {
-	let url = std::env::var("LEPTOSKIT_ANALYTICS_TEST_POSTGRES").expect("private Postgres URL");
-	let db = Db::connect(&url).await.unwrap();
+	let Some(cluster) = postgres::PostgresCluster::start() else {
+		return;
+	};
+	let db = Db::connect(&cluster.database()).await.unwrap();
 	db.migrate(service::POSTGRES_MIGRATIONS).await.unwrap();
 	let (router, _live) = service::routes_with(
 		db.clone(),
@@ -1067,10 +1074,11 @@ async fn postgres_refuses_to_merge_two_identified_persons() {
 
 #[cfg(feature = "postgres")]
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires LEPTOSKIT_ANALYTICS_TEST_POSTGRES pointing to a private test database"]
 async fn postgres_applies_set_by_event_time() {
-	let url = std::env::var("LEPTOSKIT_ANALYTICS_TEST_POSTGRES").expect("private Postgres URL");
-	let db = Db::connect(&url).await.unwrap();
+	let Some(cluster) = postgres::PostgresCluster::start() else {
+		return;
+	};
+	let db = Db::connect(&cluster.database()).await.unwrap();
 	db.migrate(service::POSTGRES_MIGRATIONS).await.unwrap();
 	let (router, _live) = service::routes_with(
 		db.clone(),

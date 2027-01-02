@@ -135,10 +135,11 @@ async fn sqlite_storage_rollback_and_replica_accounting() {
 
 #[cfg(feature = "postgres")]
 #[tokio::test]
-#[ignore = "requires LEPTOSKIT_ANALYTICS_TEST_POSTGRES pointing to an empty private test database"]
 async fn postgres_storage_rollback_and_replica_accounting() {
-	let url = std::env::var("LEPTOSKIT_ANALYTICS_TEST_POSTGRES").expect("private Postgres URL");
-	let db = Db::connect(&url).await.unwrap();
+	let Some(cluster) = crate::service::test_postgres::PostgresCluster::start() else {
+		return;
+	};
+	let db = Db::connect(&cluster.database()).await.unwrap();
 	db.migrate(crate::service::POSTGRES_MIGRATIONS)
 		.await
 		.unwrap();

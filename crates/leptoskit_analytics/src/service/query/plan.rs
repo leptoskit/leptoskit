@@ -409,17 +409,34 @@ pub fn person_of_sessions() -> String {
 		.replace("\"events\".\"person_id\"", "\"s\".\"person_id\"")
 }
 
+/// Marks a distinct id in a column that otherwise holds people's ids, so a
+/// distinct id that is itself a UUID isn't taken for a person.
+pub const DISTINCT_ID_MARK: char = '~';
+
+/// Whoever did something: the person, or, without one, the marked distinct
+/// id. Postgres needs one type for both, so there the person is text.
+fn whoever(sql: &DialectSql, person: &str, distinct_id: &str) -> String {
+	let person = match sql.dialect {
+		Dialect::Postgres => format!("({person})::text"),
+		Dialect::Sqlite => person.to_owned(),
+	};
+
+	format!("coalesce({person}, '{DISTINCT_ID_MARK}' || {distinct_id})")
+}
+
+/// Whoever did an event.
+fn whoever_of_events(sql: &DialectSql) -> String {
+	whoever(sql, person_of_events(), r#""events"."distinct_id""#)
+}
+
 /// How a trend counts events.
-fn aggregate(math: Math) -> String {
+fn aggregate(sql: &DialectSql, math: Math) -> String {
 	match math {
 		Math::Total => "count(*)".to_owned(),
 		// A person without one still counts, under their distinct id, the
 		// way anonymous events do; a merge never counts twice.
 		Math::UniquePersons => {
-			format!(
-				"count(distinct coalesce({}, \"events\".\"distinct_id\"))",
-				person_of_events()
-			)
+			format!("count(distinct {})", whoever_of_events(sql))
 		}
 		Math::UniqueSessions => "count(distinct \"events\".\"session_id\")".to_owned(),
 	}
@@ -532,7 +549,8 @@ fn filter_condition(
 						.join(", ")
 				)));
 			};
-			let mut condition_args = sql.condition_value(filter.operator, filter.value.as_ref())?;
+			let mut condition_args =
+				sql.session_value(*kind, filter.operator, filter.value.as_ref())?;
 			args.append(&mut condition_args);
 			let inner = sql.session_condition(column, *kind, filter.operator, args.len())?;
 			Ok(format!(
@@ -720,7 +738,7 @@ fn trends_statement(
 		select,
 		", {} AS \"value\" FROM \"events\" WHERE {where_clause} {group} ORDER BY \"bucket\" LIMIT \
 		 {MAX_GROUPED_ROWS}",
-		aggregate(query.math)
+		aggregate(sql, query.math)
 	);
 	let who = if series.event.is_empty() {
 		"every event"
@@ -795,11 +813,11 @@ fn funnels_plan(sql: &DialectSql, query: &FunnelsQuery, now: Timestamp) -> Resul
 	// through the overrides (§8), or, for events without one, the
 	// distinct id itself, the way anonymous events count.
 	let pull_sql = format!(
-		"SELECT coalesce({0}, \"events\".\"distinct_id\") AS \"person\", \"events\".\"name\" AS \
+		"SELECT {0} AS \"person\", \"events\".\"name\" AS \
 		 \"name\", \"events\".\"timestamp\" AS \"at\", {breakdown} AS \"group\" FROM \"events\" \
 		 WHERE \"events\".\"name\" IN ({placeholders}) AND {where_clause} ORDER BY \"person\", \
 		 \"at\" LIMIT {MAX_ROWS}",
-		person_of_events()
+		whoever_of_events(sql)
 	);
 
 	let mut strict_pull = None;
@@ -823,11 +841,11 @@ fn funnels_plan(sql: &DialectSql, query: &FunnelsQuery, now: Timestamp) -> Resul
 		strict_pull = Some(Statement::new(
 			"funnel strict pull",
 			format!(
-				"SELECT coalesce({0}, \"events\".\"distinct_id\") AS \"person\", \
+				"SELECT {0} AS \"person\", \
 				 \"events\".\"name\" AS \"name\", \"events\".\"timestamp\" AS \"at\", \
 				 {strict_breakdown} AS \"group\" FROM \"events\" WHERE {strict_where} ORDER BY \
 				 \"person\", \"at\" LIMIT {MAX_ROWS}",
-				person_of_events()
+				whoever_of_events(sql)
 			),
 			strict_args,
 		));
@@ -897,10 +915,10 @@ fn retention_plan(
 	// Retention counts whoever did the steps, the way funnels do: a
 	// person resolved through the overrides, or the distinct id itself.
 	let cohort_sql = format!(
-		"SELECT coalesce({0}, \"events\".\"distinct_id\") AS \"person\", {cohort_bucket} AS \
+		"SELECT {0} AS \"person\", {cohort_bucket} AS \
 		 \"period\" FROM \"events\" WHERE {cohort_where} GROUP BY \"person\", \"period\" ORDER BY \
 		 \"person\", \"period\" LIMIT {MAX_ROWS}",
-		person_of_events(),
+		whoever_of_events(sql),
 	);
 	let cohort = Statement::new("retention cohort", cohort_sql, cohort_args);
 
@@ -916,10 +934,10 @@ fn retention_plan(
 	returns_args.push(shift_arg(sql.dialect, &range));
 	let bucket = sql.bucket(query.period, returns_args.len())?;
 	let returns_sql = format!(
-		"SELECT coalesce({0}, \"events\".\"distinct_id\") AS \"person\", {bucket} AS \"period\" \
+		"SELECT {0} AS \"person\", {bucket} AS \"period\" \
 		 FROM \"events\" WHERE {returns_where} GROUP BY \"person\", \"period\" ORDER BY \
 		 \"person\", \"period\" LIMIT {MAX_ROWS}",
-		person_of_events()
+		whoever_of_events(sql)
 	);
 	let returns = Statement::new("retention returns", returns_sql, returns_args);
 
@@ -943,11 +961,11 @@ fn web_stats_statement(
 	let mut args = Vec::new();
 	let where_clause = session_where(sql, &mut args, when, filters)?;
 	let sql_text = format!(
-		"SELECT count(*) AS \"sessions\", sum(\"s\".\"pageview_count\") AS \"pageviews\", \
-		 count(distinct coalesce({person}, \"s\".\"distinct_id\")) AS \"visitors\", sum(CASE WHEN \
-		 \"s\".\"is_bounce\" THEN 1 ELSE 0 END) AS \"bounces\", sum(\"s\".\"duration_ms\") AS \
-		 \"duration\" FROM \"sessions\" \"s\" WHERE {where_clause}",
-		person = person_of_sessions()
+		"SELECT count(*) AS \"sessions\", CAST(sum(\"s\".\"pageview_count\") AS bigint) AS \
+		 \"pageviews\", count(distinct {visitor}) AS \"visitors\", sum(CASE WHEN \
+		 \"s\".\"is_bounce\" THEN 1 ELSE 0 END) AS \"bounces\", CAST(sum(\"s\".\"duration_ms\") \
+		 AS bigint) AS \"duration\" FROM \"sessions\" \"s\" WHERE {where_clause}",
+		visitor = whoever(sql, &person_of_sessions(), r#""s"."distinct_id""#)
 	);
 	Ok(Statement::new(label.to_owned(), sql_text, args))
 }
@@ -1069,15 +1087,15 @@ fn session_where(
 					)));
 				};
 				let mut condition_args =
-					sql.condition_value(filter.operator, filter.value.as_ref())?;
+					sql.session_value(*kind, filter.operator, filter.value.as_ref())?;
 				args.append(&mut condition_args);
 				parts.push(sql.session_condition(column, *kind, filter.operator, args.len())?);
 			}
 			FilterSource::Event => {
 				let inner = property_condition(sql, args, r#""e"."properties""#, &key, filter)?;
 				parts.push(format!(
-					r#"EXISTS (SELECT 1 FROM "events" "e" WHERE "e"."session_id" = "sessions"."id" \
-					   AND {inner})"#
+					"EXISTS (SELECT 1 FROM \"events\" \"e\" WHERE \"e\".\"session_id\" = \"s\".\"id\" \
+					 AND {inner})"
 				));
 			}
 			FilterSource::Person => {
@@ -1131,11 +1149,11 @@ fn events_plan(sql: &DialectSql, query: &EventsQuery, now: Timestamp) -> Result<
 		args.push(Value::Timestamp(at));
 		let stamp_at = args.len();
 
-		if cursor.uuid.len() != 36 {
-			return Err(PlanError::Range("the cursor's uuid isn't a UUID".into()));
-		}
-
-		args.push(Value::Text(cursor.uuid.clone()));
+		let uuid = cursor
+			.uuid
+			.parse()
+			.map_err(|_| PlanError::Range("the cursor's uuid isn't a UUID".into()))?;
+		args.push(Value::Uuid(uuid));
 		parts.push(format!(
 			"(\"events\".\"timestamp\", \"events\".\"uuid\") < ({}, {})",
 			sql.placeholder(stamp_at),
@@ -1269,13 +1287,10 @@ fn actors_plan(sql: &DialectSql, query: &ActorsQuery, now: Timestamp) -> Result<
 			));
 		};
 		let expression = breakdown_expression(sql, &mut args, breakdown)?;
-		args.push(match sql.dialect {
-			Dialect::Postgres => Value::Text(value.to_string()),
-			Dialect::Sqlite => match value {
-				serde_json::Value::String(text) => Value::Text(text.clone()),
-				other => Value::Text(other.to_string()),
-			},
-		});
+		args.push(Value::Text(match value {
+			serde_json::Value::String(text) => text.clone(),
+			other => other.to_string(),
+		}));
 
 		let _ = write!(
 			conditions,
