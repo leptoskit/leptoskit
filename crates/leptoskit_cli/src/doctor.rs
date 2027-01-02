@@ -298,22 +298,45 @@ fn ios_simulator_runtime() -> Result<String, String> {
 	}
 }
 
-fn android_runtime_info() -> String {
+fn android_runtime_info() -> Result<String, String> {
 	use leptoskit_testing::control::apksim;
 
-	let Some(path) = apksim::cli() else {
-		return "android CLI missing, install from https://developer.android.com/tools/agents/android-cli for apksim".into();
+	let cli = apksim::cli();
+	android_runtime_status(cli.as_deref(), apksim::SUPPORTED, apksim::advertised)
+}
+
+fn android_runtime_status(
+	cli: Option<&Path>,
+	supported: bool,
+	advertised: impl FnOnce() -> bool,
+) -> Result<String, String> {
+	let Some(path) = cli else {
+		return Err(
+			"android CLI missing (falling back to the Android Emulator); install from \
+			 https://developer.android.com/tools/agents/android-cli for apksim"
+				.into(),
+		);
 	};
 
-	let status = if !apksim::SUPPORTED {
-		"apksim requires Apple Silicon macOS or x86_64 Linux"
-	} else if apksim::advertised() {
-		"apksim available (first launch downloads the pack)"
+	if !supported {
+		return Err(format!(
+			"{} — apksim requires Apple Silicon macOS or x86_64 Linux (falling back to the \
+			 Android Emulator)",
+			path.display()
+		));
+	}
+
+	if advertised() {
+		Ok(format!(
+			"{} — apksim available (first launch downloads the pack)",
+			path.display()
+		))
 	} else {
-		"apksim unavailable, run `android update`"
-	};
-
-	format!("{} — {status}", path.display())
+		Err(format!(
+			"{} — apksim unavailable (falling back to the Android Emulator); run `android update`",
+			path.display()
+		))
+	}
 }
 
 fn android_checks() -> Vec<Check> {
@@ -321,7 +344,7 @@ fn android_checks() -> Vec<Check> {
 		Check {
 			name: "Android: CLI and apksim",
 			required: false,
-			outcome: Ok(android_runtime_info()),
+			outcome: android_runtime_info(),
 		},
 		Check {
 			name: "Android: Java",
@@ -882,5 +905,35 @@ mod tests {
 		let message = check.outcome.expect_err("mismatch reported");
 		assert!(message.contains("--manifest-path"), "{message}");
 		assert!(message.contains("[workspace.dependencies]"), "{message}");
+	}
+
+	#[test]
+	fn android_runtime_status_explains_emulator_fallback() {
+		let cli = std::path::Path::new("/usr/local/bin/android");
+
+		let missing =
+			super::android_runtime_status(None, true, || panic!("should not probe")).unwrap_err();
+		assert!(
+			missing.contains("falling back to the Android Emulator"),
+			"{missing}"
+		);
+
+		let unsupported =
+			super::android_runtime_status(Some(cli), false, || panic!("should not probe"))
+				.unwrap_err();
+		assert!(
+			unsupported.contains("falling back to the Android Emulator"),
+			"{unsupported}"
+		);
+
+		let outdated = super::android_runtime_status(Some(cli), true, || false).unwrap_err();
+		assert!(
+			outdated.contains("falling back to the Android Emulator")
+				&& outdated.contains("android update"),
+			"{outdated}"
+		);
+
+		let ready = super::android_runtime_status(Some(cli), true, || true).unwrap();
+		assert!(ready.contains("apksim available"), "{ready}");
 	}
 }

@@ -260,7 +260,7 @@ impl ExecutionContext {
 		{
 			let (start, end) = points(start, end, to.spot.side);
 
-			device::drag(
+			device::drag_with_cache(
 				&self.target,
 				self.remote.as_ref(),
 				start,
@@ -268,6 +268,7 @@ impl ExecutionContext {
 				hold,
 				duration,
 				self.tool_timeout() + Duration::from_millis(hold + duration),
+				&mut self.android_cache,
 			)?;
 		} else {
 			self.clicked = !matches!((start, end), (DragEnd::Point(_), DragEnd::Point(_)));

@@ -53,4 +53,31 @@ for (
 			}`,
 		);
 	}
+	// Antigravity (`agy --output-format stream-json`).
+	if (event.event === "step_update" && event.step_update) {
+		showAgyStep(event.step_update);
+	}
+}
+
+function showAgyStep(step) {
+	if (step.step_type === "agent_response" && step.text_delta) {
+		process.stdout.write(step.text_delta);
+	}
+
+	if (
+		step.step_type !== "tool" ||
+		(step.state !== "DONE" && step.state !== "ERROR")
+	) {
+		return;
+	}
+
+	const info = step.tool_info ?? {};
+	const params = info.parameters ?? {};
+	const label = step.tool_name ?? info.name;
+	const detail = params.CommandLine ?? JSON.stringify(params);
+	const prefix = step.state === "ERROR" ? "✗" : "←";
+	const body = cut(String(info.output ?? info.error?.message ?? ""));
+
+	console.log(`\n→ ${label} ${detail}`);
+	console.log(`${prefix} ${body}`);
 }

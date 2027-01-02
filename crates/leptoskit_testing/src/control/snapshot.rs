@@ -783,12 +783,26 @@ pub fn clean_xml(raw: &str) -> &str {
 	trimmed
 }
 
+/// Extra per-snapshot hints kept internal to device control.
+#[derive(Debug, Default)]
+pub(super) struct ScreenHints {
+	/// Bounds of `textfield` elements whose raw text attribute was empty.
+	pub(super) empty_inputs: Vec<Bounds>,
+}
+
 /// Parses an Android or Apple accessibility XML dump and renders the compact
 /// snapshot text, hash, screen size, and ref map.
 ///
 /// Enforces [`MAX_XML_BYTES`], [`MAX_WALK_DEPTH`], [`MAX_PRINTED_NODES`],
 /// [`MAX_INDENT_DEPTH`], and [`MAX_OUTPUT_BYTES`] iteratively during the walk.
 pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<SnapshotResult, Error> {
+	render_snapshot_with_hints(raw_xml, options).map(|(result, _)| result)
+}
+
+pub(super) fn render_snapshot_with_hints(
+	raw_xml: &str,
+	options: &SnapshotOptions,
+) -> Result<(SnapshotResult, ScreenHints), Error> {
 	let cleaned = clean_xml(raw_xml);
 
 	if cleaned.is_empty() {
@@ -834,6 +848,7 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 	};
 	let mut shown = Vec::new();
 	let mut beside = Vec::new();
+	let mut empty_inputs = Vec::new();
 	let left_out = walk_and_format(
 		root,
 		&ctx,
@@ -841,6 +856,7 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 		&mut refs,
 		&mut shown,
 		&mut beside,
+		&mut empty_inputs,
 		&mut lines,
 	);
 
@@ -860,19 +876,22 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 		format!("screen {width}x{height} hash={hash}\n{body}")
 	};
 
-	Ok(SnapshotResult {
-		output,
-		hash,
-		width,
-		height,
-		refs,
-		unchanged,
-		shown,
-		beside,
-		keyboard: ctx.layout.keyboard(),
-		pages: ctx.layout.pages().to_vec(),
-		overlapping: ctx.layout.is_overlapping(),
-	})
+	Ok((
+		SnapshotResult {
+			output,
+			hash,
+			width,
+			height,
+			refs,
+			unchanged,
+			shown,
+			beside,
+			keyboard: ctx.layout.keyboard(),
+			pages: ctx.layout.pages().to_vec(),
+			overlapping: ctx.layout.is_overlapping(),
+		},
+		ScreenHints { empty_inputs },
+	))
 }
 
 pub(super) fn parse_tree(xml: &str) -> Result<roxmltree::Document<'_>, Error> {
@@ -1025,6 +1044,7 @@ impl NodeFlags {
 	const SCROLLABLE: u8 = 1 << 4;
 	const ACTIONABLE: u8 = 1 << 5;
 	const COVERED: u8 = 1 << 6;
+	const EMPTY_INPUT: u8 = 1 << 7;
 
 	fn has(self, mask: u8) -> bool {
 		(self.0 & mask) != 0
@@ -1124,6 +1144,7 @@ struct FormatBudget<'a> {
 	refs: &'a mut BTreeMap<String, RefEntry>,
 	shown: &'a mut Vec<RefEntry>,
 	beside: &'a mut Vec<(Direction, RefEntry)>,
+	empty_inputs: &'a mut Vec<Bounds>,
 	lines: &'a mut Vec<String>,
 }
 
@@ -1232,6 +1253,10 @@ impl FormatBudget<'_> {
 		}
 
 		if let Some(bounds) = fields.bounds {
+			if fields.flags.has(NodeFlags::EMPTY_INPUT) {
+				self.empty_inputs.push(bounds);
+			}
+
 			let entry = fields.entry(bounds);
 
 			if let Some(id) = ref_id {
@@ -1598,6 +1623,10 @@ fn visit_walk_node<'a, 'input>(
 	);
 }
 
+#[expect(
+	clippy::too_many_arguments,
+	reason = "internal snapshot walk accumulators"
+)]
 fn walk_and_format(
 	root: roxmltree::Node<'_, '_>,
 	ctx: &WalkContext,
@@ -1605,6 +1634,7 @@ fn walk_and_format(
 	refs: &mut BTreeMap<String, RefEntry>,
 	shown: &mut Vec<RefEntry>,
 	beside: &mut Vec<(Direction, RefEntry)>,
+	empty_inputs: &mut Vec<Bounds>,
 	lines: &mut Vec<String>,
 ) -> String {
 	let mut budget = FormatBudget {
@@ -1619,6 +1649,7 @@ fn walk_and_format(
 		refs,
 		shown,
 		beside,
+		empty_inputs,
 		lines,
 	};
 
@@ -1944,6 +1975,7 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 		role => role,
 	};
 
+	let empty_input = role == "textfield" && xml.attribute("text").unwrap_or_default().is_empty();
 	let text = xml.attribute("text").and_then(if role == "textfield" {
 		clean_lines
 	} else {
@@ -1972,6 +2004,7 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 		.and_then(strip_android_resource_prefix);
 
 	let mut flags = NodeFlags::default();
+	flags.set(NodeFlags::EMPTY_INPUT, empty_input);
 	flags.set(NodeFlags::CHECKED, xml.attribute("checked") == Some("true"));
 	flags.set(
 		NodeFlags::SELECTED,
@@ -2253,24 +2286,30 @@ fn normalize_android_role(class_name: &str) -> String {
 		| "AppCompatButton"
 		| "MaterialButton"
 		| "FloatingActionButton"
-		| "ExtendedFloatingActionButton" => "button".to_owned(),
-		"TextView" | "AppCompatTextView" | "MaterialTextView" => "text".to_owned(),
+		| "ExtendedFloatingActionButton"
+		| "PressButton"
+		| "PressFrame"
+		| "NativeColorButton" => "button".to_owned(),
+		"TextView" | "AppCompatTextView" | "MaterialTextView" | "NativeLabel" => "text".to_owned(),
 		"EditText"
 		| "AppCompatEditText"
 		| "TextInputEditText"
 		| "AutoCompleteTextView"
-		| "MultiAutoCompleteTextView" => "textfield".to_owned(),
+		| "MultiAutoCompleteTextView"
+		| "NativeTextArea"
+		| "NativeNumberField" => "textfield".to_owned(),
 		"Switch" | "SwitchCompat" | "SwitchMaterial" | "ToggleButton" => "switch".to_owned(),
-		"CheckBox" | "AppCompatCheckBox" | "MaterialCheckBox" | "CheckedTextView" => {
-			"checkbox".to_owned()
-		}
+		"CheckBox" | "AppCompatCheckBox" | "MaterialCheckBox" | "CheckedTextView"
+		| "NativeCheckBox" => "checkbox".to_owned(),
 		"RadioButton" | "AppCompatRadioButton" | "MaterialRadioButton" => "radio".to_owned(),
 		"ImageView" | "AppCompatImageView" => "image".to_owned(),
-		"SeekBar" | "AppCompatSeekBar" | "Slider" => "slider".to_owned(),
-		"ScrollView" | "HorizontalScrollView" | "NestedScrollView" => "scroll".to_owned(),
-		"RecyclerView" | "ListView" | "GridView" => "list".to_owned(),
+		"SeekBar" | "AppCompatSeekBar" | "Slider" | "NativeSlider" => "slider".to_owned(),
+		"ScrollView" | "HorizontalScrollView" | "NestedScrollView" | "NativeScrollView" => {
+			"scroll".to_owned()
+		}
+		"RecyclerView" | "ListView" | "DropDownListView" | "GridView" => "list".to_owned(),
 		"WebView" => "webview".to_owned(),
-		"Spinner" | "NumberPicker" => "picker".to_owned(),
+		"Spinner" | "NumberPicker" | "NativeSelectSpinner" => "picker".to_owned(),
 		"ProgressBar" => "progress".to_owned(),
 		"View" | "ViewGroup" | "FrameLayout" | "LinearLayout" | "RelativeLayout"
 		| "ConstraintLayout" | "CoordinatorLayout" | "CardView" | "MaterialCardView" => "view".to_owned(),

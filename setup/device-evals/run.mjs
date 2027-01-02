@@ -20,11 +20,12 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { agy } from "./agents/agy.mjs";
 import { claude } from "./agents/claude.mjs";
 import { opencode } from "./agents/opencode.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const AGENTS = { claude, opencode };
+const AGENTS = { agy, claude, opencode };
 
 const options = {
 	suite: "ios",
@@ -182,7 +183,12 @@ const context = {
 	/** Apps to leave alone, because someone has their own things open there. */
 	without: options.without.split(",").map((app) => app.trim()).filter(Boolean),
 	lk: (args) =>
-		sh(lk, options.remote ? [...args, "--remote", options.remote] : args),
+		sh(
+			lk,
+			options.remote
+				? [...args, "--remote", options.remote]
+				: [...args, "--local"],
+		),
 	here,
 	/** Where the records of this run go. */
 	out,
@@ -283,7 +289,7 @@ rounds: for (const task of tasks) {
 
 		// Emulators crash at times. What an agent does without one says nothing.
 		if (!suite.attached(context)) {
-			console.log(`STOP ${name}: ${options.device} is gone`);
+			console.log(`STOP ${name}: ${context.device} is gone`);
 			unfinished = tasks.length * Number(options.repeat) - results.length;
 			break rounds;
 		}
