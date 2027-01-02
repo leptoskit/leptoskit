@@ -5,16 +5,23 @@
 //! A picture is timed twice: in a process that keeps the part loaded, which is what
 //! the design's targets name, and in fresh processes, which is what a query costs.
 use crate::{
+	bvh::Tree,
 	camera::Camera,
-	evaluate::{self, Revision},
+	codec::Choice,
+	digest,
+	evaluate::{Revision, peak_rss_kib},
 	failure::{Code, Failure, Result},
+	kernel::{self, Mesh},
 	picture::{Resident, STEPS, Subject},
 	query::Shot,
 	store::Store,
 };
+use glam::{DVec3, Vec3};
+use rayon::prelude::*;
 use serde_json::{Value, json};
 use std::{
 	env,
+	f64::consts::PI,
 	ffi::OsStr,
 	fs,
 	path::Path,
@@ -27,6 +34,14 @@ pub const REPETITIONS: usize = 30;
 /// Fresh processes that each draw a picture once. Each pays for its adapter and its
 /// shaders again, so a few say what the many would.
 const FRESH: usize = 5;
+
+/// Turns of the visibility measurement, which take seconds and not milliseconds.
+pub const SKIES: usize = 5;
+/// The columns and rows of a closed surface of 200,000 triangles.
+const LATTICE: [usize; 2] = [400, 251];
+/// One point for each pixel of a picture 1,024 a side, and the rays from each.
+const SAMPLES: usize = 1 << 20;
+const RAYS: usize = 16;
 
 /// How often a measurement runs: turns that are thrown away, then turns that count.
 #[derive(Clone, Copy)]
@@ -90,13 +105,15 @@ fn child(args: &[&OsStr], what: &str, next: &str) -> Result<(Value, Duration)> {
 	Ok((reply, elapsed))
 }
 
-fn evaluate(recipe: &Path, store: &Path) -> Result<(Value, Duration)> {
+fn evaluate(recipe: &Path, store: &Path, choice: Choice) -> Result<(Value, Duration)> {
 	child(
 		&[
 			"run".as_ref(),
 			recipe.as_os_str(),
 			"--out".as_ref(),
 			store.as_os_str(),
+			"--encoder".as_ref(),
+			choice.name().as_ref(),
 		],
 		&format!("evaluating {}", recipe.display()),
 		"make `run` succeed on both recipes first; `measured` holds the child's reply",
@@ -144,7 +161,7 @@ fn heaviest(seen: Option<u64>, reply: &Value) -> Option<u64> {
 }
 
 /// Evaluates `parent` once, then times `edited` from fresh copies of that store.
-pub fn edit(parent: &Path, edited: &Path, turns: Turns) -> Result<Value> {
+pub fn edit(parent: &Path, edited: &Path, choice: Choice, turns: Turns) -> Result<Value> {
 	turns.check()?;
 	let Turns {
 		warmups,
@@ -154,7 +171,7 @@ pub fn edit(parent: &Path, edited: &Path, turns: Turns) -> Result<Value> {
 	let scratch = tempfile::tempdir()
 		.map_err(|error| Failure::io("create", Path::new("a scratch folder"), &error))?;
 	let snapshot = scratch.path().join("parent");
-	let (before, _) = evaluate(parent, &snapshot)?;
+	let (before, _) = evaluate(parent, &snapshot, choice)?;
 	let mut samples = Vec::with_capacity(repetitions);
 	let mut peak_kib = None;
 	let mut encoders = 0;
@@ -163,7 +180,7 @@ pub fn edit(parent: &Path, edited: &Path, turns: Turns) -> Result<Value> {
 	for turn in 0..warmups + repetitions {
 		let store = scratch.path().join(format!("turn-{turn}"));
 		copy(&snapshot, &store).map_err(|error| Failure::io("copy to", &store, &error))?;
-		let (reply, elapsed) = evaluate(edited, &store)?;
+		let (reply, elapsed) = evaluate(edited, &store, choice)?;
 		fs::remove_dir_all(&store).map_err(|error| Failure::io("remove", &store, &error))?;
 
 		if reply["revision"] == before["revision"] || reply["rebuilt"] == json!([]) {
@@ -189,6 +206,7 @@ pub fn edit(parent: &Path, edited: &Path, turns: Turns) -> Result<Value> {
 		 changed, reload and check every file, publish the revision"
 	);
 	report["peakRssKiB"] = json!(peak_kib);
+	report["encoder"] = json!(choice.name());
 	report["encoderProcesses"] = json!(encoders);
 	report["rebuilt"] = last["rebuilt"].clone();
 	report["reused"] = last["reused"].clone();
@@ -315,7 +333,7 @@ pub fn picture(store: &Store, revision: Option<&str>, shot: &Shot, turns: Turns)
 	report["openMs"] = json!(open_ms);
 	report["firstPictureMs"] = json!(first_ms);
 	report["freshProcess"] = fresh(store, &record.id, shot, FRESH.min(turns.repetitions))?;
-	report["peakRssKiB"] = json!(evaluate::peak_rss_kib());
+	report["peakRssKiB"] = json!(peak_rss_kib());
 	report["revision"] = json!(record.id);
 	report["part"] = json!(resident.part().file);
 	report["triangles"] = json!(resident.part().measured.triangles);
@@ -325,6 +343,103 @@ pub fn picture(store: &Store, revision: Option<&str>, shot: &Shot, turns: Turns)
 	report["ground"] = json!(camera.ground);
 	report["picture"] = last;
 	report["renderer"] = resident.renderer();
+	Ok(report)
+}
+
+// A ball with ridges both ways, so that most rays leave it and many meet it again.
+fn ridged() -> Result<Mesh> {
+	let [columns, rows] = LATTICE;
+	let surface = |around: f64, up: f64| {
+		let depth = 1. + 0.06 * libm::sin(17. * around) * libm::sin(60. * up);
+		let (height, width) = (libm::cos(PI * up), libm::sin(PI * up));
+		let point = DVec3::new(
+			width * libm::cos(around),
+			-height,
+			-width * libm::sin(around),
+		);
+		(point * depth).as_vec3()
+	};
+	kernel::rings(columns, rows, surface).map_err(|error| {
+		let message = format!("the surface to measure has a flaw: {error:#}");
+		Failure::new(
+			Code::InvalidGeometry,
+			message,
+			"report this mistake in the tool",
+		)
+	})
+}
+
+// A point on the surface and the way it faces. The points go through the faces in order,
+// as the pixels of a baked picture do.
+fn sample(mesh: &Mesh, index: usize) -> (Vec3, Vec3) {
+	let face = &mesh.faces[index * mesh.faces.len() / SAMPLES];
+	let share = |step: f64| (index as f64 * step).fract() as f32;
+	let (mut b, mut c) = (share(0.754_877_666), share(0.569_840_291));
+
+	if b + c > 1. {
+		(b, c) = (1. - b, 1. - c);
+	}
+
+	let blend = |values: &[Vec3]| {
+		let [first, second, third] = face.map(|corner| values[corner.point]);
+		first * (1. - b - c) + second * b + third * c
+	};
+	(blend(&mesh.points), blend(&mesh.normals).normalize())
+}
+
+/// Times the rays of task K in the design: how much of the sky each of a million points
+/// sees past 200,000 triangles. The rays there end after 20 cm. These go on until they meet
+/// something or have passed everything, which is more work.
+pub fn sky(turns: Turns) -> Result<Value> {
+	turns.check()?;
+	let load = load_average();
+	let mesh = ridged()?;
+	let triangles: Vec<_> = mesh
+		.faces
+		.iter()
+		.map(|face| face.map(|corner| mesh.points[corner.point]))
+		.collect();
+	let directions = kernel::directions(RAYS);
+	let (mut samples, mut building) = (Vec::new(), Vec::new());
+	let mut seen = Vec::new();
+
+	for turn in 0..turns.warmups + turns.repetitions {
+		let start = Instant::now();
+		let tree = Tree::new(&triangles);
+		let built = start.elapsed();
+		seen = (0..SAMPLES)
+			.into_par_iter()
+			.map(|index| {
+				let (point, normal) = sample(&mesh, index);
+				let origin = point + 0.001 * normal;
+				kernel::open(&tree, origin, normal, &directions) as u8
+			})
+			.collect();
+
+		if turn >= turns.warmups {
+			samples.push(millis(start.elapsed()));
+			building.push(millis(built));
+		}
+	}
+
+	building.sort_by(f64::total_cmp);
+	let open: u64 = seen.iter().map(|&open| u64::from(open)).sum();
+	let rays = (SAMPLES * RAYS) as u64;
+	let mut report = summary(turns, samples, load);
+	let seconds = report["medianMs"].as_f64().unwrap_or_default() / 1000.;
+	report["timed"] = json!(
+		"build the tree over the triangles, then cast every ray until it meets one or has \
+		 passed them all"
+	);
+	report["triangles"] = json!(triangles.len());
+	report["rays"] = json!(rays);
+	report["threads"] = json!(rayon::current_num_threads());
+	report["treeMs"] = json!(median(&building));
+	report["raysPerSecond"] = json!((rays as f64 / seconds).round());
+	report["openShare"] = json!(open as f64 / rays as f64);
+	// The same on any number of threads.
+	report["sha256"] = json!(digest::sha256(&seen));
+	report["peakRssKiB"] = json!(peak_rss_kib());
 	Ok(report)
 }
 

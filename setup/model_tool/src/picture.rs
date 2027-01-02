@@ -5,8 +5,9 @@ use crate::{
 	digest::sha256,
 	evaluate::{Part, Revision},
 	failure::{Code, Failure, Result},
+	session::{Drawn, Scene, Session},
 	store::Store,
-	studio::{self, Frame, Pass, Silhouette, Stage, Studio},
+	studio::{Frame, Pass, Stand, Studio},
 };
 use glam::DVec3;
 use serde_json::{Value, json};
@@ -106,52 +107,39 @@ impl Subject<'_> {
 		Ok(part)
 	}
 
-	fn stage(&self, studio: &Studio, record: &Revision, part: &Part) -> Result<Stage> {
-		let folder = self.store.folder(&record.id);
-		let model = studio::model(&folder, &part.file, self.clay)?;
-		studio.stage(model, part.measured.bounds_m)
+	fn scene<'b>(&self, record: &'b Revision, part: &'b Part) -> Scene<'b> {
+		Scene {
+			folder: self.store.folder(&record.id),
+			record,
+			part,
+			clay: self.clay,
+		}
 	}
 
 	/// The fields every answer starts with.
-	fn heading(&self, studio: &Studio, part: &Part, camera: &Camera) -> Value {
+	fn heading(&self, renderer: &Value, part: &Part, camera: &Camera) -> Value {
 		json!({
 			"revision": self.record.id,
 			"part": {"file": part.file, "node": part.node, "level": part.level},
 			"camera": {"name": camera.name, "sha256": mark(camera), "file": self.camera},
 			"surface": self.surface(),
-			"renderer": studio.adapter(),
+			"renderer": renderer,
 		})
 	}
 
-	fn save(&self, revision: &str, name: &str, frame: &Frame) -> Result<Value> {
-		let written = Written {
-			png: &frame.png()?,
-			rgba_sha256: frame.sha256(),
-			size: [frame.width, frame.height],
-		};
-		self.write(revision, name, &written)
-	}
-
-	fn write(&self, revision: &str, name: &str, written: &Written) -> Result<Value> {
+	fn save(&self, revision: &str, name: &str, drawn: &Drawn) -> Result<Value> {
 		let saved = self
 			.store
 			.lock()?
-			.save_picture(revision, name, written.png)?;
+			.save_picture(revision, name, &drawn.png)?;
 		Ok(json!({
 			"file": saved.file,
-			"width": written.size[0],
-			"height": written.size[1],
-			"rgbaSha256": written.rgba_sha256,
+			"width": drawn.frame.width,
+			"height": drawn.frame.height,
+			"rgbaSha256": drawn.rgba_sha256,
 			"bytes": saved.bytes,
 		}))
 	}
-}
-
-/// A frame as it goes to disk: the file's bytes, and what names the pixels in it.
-struct Written<'a> {
-	png: &'a [u8],
-	rgba_sha256: String,
-	size: [u32; 2],
 }
 
 /// Refuses a view that shows nothing of the part, with a camera that would.
@@ -183,37 +171,39 @@ fn in_view(camera: &Camera, part: &Part, seen: bool) -> Result<()> {
 }
 
 /// One picture, and what the model covers in it.
-pub fn picture(subject: &Subject) -> Result<Value> {
+pub fn picture(subject: &Subject, session: &mut Session) -> Result<Value> {
 	let camera = Camera::load(subject.camera)?;
 	let part = subject.part()?;
-	let studio = Studio::open()?;
-	let mut stage = subject.stage(&studio, subject.record, part)?;
-	let silhouette = stage.draw(&camera, Pass::Mask)?.silhouette();
+	let scene = subject.scene(subject.record, part);
+	let silhouette = session.silhouette(&scene, &camera)?;
 	in_view(&camera, part, silhouette.box_px.is_some())?;
-	let frame = stage.draw(&camera, Pass::Picture)?;
+	let drawn = session.picture(&scene, &camera)?;
 	let name = format!("{}.png", subject.name(part, &camera));
-	let mut answer = subject.heading(&studio, part, &camera);
-	answer["picture"] = subject.save(&subject.record.id, &name, &frame)?;
+	let mut answer = subject.heading(&session.renderer()?, part, &camera);
+	answer["picture"] = subject.save(&subject.record.id, &name, &drawn)?;
 	answer["silhouette"] = json!(silhouette);
 	Ok(answer)
 }
 
 /// What the model covers from a camera, without a picture of it.
-pub fn silhouette(subject: &Subject) -> Result<Value> {
+pub fn silhouette(subject: &Subject, session: &mut Session) -> Result<Value> {
 	let camera = Camera::load(subject.camera)?;
 	let part = subject.part()?;
-	let studio = Studio::open()?;
-	let mut stage = subject.stage(&studio, subject.record, part)?;
-	let silhouette = stage.draw(&camera, Pass::Mask)?.silhouette();
+	let silhouette = session.silhouette(&subject.scene(subject.record, part), &camera)?;
 	in_view(&camera, part, silhouette.box_px.is_some())?;
-	let mut answer = subject.heading(&studio, part, &camera);
+	let mut answer = subject.heading(&session.renderer()?, part, &camera);
 	answer["size"] = json!(camera.size);
 	answer["silhouette"] = json!(silhouette);
 	Ok(answer)
 }
 
 /// The same part from the same camera in two revisions, and how far apart they are.
-pub fn difference(subject: &Subject, from: &Revision, threshold: u8) -> Result<Value> {
+pub fn difference(
+	subject: &Subject,
+	from: &Revision,
+	threshold: u8,
+	session: &mut Session,
+) -> Result<Value> {
 	let camera = Camera::load(subject.camera)?;
 	let part = subject.part()?;
 	let earlier = from
@@ -231,23 +221,23 @@ pub fn difference(subject: &Subject, from: &Revision, threshold: u8) -> Result<V
 			))
 		})?;
 	subject.proved(from)?;
-	let studio = Studio::open()?;
 	let name = subject.name(part, &camera);
-	let shoot = |record: &Revision, part: &Part| -> Result<(Frame, Value, Silhouette)> {
-		let mut stage = subject.stage(&studio, record, part)?;
-		let silhouette = stage.draw(&camera, Pass::Mask)?.silhouette();
-		let frame = stage.draw(&camera, Pass::Picture)?;
-		let saved = subject.save(&record.id, &format!("{name}.png"), &frame)?;
-		Ok((frame, saved, silhouette))
+	let mut shoot = |record: &Revision, part: &Part| -> Result<_> {
+		let scene = subject.scene(record, part);
+		let silhouette = session.silhouette(&scene, &camera)?;
+		let drawn = session.picture(&scene, &camera)?;
+		let saved = subject.save(&record.id, &format!("{name}.png"), &drawn)?;
+		Ok((drawn, saved, silhouette))
 	};
 	let (before, before_saved, before_covers) = shoot(from, earlier)?;
 	let (after, after_saved, after_covers) = shoot(subject.record, part)?;
 	// Two pictures of nothing are equal, and say nothing about the part.
 	let seen = before_covers.box_px.is_some() || after_covers.box_px.is_some();
 	in_view(&camera, part, seen)?;
-	let (apart, drawn, gain) = before.compare(&after, threshold);
+	let (apart, drawn, gain) = before.frame.compare(&after.frame, threshold);
+	let drawn = Drawn::of(drawn)?;
 	let file = format!("{name}.difference-{}.png", from.id);
-	let mut answer = subject.heading(&studio, part, &camera);
+	let mut answer = subject.heading(&session.renderer()?, part, &camera);
 	answer["from"] = json!(from.id);
 	answer["to"] = json!(subject.record.id);
 	answer["identical"] = json!(apart.max == 0);
@@ -263,7 +253,7 @@ pub fn difference(subject: &Subject, from: &Revision, threshold: u8) -> Result<V
 }
 
 /// The model from `views` eyes in a circle about the target, and one sheet of them all.
-pub fn turntable(subject: &Subject, views: usize) -> Result<Value> {
+pub fn turntable(subject: &Subject, views: usize, session: &mut Session) -> Result<Value> {
 	let camera = Camera::load(subject.camera)?;
 	let part = subject.part()?;
 
@@ -298,8 +288,7 @@ pub fn turntable(subject: &Subject, views: usize) -> Result<Value> {
 		.allowed(json!([SHEET_SIDE, SHEET_SIDE])));
 	}
 
-	let studio = Studio::open()?;
-	let mut stage = subject.stage(&studio, subject.record, part)?;
+	let scene = subject.scene(subject.record, part);
 	let name = subject.name(part, &camera);
 	let (mut frames, mut listed) = (Vec::new(), Vec::new());
 	let mut seen = false;
@@ -307,8 +296,8 @@ pub fn turntable(subject: &Subject, views: usize) -> Result<Value> {
 	for index in 0..views {
 		let degrees = 360. * index as f64 / views as f64;
 		let turned = camera.turned(degrees);
-		let silhouette = stage.draw(&turned, Pass::Mask)?.silhouette();
-		let frame = stage.draw(&turned, Pass::Picture)?;
+		let silhouette = session.silhouette(&scene, &turned)?;
+		let drawn = session.picture(&scene, &turned)?;
 		let file = format!("{name}.turn-{:02}-of-{views:02}.png", index + 1);
 		seen |= silhouette.box_px.is_some();
 		listed.push(json!({
@@ -316,19 +305,21 @@ pub fn turntable(subject: &Subject, views: usize) -> Result<Value> {
 			"turnDeg": degrees,
 			"eyeM": turned.eye_m,
 			"lightDirection": turned.light.direction,
-			"picture": subject.save(&subject.record.id, &file, &frame)?,
+			"picture": subject.save(&subject.record.id, &file, &drawn)?,
 			"silhouette": silhouette,
 		}));
-		frames.push(frame);
+		frames.push(drawn);
 	}
 
 	in_view(&camera, part, seen)?;
 
 	let file = format!("{name}.turn-{views:02}.sheet.png");
-	let mut answer = subject.heading(&studio, part, &camera);
+	let frames: Vec<_> = frames.iter().map(|drawn| &drawn.frame).collect();
+	let sheet = Drawn::of(Frame::sheet(&frames, columns))?;
+	let mut answer = subject.heading(&session.renderer()?, part, &camera);
 	answer["views"] = json!(listed);
 	answer["sheet"] = json!({
-		"picture": subject.save(&subject.record.id, &file, &Frame::sheet(&frames, columns))?,
+		"picture": subject.save(&subject.record.id, &file, &sheet)?,
 		"columns": columns,
 		"rows": rows,
 		"order": "left to right, then top to bottom",
@@ -337,28 +328,29 @@ pub fn turntable(subject: &Subject, views: usize) -> Result<Value> {
 }
 
 /// What one picture of a resident part spends its time on, in order: reading the
-/// camera and drawing with the pixels read back, encoding the PNG, taking the digest
-/// of the pixels, and writing the file.
-pub const STEPS: [&str; 4] = ["drawAndReadBack", "encodePng", "digestRgba", "write"];
+/// camera and drawing with the pixels read back, encoding the PNG while the digest of
+/// the pixels is taken, and writing the file.
+pub const STEPS: [&str; 3] = ["drawAndReadBack", "encodePngAndDigest", "write"];
 
 /// A part that stays on its stage, for many pictures from one process.
 pub struct Resident<'a> {
 	subject: &'a Subject<'a>,
 	part: &'a Part,
 	studio: Studio,
-	stage: Stage,
+	stand: Stand,
 }
 
 impl<'a> Resident<'a> {
 	pub fn open(subject: &'a Subject<'a>) -> Result<Self> {
 		let part = subject.part()?;
-		let studio = Studio::open()?;
-		let stage = subject.stage(&studio, subject.record, part)?;
+		let mut studio = Studio::open()?;
+		let model = subject.scene(subject.record, part).load()?;
+		let stand = studio.stage(model, part.measured.bounds_m)?;
 		Ok(Self {
 			subject,
 			part,
 			studio,
-			stage,
+			stand,
 		})
 	}
 
@@ -379,21 +371,12 @@ impl<'a> Resident<'a> {
 			now.duration_since(std::mem::replace(&mut last, now))
 		};
 		let camera = Camera::load(self.subject.camera)?;
-		let frame = self.stage.draw(&camera, Pass::Picture)?;
+		let frame = self.studio.draw(self.stand, &camera, Pass::Picture)?;
 		let draw = lap();
-		let png = frame.png()?;
+		let drawn = Drawn::of(frame)?;
 		let encode = lap();
-		let rgba_sha256 = frame.sha256();
-		let digest = lap();
-		let written = Written {
-			png: &png,
-			rgba_sha256,
-			size: [frame.width, frame.height],
-		};
 		let name = format!("{}.png", self.subject.name(self.part, &camera));
-		let saved = self
-			.subject
-			.write(&self.subject.record.id, &name, &written)?;
-		Ok((saved, [draw, encode, digest, lap()]))
+		let saved = self.subject.save(&self.subject.record.id, &name, &drawn)?;
+		Ok((saved, [draw, encode, lap()]))
 	}
 }

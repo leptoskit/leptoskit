@@ -2,6 +2,9 @@
 use anyhow::{Result, ensure};
 use bevy_mikktspace::{Geometry, TangentSpace};
 use glam::Vec3;
+use rayon::prelude::*;
+
+use crate::bvh::Tree;
 
 pub const UV_BOTTOM: f64 = 0.025;
 pub const UV_HEIGHT: f64 = 0.84;
@@ -12,6 +15,8 @@ const RAYS: usize = 32;
 const BIAS_OF_EXTENT: f32 = 0.0055;
 const GOLDEN_ANGLE: f64 = 2.399_963_23;
 const FACES_PER_BOX: usize = 8;
+/// Points that one thread takes at a time. Fewer would cost more to hand out than to do.
+const POINTS_AT_ONCE: usize = 64;
 pub const RAMP_WIDTH: usize = 256;
 
 pub struct Mesh {
@@ -168,89 +173,61 @@ impl Geometry for Mesh {
 	}
 }
 
-// Two-sided Möller–Trumbore. Faces are in ring order, so a short contiguous
-// run fits in a small box and most rays can skip it with a single slab test.
-struct Triangle(Vec3, Vec3, Vec3);
-
-impl Triangle {
-	fn hit(&self, origin: Vec3, ray: Vec3) -> bool {
-		let Self(vertex, ab, ac) = *self;
-		let cross_ray = ray.cross(ac);
-		let det = ab.dot(cross_ray);
-
-		if det.abs() < 1e-12 {
-			return false;
-		}
-
-		let delta = origin - vertex;
-		let weight_b = delta.dot(cross_ray) / det;
-
-		if !(0.0..=1.0).contains(&weight_b) {
-			return false;
-		}
-
-		let cross_delta = delta.cross(ab);
-		let weight_c = ray.dot(cross_delta) / det;
-		weight_c >= 0. && weight_b + weight_c <= 1. && ac.dot(cross_delta) / det > 0.
-	}
-}
-
-/// Ray and box tests that `visibility` makes for a mesh of this size, before any hit
-/// ends a ray early. The work of a level grows with the square of its triangles.
+/// Ray and box tests that `visibility` would make for a mesh of this size if it tested
+/// every box of eight faces, which is the most work that a level can be. It grows with the
+/// square of the triangles and is what the limit of a recipe counts. `rays` is nearer to
+/// the time a level takes.
 pub fn visibility_tests(points: usize, faces: usize) -> u64 {
-	(points * RAYS * faces.div_ceil(FACES_PER_BOX)) as u64
+	rays(points) * faces.div_ceil(FACES_PER_BOX) as u64
 }
 
-pub fn visibility(mesh: &Mesh) -> Vec<f32> {
-	let [lower, upper] = bounds(mesh.points.iter().copied());
-	let bias = BIAS_OF_EXTENT * (upper - lower).max_element();
-	let batches: Vec<_> = mesh
-		.faces
-		.chunks(FACES_PER_BOX)
-		.map(|faces| {
-			let triangles: Vec<_> = faces
-				.iter()
-				.map(|face| {
-					let [a, b, c] = face.map(|c| mesh.points[c.point]);
-					Triangle(a, b - a, c - a)
-				})
-				.collect();
-			(
-				bounds(faces.iter().flatten().map(|c| mesh.points[c.point])),
-				triangles,
-			)
-		})
-		.collect();
-	let directions: [Vec3; RAYS] = std::array::from_fn(|i| {
-		let r = libm::sqrt((i as f64 + 0.5) / RAYS as f64);
+/// Rays that `visibility` casts for a mesh with this many points.
+pub fn rays(points: usize) -> u64 {
+	(points * RAYS) as u64
+}
+
+/// Directions over a half sphere around Z, with more of them where more light comes from.
+pub fn directions(count: usize) -> Vec<Vec3> {
+	let direction = |i: usize| {
+		let r = libm::sqrt((i as f64 + 0.5) / count as f64);
 		let a = i as f64 * GOLDEN_ANGLE;
 		Vec3::new(
 			(r * libm::cos(a)) as f32,
 			(r * libm::sin(a)) as f32,
 			libm::sqrt(1. - r * r) as f32,
 		)
-	});
+	};
+	(0..count).map(direction).collect()
+}
+
+/// How many of `directions`, turned to face along `normal`, reach the sky from `origin`.
+pub fn open(tree: &Tree, origin: Vec3, normal: Vec3, directions: &[Vec3]) -> usize {
+	let tangent = normal.any_orthonormal_vector();
+	let bitangent = normal.cross(tangent);
+	let blocked = |d: &&Vec3| {
+		let ray = d.x * tangent + d.y * bitangent + d.z * normal;
+		!tree.blocks(origin, ray)
+	};
+	directions.iter().filter(blocked).count()
+}
+
+/// How much of the sky each point sees, as the place on the ramp that says so. Each point is
+/// its own work and the answers stay in the order of the points, so any number of threads
+/// gives the same ones.
+pub fn visibility(mesh: &Mesh) -> Vec<f32> {
+	let [lower, upper] = bounds(mesh.points.iter().copied());
+	let bias = BIAS_OF_EXTENT * (upper - lower).max_element();
+	let corners = |face: &[Corner; 3]| face.map(|corner| mesh.points[corner.point]);
+	let triangles: Vec<_> = mesh.faces.iter().map(corners).collect();
+	let tree = Tree::new(&triangles);
+	let directions = directions(RAYS);
 	mesh.points
-		.iter()
+		.par_iter()
 		.zip(&mesh.normals)
+		.with_min_len(POINTS_AT_ONCE)
 		.map(|(&point, &normal)| {
-			let origin = point + bias * normal;
-			let tangent = normal.any_orthonormal_vector();
-			let bitangent = normal.cross(tangent);
-			let visible = directions
-				.iter()
-				.filter(|d| {
-					let ray = d.x * tangent + d.y * bitangent + d.z * normal;
-					let inv = ray.recip();
-					!batches.iter().any(|([min, max], triangles)| {
-						let a = (*min - origin) * inv;
-						let b = (*max - origin) * inv;
-						a.min(b).max_element().max(0.) <= a.max(b).min_element()
-							&& triangles.iter().any(|tri| tri.hit(origin, ray))
-					})
-				})
-				.count();
-			(0.5 + 255. * visible as f32 / RAYS as f32) / RAMP_WIDTH as f32
+			let open = open(&tree, point + bias * normal, normal, &directions);
+			(0.5 + 255. * open as f32 / RAYS as f32) / RAMP_WIDTH as f32
 		})
 		.collect()
 }

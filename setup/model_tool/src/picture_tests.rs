@@ -82,14 +82,15 @@ impl Bench {
 	}
 
 	/// The first published file, as the preview draws it.
-	fn preview(&self, studio: &Studio, camera: &Camera, pass: Pass) -> Result<Frame> {
+	fn preview(&self, studio: &mut Studio, camera: &Camera, pass: Pass) -> Result<Frame> {
 		let record = self.record()?;
 		let part = &record.outputs[0];
 		let folder = Store::open(&self.store())?.folder(&record.id);
 		let model = studio::model(&folder, &part.file, false)?;
-		Ok(studio
-			.stage(model, part.measured.bounds_m)?
-			.draw(camera, pass)?)
+		let stand = studio.stage(model, part.measured.bounds_m)?;
+		let frame = studio.draw(stand, camera, pass)?;
+		studio.strike(stand);
+		Ok(frame)
 	}
 
 	/// The same file as a game draws a still of it: its own world, its own camera
@@ -637,7 +638,7 @@ fn frames_are_measured_in_pixels() {
 	let (same, _, _) = before.compare(&before, 0);
 	assert_eq!((same.max, same.different_pixels, same.box_px), (0, 0, None));
 
-	let sheet = Frame::sheet(&[before.clone(), after.clone(), before], 2);
+	let sheet = Frame::sheet(&[&before, &after, &before], 2);
 	assert_eq!((sheet.width, sheet.height), (8, 4));
 	assert_eq!(
 		sheet.rgba[(4 + 1) * 4],
@@ -1349,7 +1350,7 @@ fn a_model_reads_no_texture_from_another_folder() -> Result<()> {
 #[test]
 #[ignore = "needs a GPU or a software Vulkan adapter"]
 fn game_and_preview_draw_the_same_picture() -> Result<()> {
-	let studio = Studio::open().context(NEEDS_GPU)?;
+	let mut studio = Studio::open().context(NEEDS_GPU)?;
 	let stone = stone()?;
 	let wall = Bench::new()?;
 	wall.run(&untextured(WALL))?;
@@ -1387,7 +1388,7 @@ fn game_and_preview_draw_the_same_picture() -> Result<()> {
 	];
 
 	for (what, bench, camera, up) in cases {
-		let preview = bench.preview(&studio, &camera, Pass::Picture)?;
+		let preview = bench.preview(&mut studio, &camera, Pass::Picture)?;
 		let compared = |way: &str, light: [f64; 3]| -> Result<Difference> {
 			let (apart, _, _) = bench.game(&camera, up, light)?.compare(&preview, 0);
 			println!(
@@ -1406,7 +1407,7 @@ fn game_and_preview_draw_the_same_picture() -> Result<()> {
 		let as_written = compared("its light as written", camera.light.direction)?;
 		ensure!(
 			bench
-				.preview(&studio, &camera, Pass::Mask)?
+				.preview(&mut studio, &camera, Pass::Mask)?
 				.silhouette()
 				.covered_pixels
 				> 500,
@@ -1820,6 +1821,43 @@ fn camera_sized(camera: &Camera, size: [u32; 2]) -> Camera {
 	let mut sized = camera.clone();
 	sized.size = size;
 	sized
+}
+
+// A mask is drawn from clay, and says what the textured model would: every sample of every
+// edge is covered by the same geometry.
+#[test]
+#[ignore = "needs a GPU or a software Vulkan adapter"]
+fn a_mask_is_the_same_without_the_textures() -> Result<()> {
+	let bench = stone()?;
+	let record = bench.record()?;
+	let folder = Store::open(&bench.store())?.folder(&record.id);
+	let mut studio = Studio::open().context(NEEDS_GPU)?;
+	let alpha = |frame: &Frame| -> Vec<u8> {
+		let pixels = frame.rgba.as_chunks::<4>().0;
+		pixels.iter().map(|[_, _, _, alpha]| *alpha).collect()
+	};
+
+	for part in &record.outputs {
+		let mut stand = |clay: bool| {
+			let model = studio::model(&folder, &part.file, clay)?;
+			studio.stage(model, part.measured.bounds_m)
+		};
+		let stands = [stand(false)?, stand(true)?];
+
+		for turn in [0., 50., 100., 220.] {
+			let camera = small(STONE_CAMERA, |_| {}).turned(turn);
+			let [whole, plain] = stands.map(|stand| studio.draw(stand, &camera, Pass::Mask));
+			let (whole, plain) = (whole?, plain?);
+			ensure!(alpha(&whole) == alpha(&plain), "{} at {turn}", part.file);
+			ensure!(whole.silhouette() == plain.silhouette());
+			ensure!(
+				alpha(&plain).iter().any(|&share| share > 0 && share < 255),
+				"some edge covers part of a pixel"
+			);
+		}
+	}
+
+	Ok(())
 }
 
 #[test]

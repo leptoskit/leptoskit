@@ -7035,17 +7035,21 @@ version = "0.5.2"
 dependencies = [
  "anyhow",
  "bevy_mikktspace",
+ "crc32fast",
  "glam",
  "leptoskit_3d",
  "leptoskit_game",
  "libm",
  "png 0.17.16",
+ "rayon",
+ "ring",
+ "rustc-hash 2.1.3",
  "rustix 1.1.6",
  "serde",
  "serde_json",
  "serde_path_to_error",
- "sha2 0.10.9",
  "tempfile",
+ "texture2ddecoder",
 ]
 
 [[package]]

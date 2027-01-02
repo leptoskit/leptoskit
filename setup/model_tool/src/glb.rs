@@ -5,8 +5,9 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use glam::Vec3;
 use leptoskit_3d::Asset;
+use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{fs, path::Path};
 
 // glTF uses the numeric WebGL enums even on non-GL backends.
 const UNSIGNED_SHORT: u32 = 5123;
@@ -30,8 +31,8 @@ pub const STRIDE: usize = 56;
 // Index the full corner because UV seams and mirrored tangent frames
 // must survive flattening. First use fixes the order of the vertex bytes.
 pub fn vertex_data(mesh: &Mesh, visibility: &[f32]) -> (Vec<u8>, Vec<u16>) {
-	let mut ids = BTreeMap::new();
-	let mut data = Vec::new();
+	let mut ids = FxHashMap::default();
+	let mut data = Vec::with_capacity(mesh.points.len() * STRIDE);
 	let mut indices = Vec::with_capacity(mesh.faces.len() * 3);
 
 	for corner in mesh.faces.iter().flatten() {
