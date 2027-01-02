@@ -157,6 +157,10 @@ leptoskit test run --platform android --device emulator-5554 \
   --binary target/aarch64-linux-android/debug/examples/journey
 ```
 
+For an Android test packaged as an APK that finishes by itself, run `lk test run --platform android --binary smoke.apk`. On a [supported host](../platforms/android.md#choose-an-android-runtime), apksim runs the APK headlessly in a separate instance. A crash, an unresponsive app or a timeout fails the run. Omit `--device` and test arguments for this mode.
+
+Standalone Rust test executables need a device shell. Use a phone or the Android Emulator for those. An explicit `--android-runtime apksim` fails for a standalone executable.
+
 To start an installed AVD, supply its name and an unused even emulator port. The test runner starts it without a window, audio or boot animation. On Apple Silicon Macs, set [`LEPTOSKIT_EMULATOR_PROFILE=full`](../platforms/android.md#rendering-without-a-window) to use the AVD's usual renderer and refresh rate during a test.
 
 ```sh

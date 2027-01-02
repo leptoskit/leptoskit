@@ -90,7 +90,7 @@ The same function renders as DOM elements in a browser and as AppKit views (`NSV
 
 ## Where things stand
 
-The web and browser extensions are in production. iOS, Android, macOS, Linux, Windows and the terminal render every built-in control and are in active development. HarmonyOS, Meta Quest and the watches are experimental. [Where each platform stands](platforms/readme.md#where-each-platform-stands) lists what works on each today and its gaps, and the [plugin support matrix](platforms/plugin-inventory.md) goes feature by feature.
+The web and browser extensions are in production. iOS, Android, macOS, Linux, Windows and the terminal render every built-in control and are in active development. Local Android development defaults to [apksim](platforms/android.md#choose-an-android-runtime) on Apple Silicon Macs and x86-64 Linux with Google’s Android CLI. Use the emulator for Play services, cameras, video recording or API levels other than 37. HarmonyOS, Meta Quest and the watches are experimental. [Where each platform stands](platforms/readme.md#where-each-platform-stands) lists what works on each today and its gaps, and the [plugin support matrix](platforms/plugin-inventory.md) goes feature by feature.
 
 ## For coding agents and LLMs
 

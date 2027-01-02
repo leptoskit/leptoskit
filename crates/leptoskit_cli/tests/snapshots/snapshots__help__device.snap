@@ -49,7 +49,7 @@ Commands:
   clear-app-data  Clears an installed Android app's stored data (`pm clear`)
   logs            Reads recent system logs
   source          Reads the accessibility tree or page source
-  boot            Boots a simulator or AVD and waits for it to finish
+  boot            Boots Android, a named AVD, or an iOS simulator
   shutdown        Shuts a simulator down, or stops the emulator behind a serial
   remote          Manages configured remote machines (`ssh://` or `adb://`)
   sanity          Installs, opens, and runs tap, long press, pan, and pinch where the target can inject them

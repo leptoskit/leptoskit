@@ -57,7 +57,7 @@ lk cloud logs --follow
 | `lk cloud var ...` / `lk cloud secret ...` | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`) |
 | `lk cloud domain ...` | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS |
 | `lk cloud db ...` | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`) |
-| `lk cloud notifications` / `notifications test` / `lk cloud users ...` | Inspect hosted notifications, send a test to your own devices, and manage hosted app users |
+| `lk cloud notifications` / `notifications test` / `notifications apple-key ...` / `lk cloud users ...` | Inspect hosted notifications, send a test to your own devices, keep one Apple push key for all your apps, and manage hosted app users |
 | `lk cloud test ...` | Configure per-environment Test & Seeding MCP, mint environment-bound test tokens, and print MCP client config |
 | `lk cloud publish` / `lk cloud publications` | Build and upload store artifacts on a remote build worker using environment secrets |
 | `lk cloud billing ...` / `lk cloud usage` / `lk cloud estimate` | Preview plan cost, inspect monthly usage, and manage Stripe or Solana Subscriptions billing |

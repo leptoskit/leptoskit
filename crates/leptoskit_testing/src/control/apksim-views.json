@@ -1,0 +1,205 @@
+{
+	"display": {
+		"width": 1080,
+		"height": 2400,
+		"densityDpi": 420,
+		"rotation": 0
+	},
+	"windows": [
+		{
+			"name": "dev.example.probe\/dev.example.probe.Demo\/android.view.ViewRootImpl@b6dc709",
+			"title": "dev.example.probe\/dev.example.probe.Demo",
+			"type": 1,
+			"frame": [
+				0,
+				0,
+				1080,
+				2400
+			],
+			"relayouts": 1,
+			"drawsFinished": 1,
+			"focused": true,
+			"hasWindowFocus": true,
+			"inTouchMode": true,
+			"config": {
+				"screenWidthDp": 411,
+				"screenHeightDp": 914,
+				"smallestScreenWidthDp": 411,
+				"orientation": "portrait",
+				"densityDpi": 420,
+				"seq": 1,
+				"bounds": [
+					0,
+					0,
+					1080,
+					2400
+				]
+			},
+			"appDisplay": {
+				"width": 1080,
+				"height": 2400,
+				"rotation": 0
+			},
+			"systemBarInsets": [
+				0,
+				0,
+				0,
+				0
+			],
+			"contentArea": [
+				0,
+				0,
+				1080,
+				2400
+			],
+			"root": {
+				"class": "com.android.internal.policy.DecorView",
+				"id": null,
+				"resourceId": null,
+				"bounds": [
+					0,
+					0,
+					1080,
+					2400
+				],
+				"visibility": "VISIBLE",
+				"shown": true,
+				"focused": false,
+				"hasFocus": false,
+				"hasWindowFocus": true,
+				"focusable": false,
+				"enabled": true,
+				"clickable": false,
+				"children": [
+					{
+						"class": "android.widget.LinearLayout",
+						"id": null,
+						"resourceId": null,
+						"bounds": [
+							0,
+							0,
+							1080,
+							2400
+						],
+						"visibility": "VISIBLE",
+						"shown": true,
+						"focused": false,
+						"hasFocus": false,
+						"hasWindowFocus": true,
+						"focusable": false,
+						"enabled": true,
+						"clickable": false,
+						"children": [
+							{
+								"class": "android.view.ViewStub",
+								"id": "action_mode_bar_stub",
+								"resourceId": "android:id\/action_mode_bar_stub",
+								"bounds": [
+									0,
+									0,
+									0,
+									0
+								],
+								"visibility": "GONE",
+								"shown": false,
+								"focused": false,
+								"hasFocus": false,
+								"hasWindowFocus": true,
+								"focusable": false,
+								"enabled": true,
+								"clickable": false
+							},
+							{
+								"class": "android.widget.FrameLayout",
+								"id": "content",
+								"resourceId": "android:id\/content",
+								"bounds": [
+									0,
+									0,
+									1080,
+									2400
+								],
+								"visibility": "VISIBLE",
+								"shown": true,
+								"focused": false,
+								"hasFocus": false,
+								"hasWindowFocus": true,
+								"focusable": false,
+								"enabled": true,
+								"clickable": false,
+								"children": [
+									{
+										"class": "android.widget.LinearLayout",
+										"id": null,
+										"resourceId": null,
+										"bounds": [
+											0,
+											0,
+											1080,
+											2400
+										],
+										"visibility": "VISIBLE",
+										"shown": true,
+										"focused": false,
+										"hasFocus": false,
+										"hasWindowFocus": true,
+										"focusable": false,
+										"enabled": true,
+										"clickable": false,
+										"children": [
+											{
+												"class": "android.widget.Button",
+												"id": null,
+												"resourceId": null,
+												"bounds": [
+													0,
+													0,
+													1080,
+													126
+												],
+												"visibility": "VISIBLE",
+												"shown": true,
+												"text": "Tap & count",
+												"focused": false,
+												"hasFocus": false,
+												"hasWindowFocus": true,
+												"focusable": true,
+												"enabled": true,
+												"clickable": true
+											},
+											{
+												"class": "android.widget.EditText",
+												"id": null,
+												"resourceId": null,
+												"bounds": [
+													0,
+													126,
+													1080,
+													244
+												],
+												"visibility": "VISIBLE",
+												"shown": true,
+												"text": "",
+												"selection": [
+													0,
+													0
+												],
+												"composing": null,
+												"focused": false,
+												"hasFocus": false,
+												"hasWindowFocus": true,
+												"focusable": true,
+												"enabled": true,
+												"clickable": true
+											}
+										]
+									}
+								]
+							}
+						]
+					}
+				]
+			}
+		}
+	]
+}

@@ -3501,7 +3501,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Shows an environment's hosted notifications: whether the cluster's shared service serves them, which push providers are set up, and the project's pushes this month. `test` sends one to your own devices",
+          "summary": "Shows an environment's hosted notifications: whether the cluster's shared service serves them, which push providers are set up, and the project's pushes this month. `test` sends one to your own devices, and `apple-key` keeps the Apple push key your projects share",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -3528,6 +3528,111 @@
                   "="
                 ]
               }
+            },
+            {
+              "path": [
+                "cloud",
+                "notifications",
+                "apple-key"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "The Apple push key every project in the organization may use. An environment is pushed with it when it sets `LEPTOSKIT_NOTIFICATIONS_APNS_TOPIC` and no key of its own. Shows which key it is",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "commands": [
+                {
+                  "path": [
+                    "cloud",
+                    "notifications",
+                    "apple-key",
+                    "set"
+                  ],
+                  "hidden": false,
+                  "max_bump": "major",
+                  "summary": "Stores the key, read from standard input or from a variable of this shell, never from the command line. It replaces the one before, and applies within a minute",
+                  "parser": {
+                    "flags_are_posix_noncompliant": false,
+                    "options_must_precede_arguments": false,
+                    "option_arg_separators": [
+                      " ",
+                      "="
+                    ]
+                  },
+                  "options": [
+                    {
+                      "names": [
+                        "--team-id"
+                      ],
+                      "canonical_name": "--team-id",
+                      "hidden": false,
+                      "global": false,
+                      "summary": "The Apple team the key belongs to: ten letters and digits",
+                      "value": {
+                        "kind": "string",
+                        "required": true,
+                        "repeatable": true,
+                        "variadic": false
+                      }
+                    },
+                    {
+                      "names": [
+                        "--key-id"
+                      ],
+                      "canonical_name": "--key-id",
+                      "hidden": false,
+                      "global": false,
+                      "summary": "What Apple calls the key: ten letters and digits",
+                      "value": {
+                        "kind": "string",
+                        "required": true,
+                        "repeatable": true,
+                        "variadic": false
+                      }
+                    },
+                    {
+                      "names": [
+                        "--from-env"
+                      ],
+                      "canonical_name": "--from-env",
+                      "hidden": false,
+                      "global": false,
+                      "summary": "Reads the `.p8` file's contents from this environment variable instead of standard input",
+                      "value": {
+                        "kind": "string",
+                        "required": false,
+                        "repeatable": true,
+                        "variadic": false
+                      }
+                    }
+                  ]
+                },
+                {
+                  "path": [
+                    "cloud",
+                    "notifications",
+                    "apple-key",
+                    "remove"
+                  ],
+                  "hidden": false,
+                  "max_bump": "major",
+                  "summary": "Removes the key. Environments without one of their own stop pushing to Apple devices, within a minute",
+                  "parser": {
+                    "flags_are_posix_noncompliant": false,
+                    "options_must_precede_arguments": false,
+                    "option_arg_separators": [
+                      " ",
+                      "="
+                    ]
+                  }
+                }
+              ]
             }
           ]
         },
@@ -14069,7 +14174,7 @@
               "canonical_name": "--binary",
               "hidden": false,
               "global": false,
-              "summary": "Compiled executable for the selected target",
+              "summary": "Compiled executable, or a self-terminating Android test APK",
               "value": {
                 "kind": "string",
                 "required": true,
@@ -14105,7 +14210,7 @@
               "canonical_name": "--device",
               "hidden": false,
               "global": false,
-              "summary": "iOS simulator UDID or Android adb serial (required for mobile)",
+              "summary": "iOS simulator UDID or Android adb serial. Omit for an apksim test APK",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -14121,6 +14226,21 @@
               "hidden": false,
               "global": false,
               "summary": "Boot this installed Android AVD on the port in --device emulator-PORT",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--android-runtime"
+              ],
+              "canonical_name": "--android-runtime",
+              "hidden": false,
+              "global": false,
+              "summary": "Select apksim or the Android Emulator for a local Android launch",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -21525,7 +21645,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Boots a simulator or AVD and waits for it to finish",
+          "summary": "Boots Android, a named AVD, or an iOS simulator",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -21535,6 +21655,21 @@
             ]
           },
           "options": [
+            {
+              "names": [
+                "--android-runtime"
+              ],
+              "canonical_name": "--android-runtime",
+              "hidden": false,
+              "global": false,
+              "summary": "Select apksim or the Android Emulator for a local Android launch",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
             {
               "names": [
                 "--headful"
@@ -21593,10 +21728,10 @@
             {
               "name": "id",
               "hidden": false,
-              "summary": "The simulator UDID or AVD name, as `device list` prints it",
+              "summary": "Omit for local Android, or name a simulator UDID or AVD from `device list`",
               "value": {
                 "kind": "string",
-                "required": true,
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
@@ -23911,6 +24046,140 @@
               "hidden": false,
               "global": false,
               "summary": "After an interrupted upload, wait for Apple even if no record is visible yet",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--credentials"
+              ],
+              "canonical_name": "--credentials",
+              "hidden": false,
+              "global": false,
+              "summary": "Existing publish credentials file, as an alternative to the environment",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "publish",
+            "apple-push"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "List, or with `--apply` make, the changes at Apple that let an iPhone app receive pushes",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--bundle-id"
+              ],
+              "canonical_name": "--bundle-id",
+              "hidden": false,
+              "global": false,
+              "summary": "The app's bundle ID. Defaults to `native.package_id`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--profile-type"
+              ],
+              "canonical_name": "--profile-type",
+              "hidden": false,
+              "global": false,
+              "summary": "The kind of provisioning profile to replace",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "app-store",
+                  "ad-hoc",
+                  "development"
+                ],
+                "default": "app-store"
+              }
+            },
+            {
+              "names": [
+                "--profile"
+              ],
+              "canonical_name": "--profile",
+              "hidden": false,
+              "global": false,
+              "summary": "The name or UUID of the profile to replace, when the bundle ID has more than one of this kind",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--new-profile-name"
+              ],
+              "canonical_name": "--new-profile-name",
+              "hidden": false,
+              "global": false,
+              "summary": "What to call the new profile. Defaults to the old one's name followed by ` (push)`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--out"
+              ],
+              "canonical_name": "--out",
+              "hidden": false,
+              "global": false,
+              "summary": "Where to write the new profile's `.mobileprovision` file, outside the repository. A file that is there already is never overwritten",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--apply"
+              ],
+              "canonical_name": "--apply",
+              "hidden": false,
+              "global": false,
+              "summary": "Make the changes at Apple. Without it they are only listed",
               "value": {
                 "kind": "flag",
                 "required": false,
@@ -26347,6 +26616,21 @@
               "true",
               "false"
             ]
+          }
+        },
+        {
+          "names": [
+            "--android-runtime"
+          ],
+          "canonical_name": "--android-runtime",
+          "hidden": false,
+          "global": false,
+          "summary": "Select apksim or the Android Emulator for a local Android launch",
+          "value": {
+            "kind": "string",
+            "required": false,
+            "repeatable": true,
+            "variadic": false
           }
         },
         {

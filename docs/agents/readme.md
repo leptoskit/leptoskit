@@ -78,6 +78,7 @@ Notes for people and coding agents working on leptoskit itself. The public site 
 | [cloud-design.md](cloud-design.md)                                 | Design direction for the LeptosKit Cloud console across web and mobile.                                                 |
 | [cloud-platform.md](cloud-platform.md)                             | Generated k3s infrastructure, add-ons, secret references, node growth, and recovery checks.                             |
 | [cloud-release-secrets.md](cloud-release-secrets.md)               | Dedicated 1Password vault and release credential resolution.                                                            |
+| [cloud-apple-push-key.md](cloud-apple-push-key.md)                 | How the owner's Apple push key reaches LeptosKit Cloud.                                                                 |
 | [cloud-release-rollouts.md](cloud-release-rollouts.md)             | Kubernetes release rollout adapter, RBAC manifests, migration Job cloning, and preflight checks.                        |
 | [cloud-hosted-auth.md](cloud-hosted-auth.md)                       | Hosted authentication setup for LeptosKit Cloud apps.                                                                   |
 | [cloud-notifications.md](cloud-notifications.md)                   | Managed notification service integration in LeptosKit Cloud.                                                            |

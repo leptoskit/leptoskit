@@ -16,6 +16,7 @@ use super::Point;
 use super::Target;
 use super::TargetKind;
 use super::android;
+use super::apksim;
 use super::remote;
 use super::remote::Remote;
 use super::snapshot;
@@ -113,6 +114,10 @@ pub fn shutdown(target: &Target, remote: Option<&Remote>, timeout: Duration) -> 
 					remote.name
 				)));
 			}
+			if let Some(instance) = apksim::instance(remote, id, timeout)? {
+				return apksim::shutdown(id, &instance, timeout);
+			}
+
 			let mut command = tools::adb_command(remote, id, &["emu", "kill"])?;
 			tools::run_checked(remote, "adb", &mut command, timeout)?;
 			Ok(())
@@ -128,6 +133,18 @@ pub fn shutdown(target: &Target, remote: Option<&Remote>, timeout: Duration) -> 
 	}
 }
 
+fn first_avd(remote: Option<&Remote>, timeout: Duration) -> Result<String, Error> {
+	tools::avd_list_on(remote, timeout)
+		.unwrap_or_default()
+		.lines()
+		.map(str::trim)
+		.find(|name| !name.is_empty() && !name.starts_with("INFO"))
+		.map(str::to_owned)
+		.ok_or_else(|| {
+			Error::Configuration("no Android AVD installed, create one in Android Studio".into())
+		})
+}
+
 /// Starts an emulator detached — it outlives this run — and waits for it to
 /// finish booting.
 pub fn start_emulator(
@@ -135,9 +152,19 @@ pub fn start_emulator(
 	remote: Option<&Remote>,
 	avd: &str,
 	port: Option<u16>,
+	runtime: Option<apksim::Runtime>,
 	timeout: Duration,
-) -> Result<(), Error> {
+) -> Result<String, Error> {
 	only(target, TargetKind::Android, "starting an emulator")?;
+	let need = if remote.is_some() {
+		Some(apksim::Requirement::Remote)
+	} else {
+		(!avd.is_empty()).then_some(apksim::Requirement::Avd)
+	};
+
+	if apksim::select(runtime, need)? == apksim::Runtime::Apksim {
+		return apksim::boot(port, target.headless, timeout);
+	}
 
 	if let Some(remote) = remote
 		&& remote.is_adb_server()
@@ -148,8 +175,46 @@ pub fn start_emulator(
 			remote.name
 		)));
 	}
-	let serials = tools::android_list_on(remote, timeout)
-		.unwrap_or_default()
+
+	let installed;
+	let avd = if avd.is_empty() {
+		installed = first_avd(remote, timeout)?;
+		installed.as_str()
+	} else {
+		avd
+	};
+
+	let (port, serial) = emulator_address(remote, avd, port, timeout)?;
+	let mut command = emulator_command(remote, avd, port, target.headless)?;
+
+	if let Some(remote) = remote {
+		tools::run_checked(Some(remote), "emulator", &mut command, timeout)?;
+		wait_for_remote_emulator(remote, &serial, timeout)?;
+	} else {
+		let mut child = tools::spawn_detached_child(&mut command)?;
+
+		// `adb wait-for-device` blocks for the whole deadline even when the
+		// emulator process has already exited, which is how a locked AVD turns
+		// into a five-minute hang.
+		wait_for_emulator(&serial, &mut child, timeout)?;
+	}
+
+	let boot = "until [ \"$(getprop sys.boot_completed)\" = 1 ]; do sleep 1; done";
+	let wait_cmd = format!("timeout {} sh -c '{boot}'", timeout.as_secs());
+	let mut completed = tools::adb_command(remote, &serial, &["shell", &wait_cmd])?;
+	tools::run_checked(remote, "adb", &mut completed, timeout)?;
+	Ok(serial)
+}
+
+// Check both the port and the AVD before starting another emulator.
+fn emulator_address(
+	remote: Option<&Remote>,
+	avd: &str,
+	port: Option<u16>,
+	timeout: Duration,
+) -> Result<(u16, String), Error> {
+	let listing = tools::android_list_on(remote, timeout).unwrap_or_default();
+	let serials = listing
 		.lines()
 		.filter_map(|line| line.split_whitespace().next().map(str::to_owned))
 		.collect::<Vec<_>>();
@@ -182,7 +247,11 @@ pub fn start_emulator(
 		)));
 	}
 
-	for existing in serials.iter().filter(|item| item.starts_with("emulator-")) {
+	for existing in super::inventory::parse_android(&listing)
+		.iter()
+		.filter(|device| device.kind == super::inventory::DeviceKind::AndroidEmulator)
+		.map(|device| &device.id)
+	{
 		if emulator_avd_name(remote, existing).as_deref() == Some(avd) {
 			return Err(Error::Configuration(format!(
 				"{avd} is already running as {existing}"
@@ -190,25 +259,7 @@ pub fn start_emulator(
 		}
 	}
 
-	let mut command = emulator_command(remote, avd, port, target.headless)?;
-
-	if let Some(remote) = remote {
-		tools::run_checked(Some(remote), "emulator", &mut command, timeout)?;
-		wait_for_remote_emulator(remote, &serial, timeout)?;
-	} else {
-		let mut child = tools::spawn_detached_child(&mut command)?;
-
-		// `adb wait-for-device` blocks for the whole deadline even when the
-		// emulator process has already exited, which is how a locked AVD turns
-		// into a five-minute hang.
-		wait_for_emulator(&serial, &mut child, timeout)?;
-	}
-
-	let boot = "until [ \"$(getprop sys.boot_completed)\" = 1 ]; do sleep 1; done";
-	let wait_cmd = format!("timeout {} sh -c '{boot}'", timeout.as_secs());
-	let mut completed = tools::adb_command(remote, &serial, &["shell", &wait_cmd])?;
-	tools::run_checked(remote, "adb", &mut completed, timeout)?;
-	Ok(())
+	Ok((port, serial))
 }
 
 /// Flags for a headless Android emulator. On a local Apple Silicon Mac,
@@ -483,9 +534,14 @@ pub fn start_app(
 				));
 			}
 
+			if let Some(instance) = apksim::instance(remote, id, timeout)? {
+				return start_apksim_app(id, &instance, identifier, arguments, timeout);
+			}
+
 			let component = launcher_activity(remote, id, identifier, timeout)?;
 			let mut command = start_app_android_command(remote, id, &component, arguments)?;
 			let launched = tools::run_checked(remote, "adb", &mut command, timeout)?.stdout;
+
 			// `am start -W` can return while the launcher is still focused.
 			// A gesture injected in that gap never reaches the app.
 			wait_until_focused(
@@ -500,6 +556,31 @@ pub fn start_app(
 			"start_app needs a mobile target, not {kind:?}"
 		))),
 	}
+}
+
+// The local apksim adb transport always reports an idle window. Ask the instance for focus.
+fn start_apksim_app(
+	serial: &str,
+	instance: &str,
+	identifier: &str,
+	arguments: &[String],
+	timeout: Duration,
+) -> Result<String, Error> {
+	let component = apksim::activity(instance, identifier, timeout)?;
+	let mut command = start_app_android_command(None, serial, &component, arguments)?;
+	let package = package_of(identifier);
+
+	let restart = arguments.iter().any(|arg| arg == "-S");
+	apksim::stop_running(instance, (!restart).then_some(package), timeout)?;
+	let launched = tools::run_checked(None, "adb", &mut command, timeout)?.stdout;
+	let name = if instance == "default" {
+		package
+	} else {
+		instance
+	};
+
+	apksim::wait_for_focus(name, package, timeout)?;
+	Ok(launched)
 }
 
 /// Builds the Android `adb shell am start -n <component> <arguments...>`
@@ -586,6 +667,10 @@ pub fn stop_app(
 			Ok(())
 		}
 		TargetKind::Android => {
+			if let Some(instance) = apksim::instance(remote, id, timeout)? {
+				return apksim::stop(&instance, package_of(identifier), timeout);
+			}
+
 			let mut command = stop_app_android_command(remote, id, identifier)?;
 			tools::run_checked(remote, "adb", &mut command, timeout)?;
 			Ok(())
@@ -607,6 +692,10 @@ pub fn screenshot(
 	match target.kind {
 		TargetKind::IosSimulator => simctl_screenshot(remote, id, timeout),
 		TargetKind::Android => {
+			if let Some(instance) = apksim::instance(remote, id, timeout)? {
+				return apksim::screenshot(&instance, timeout);
+			}
+
 			let mut command = tools::adb_command(remote, id, &["exec-out", "screencap", "-p"])?;
 			Ok(tools::run_checked(remote, "adb", &mut command, timeout)?.raw)
 		}
@@ -741,6 +830,11 @@ pub fn tap_point(
 	require_on_display(remote, serial, &[(x, y)], timeout)?;
 	let xs = x.to_string();
 	let ys = y.to_string();
+
+	if let Some(instance) = apksim::instance(remote, serial, timeout)? {
+		return apksim::input(&instance, &["tap", &xs, &ys], timeout);
+	}
+
 	let mut command = tools::adb_shell_command(remote, serial, &["input", "tap", &xs, &ys])?;
 	tools::run_checked(remote, "adb", &mut command, timeout)?;
 	Ok(())
@@ -756,6 +850,13 @@ pub(super) fn double_tap_point(
 	only(target, TargetKind::Android, "coordinate taps")?;
 	let serial = device_id(target)?;
 	require_on_display(remote, serial, &[(at.x, at.y)], timeout)?;
+
+	if apksim::instance(remote, serial, timeout)?.is_some() {
+		return Err(apksim::unsupported(
+			"separate CLI taps cannot guarantee double-tap timing",
+		));
+	}
+
 	let plan = super::gestures::android_double_tap(serial, at)?;
 	run_plan(remote, &plan, timeout).map(|_| ())
 }
@@ -782,6 +883,15 @@ pub fn swipe(
 	let sy = start.y.to_string();
 	let ex = end.x.to_string();
 	let ey = end.y.to_string();
+
+	if let Some(instance) = apksim::instance(remote, serial, timeout)? {
+		return apksim::input(
+			&instance,
+			&["swipe", &sx, &sy, &ex, &ey, &duration],
+			timeout,
+		);
+	}
+
 	let mut command = tools::adb_shell_command(
 		remote,
 		serial,
@@ -817,6 +927,15 @@ pub fn key(
 	timeout: Duration,
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "key events")?;
+
+	if let Some(instance) = apksim::instance(remote, device_id(target)?, timeout)? {
+		return apksim::input(
+			&instance,
+			&["key", key.trim_start_matches("KEYCODE_")],
+			timeout,
+		);
+	}
+
 	let mut command = key_command(remote, device_id(target)?, key)?;
 	tools::run_checked(remote, "adb", &mut command, timeout)?;
 	Ok(())
@@ -831,6 +950,25 @@ pub(super) fn press(
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "key presses")?;
 	let words: Vec<&str> = words.iter().map(String::as_str).collect();
+
+	if let Some(instance) = apksim::instance(remote, device_id(target)?, timeout)? {
+		if let ["input", "text", text] = words.as_slice() {
+			return apksim::input(&instance, &["text", text], timeout);
+		}
+
+		let spec = words[2..]
+			.iter()
+			.map(|word| {
+				word.strip_suffix("_LEFT")
+					.filter(|name| matches!(*name, "CTRL" | "ALT" | "SHIFT" | "META"))
+					.unwrap_or(word)
+			})
+			.collect::<Vec<_>>()
+			.join("+");
+
+		return apksim::input(&instance, &["key", &spec], timeout);
+	}
+
 	let mut command = tools::adb_shell_command(remote, device_id(target)?, &words)?;
 	tools::run_checked(remote, "adb", &mut command, timeout)?;
 	Ok(())
@@ -845,6 +983,11 @@ pub(super) fn rotate(
 ) -> Result<(), Error> {
 	only(target, TargetKind::Android, "rotation")?;
 	let serial = device_id(target)?;
+
+	if let Some(instance) = apksim::instance(remote, serial, timeout)? {
+		return apksim::rotate(&instance, orientation, timeout);
+	}
+
 	let turn = match orientation {
 		Orientation::Portrait => "0",
 		Orientation::Landscape => "1",
@@ -912,12 +1055,23 @@ pub fn android_screen(
 	only(target, TargetKind::Android, "the Android screen reader")?;
 	let serial = device_id(target)?;
 
-	match android::tree(remote, serial, timeout) {
-		Ok(tree) => return Ok(tree),
-		Err(error @ Error::Timeout(_)) => return Err(error),
-		Err(_) => {}
+	if let Some(instance) = apksim::instance(remote, serial, timeout)? {
+		return apksim::screen(&instance, timeout);
 	}
 
+	match android::tree(remote, serial, timeout) {
+		Ok(tree) => Ok(tree),
+		Err(error @ Error::Timeout(_)) => Err(error),
+		Err(_) => uiautomator_screen(remote, serial, timeout),
+	}
+}
+
+/// Retry once because a busy screen can interrupt a uiautomator dump.
+fn uiautomator_screen(
+	remote: Option<&Remote>,
+	serial: &str,
+	timeout: Duration,
+) -> Result<String, Error> {
 	for attempt in 0..2 {
 		let mut command = snapshot_dump_command(remote, serial)?;
 		let output = tools::run(&mut command, timeout)?;
@@ -1062,6 +1216,10 @@ pub fn input_text(
 	only(target, TargetKind::Android, "device text input")?;
 	let serial = device_id(target)?;
 
+	if let Some(instance) = apksim::instance(remote, serial, timeout)? {
+		return apksim::input(&instance, &["text", text], timeout);
+	}
+
 	if !text.is_ascii() {
 		return android::enter(remote, serial, text, false, timeout);
 	}
@@ -1080,7 +1238,7 @@ pub fn replace_text(
 	text: &str,
 	timeout: Duration,
 ) -> Result<(), Error> {
-	if !text.is_ascii() {
+	if !text.is_ascii() && apksim::instance(remote, device_id(target)?, timeout)?.is_none() {
 		return android::enter(remote, device_id(target)?, text, true, timeout);
 	}
 
@@ -1213,6 +1371,11 @@ pub fn set_appearance(
 	mode: Appearance,
 	timeout: Duration,
 ) -> Result<(), Error> {
+	if target.kind == TargetKind::Android
+		&& let Some(instance) = apksim::instance(remote, device_id(target)?, timeout)?
+	{
+		return apksim::appearance(&instance, mode, timeout);
+	}
 	let (tool_name, mut command) = set_appearance_command(target, remote, mode)?;
 	tools::run_checked(remote, tool_name, &mut command, timeout)?;
 	Ok(())
@@ -1253,6 +1416,11 @@ pub fn clear_app_data(
 	timeout: Duration,
 ) -> Result<String, Error> {
 	let (tool_name, mut command) = clear_app_data_command(target, remote, identifier)?;
+
+	if let Some(instance) = apksim::instance(remote, device_id(target)?, timeout)? {
+		apksim::stop(&instance, identifier, timeout)?;
+	}
+
 	Ok(tools::run_checked(remote, tool_name, &mut command, timeout)?.stdout)
 }
 
@@ -1344,11 +1512,13 @@ pub fn install_app(
 				}
 			}
 
-			run_plan(
-				remote,
-				&super::gestures::install_plan(kind, device, path)?,
-				timeout,
-			)
+			let plan = super::gestures::install_plan(kind, device, path)?;
+			if kind == TargetKind::Android
+				&& let Some(instance) = apksim::instance(remote, device, timeout)?
+			{
+				apksim::stop_running(&instance, None, timeout)?;
+			}
+			run_plan(remote, &plan, timeout)
 		}
 	}
 }
@@ -1699,6 +1869,11 @@ pub fn inject_tap(
 	let plan = match target.kind {
 		TargetKind::Android => {
 			let serial = device_id(target)?;
+
+			if apksim::instance(remote, serial, timeout)?.is_some() {
+				return tap_point(target, remote, x, y, timeout);
+			}
+
 			require_on_display(remote, serial, &[(x, y)], timeout)?;
 			super::gestures::android_tap(serial, x, y)?
 		}
@@ -1733,6 +1908,22 @@ pub fn inject_long_press(
 		TargetKind::Android => {
 			let serial = device_id(target)?;
 			require_on_display(remote, serial, &[(x, y)], timeout)?;
+
+			if let Some(instance) = apksim::instance(remote, serial, timeout)? {
+				return apksim::input(
+					&instance,
+					&[
+						"swipe",
+						&x.to_string(),
+						&y.to_string(),
+						&x.to_string(),
+						&y.to_string(),
+						&duration_ms.to_string(),
+					],
+					timeout,
+				);
+			}
+
 			super::gestures::android_long_press(serial, x, y, duration_ms)?
 		}
 		TargetKind::Linux => {
@@ -1765,13 +1956,19 @@ pub fn inject_pan(
 	let plan = match target.kind {
 		TargetKind::Android => {
 			let serial = device_id(target)?;
+			let plan = super::gestures::android_pan(serial, start, end, duration_ms)?;
+
+			if apksim::instance(remote, serial, timeout)?.is_some() {
+				return swipe(target, remote, start, end, Some(duration_ms), timeout);
+			}
+
 			require_on_display(
 				remote,
 				serial,
 				&[(start.x, start.y), (end.x, end.y)],
 				timeout,
 			)?;
-			super::gestures::android_pan(serial, start, end, duration_ms)?
+			plan
 		}
 		TargetKind::Linux => {
 			reject_remote_xdotool(remote, "inject_pan")?;
@@ -1805,6 +2002,13 @@ pub(super) fn drag(
 		&[(start.x, start.y), (end.x, end.y)],
 		timeout,
 	)?;
+
+	if apksim::instance(remote, serial, timeout)?.is_some() {
+		return Err(apksim::unsupported(
+			"a timed hold followed by a drag needs continuous touch input",
+		));
+	}
+
 	let plan = super::gestures::android_drag(serial, start, end, hold_ms, duration_ms)?;
 
 	run_plan(remote, &plan, timeout).map(|_| ())
@@ -1889,6 +2093,10 @@ fn display_size(
 	serial: &str,
 	timeout: Duration,
 ) -> Result<(i64, i64), Error> {
+	if let Some(instance) = apksim::instance(remote, serial, timeout)? {
+		return apksim::display(&instance, timeout);
+	}
+
 	let mut command = tools::adb_shell_command(remote, serial, &["wm", "size"])?;
 	let output = tools::run_checked(remote, "adb", &mut command, timeout)?;
 	parse_display_size(&output.stdout).ok_or_else(|| {
@@ -1897,6 +2105,40 @@ fn display_size(
 			output.stdout.trim()
 		))
 	})
+}
+
+/// apksim takes radii, so check both contact points at the widest span.
+fn apksim_pinch(
+	instance: &str,
+	(width, height): (i64, i64),
+	Point { x, y }: Point,
+	start_span: i64,
+	end_span: i64,
+	duration_ms: u64,
+	timeout: Duration,
+) -> Result<(), Error> {
+	if start_span < 2 || end_span < 2 || duration_ms == 0 {
+		return Err(Error::Configuration(
+			"a pinch needs positive duration and spans of at least 2".into(),
+		));
+	}
+
+	let radius = start_span.max(end_span) / 2;
+	point_on_display(x.saturating_sub(radius), y, width, height)?;
+	point_on_display(x.saturating_add(radius), y, width, height)?;
+
+	apksim::input(
+		instance,
+		&[
+			"pinch",
+			&x.to_string(),
+			&y.to_string(),
+			&(start_span / 2).to_string(),
+			&(end_span / 2).to_string(),
+			&duration_ms.to_string(),
+		],
+		timeout,
+	)
 }
 
 /// Pinches with `uinput` on Android. Linux's pointer tool has one pointer.
@@ -1920,6 +2162,19 @@ pub fn inject_pinch(
 		TargetKind::Android => {
 			let serial = device_id(target)?;
 			let (width, height) = display_size(remote, serial, timeout)?;
+
+			if let Some(instance) = apksim::instance(remote, serial, timeout)? {
+				return apksim_pinch(
+					&instance,
+					(width, height),
+					Point { x, y },
+					start_span,
+					end_span,
+					duration_ms,
+					timeout,
+				);
+			}
+
 			super::gestures::android_pinch(
 				serial,
 				(width, height),

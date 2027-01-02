@@ -470,6 +470,19 @@ impl Client {
 		self.call_hiding("set_secret", args, &[&value])
 	}
 
+	/// Calls `set_apple_push_key`, hiding the key in what a refusal says as
+	/// well as the credential.
+	///
+	/// # Errors
+	/// Network, authentication, or a typed [`Rejected`] control-plane error.
+	pub fn set_apple_push_key(
+		&self,
+		args: &notifications::SetApplePushKey,
+	) -> Result<notifications::ApplePushKeySummary> {
+		let key = Secret::new(args.key.expose().to_owned());
+		self.call_hiding("set_apple_push_key", args, &[&key])
+	}
+
 	/// Calls `redeem_cloud_invite`, hiding the invite code in what a refusal
 	/// says as well as the credential.
 	///
@@ -592,6 +605,8 @@ operations! {
 	restore_backup: databases::RestoreBackup => databases::RestoreSummary,
 	notifications: notifications::Notifications => Option<notifications::NotificationsSummary>,
 	test_notification: notifications::TestNotification => notifications::TestedNotification,
+	apple_push_key: notifications::ApplePushKey => Option<notifications::ApplePushKeySummary>,
+	remove_apple_push_key: notifications::RemoveApplePushKey => bool,
 	publish: publishing::Publish => publishing::PublicationSummary,
 	publication: publishing::Publication => publishing::PublicationSummary,
 	publications: publishing::Publications => Vec<publishing::PublicationSummary>,

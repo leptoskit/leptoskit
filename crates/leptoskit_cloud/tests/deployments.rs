@@ -737,6 +737,18 @@ async fn a_test_says_which_step_failed() {
 }
 
 #[tokio::test]
+async fn an_organizations_apple_key_pushes_to_its_own_apps_only() {
+	notifications::an_organizations_apple_key_pushes_to_its_own_apps_only(&support::app().await)
+		.await;
+}
+
+#[tokio::test]
+async fn an_app_with_an_apple_key_or_team_of_its_own_gets_no_other() {
+	notifications::an_app_with_an_apple_key_or_team_of_its_own_gets_no_other(&support::app().await)
+		.await;
+}
+
+#[tokio::test]
 async fn a_hub_serves_only_its_own_cluster() {
 	notifications::a_hub_serves_only_its_own_cluster(&support::app().await).await;
 }

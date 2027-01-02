@@ -31,7 +31,7 @@ Commands:
   rollback       Returns an environment to an earlier deployment that was live, reusing its image
   cancel         Stops a deployment that is queued or building, before it changes what the environment runs
   db             Manages an environment's database and its backups
-  notifications  Shows an environment's hosted notifications: whether the cluster's shared service serves them, which push providers are set up, and the project's pushes this month. `test` sends one to your own devices
+  notifications  Shows an environment's hosted notifications: whether the cluster's shared service serves them, which push providers are set up, and the project's pushes this month. `test` sends one to your own devices, and `apple-key` keeps the Apple push key your projects share
   publish        Builds the project on a build worker and uploads it to stores, as `lk publish` does, with the environment's secrets as credentials
   publications   Shows an environment's publishes and what they printed
   usage          Shows what the organization used in a month, and its cost
