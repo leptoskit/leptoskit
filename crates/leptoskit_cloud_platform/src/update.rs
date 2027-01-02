@@ -19,7 +19,9 @@
 //! What it says ends up in a public log, so it names objects and never prints
 //! what is in them.
 
+use std::borrow::Borrow;
 use std::collections::BTreeSet;
+use std::net::IpAddr;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -31,6 +33,8 @@ use crate::PlatformError;
 use crate::addons::updates::UPDATES_NAMESPACE;
 use crate::addons::workloads::CONTROL_NAMESPACE;
 use crate::addons::workloads::NOTIFICATIONS_NAMESPACE;
+use crate::addons::workloads::REPLACED_POLICY;
+use crate::addons::workloads::WORKER_EGRESS_POLICY;
 use crate::config::Cluster;
 use crate::config::PlatformConfig;
 use crate::config::ReleaseImages;
@@ -40,6 +44,7 @@ use crate::nodes::Setup;
 use crate::nodes::with_own_ids;
 use crate::up::APPLY_PHASES;
 use crate::up::CommandRunner;
+use crate::up::POLICY_PHASE;
 
 mod permissions;
 
@@ -290,8 +295,9 @@ pub fn run(
 		.split_once('/')
 		.and_then(|(region, name)| config.regions.get(region)?.clusters.get(name))
 		.ok_or_else(|| PlatformError::Invalid(format!("{cluster_key} isn't a declared cluster")))?;
-	let documents = session.documents(config, cluster_key, release)?;
+	let mut documents = session.documents(config, cluster_key, release)?;
 
+	session.let_worker_reach_kubernetes(&mut documents)?;
 	session.operator_secrets_exist(&documents)?;
 	let changes = session.try_everything(&documents)?;
 	let nodes = session.nodes_to_set_up(config, cluster)?;
@@ -303,6 +309,10 @@ pub fn run(
 	if release.check {
 		for change in &changes {
 			(session.say)(&format!("{change} would change"));
+		}
+
+		if session.has_replaced_policy(&documents)? {
+			(session.say)(&format!("networkpolicy/{REPLACED_POLICY} would be removed"));
 		}
 
 		let lacks = session.worker_lacks(&documents)?;
@@ -462,6 +472,75 @@ impl Session<'_> {
 		}
 
 		Ok(documents)
+	}
+
+	/// Adds the addresses Kubernetes answers on here to what the cluster worker
+	/// may reach. They should be the declared servers', but a server that was
+	/// set up by hand can answer on another, and the worker would lose its
+	/// cluster the moment the rule is applied.
+	fn let_worker_reach_kubernetes(
+		&mut self,
+		documents: &mut [Document],
+	) -> Result<(), PlatformError> {
+		let Some(policy) = documents.iter_mut().find(|document| {
+			document.kind() == "NetworkPolicy" && document.name() == WORKER_EGRESS_POLICY
+		}) else {
+			return Ok(());
+		};
+		let Some(live) = self.get("default", "endpointslice", "kubernetes")? else {
+			return Ok(());
+		};
+		let Some(egress) = policy.value["spec"]["egress"].as_array_mut() else {
+			return Ok(());
+		};
+		let addresses = live["endpoints"]
+			.as_array()
+			.into_iter()
+			.flatten()
+			.filter_map(|endpoint| endpoint["addresses"].as_array())
+			.flatten()
+			.filter_map(|address| address.as_str()?.parse::<IpAddr>().ok());
+
+		for address in addresses {
+			let cidr = format!("{address}/{}", if address.is_ipv4() { 32 } else { 128 });
+			let to = json!({"ipBlock": {"cidr": cidr}});
+
+			for port in live["ports"].as_array().into_iter().flatten() {
+				let port = json!({"protocol": "TCP", "port": port["port"]});
+				let allowed = egress.iter().any(|rule| {
+					let has = |list: &str, entry: &Value| {
+						rule[list]
+							.as_array()
+							.is_some_and(|list| list.contains(entry))
+					};
+					has("to", &to) && has("ports", &port)
+				});
+
+				if !allowed {
+					egress.push(json!({"to": [to], "ports": [port]}));
+				}
+			}
+		}
+
+		std::fs::write(&policy.file, serde_json::to_vec(&policy.value)?)?;
+		Ok(())
+	}
+
+	/// Whether the rule that let every platform namespace into the control
+	/// plane's is still there, and these settings have the ones it made way
+	/// for. Rules add up, so those hold nothing back until it is gone.
+	fn has_replaced_policy(
+		&mut self,
+		documents: &[impl Borrow<Document>],
+	) -> Result<bool, PlatformError> {
+		let is_replaced = documents.iter().map(Borrow::borrow).any(|document| {
+			document.kind() == "NetworkPolicy" && document.namespace() == CONTROL_NAMESPACE
+		});
+
+		Ok(is_replaced
+			&& self
+				.get(CONTROL_NAMESPACE, "networkpolicy", REPLACED_POLICY)?
+				.is_some())
 	}
 
 	/// Tries every document on the cluster without changing it, and answers
@@ -822,6 +901,19 @@ impl Session<'_> {
 			} else if let Some(changed) = self.apply(&document.file, false)? {
 				(self.say)(&format!("changed {changed}"));
 			}
+		}
+
+		// What replaces it is there now.
+		if phase == POLICY_PHASE && self.has_replaced_policy(&documents)? {
+			self.kubectl(&[
+				"-n",
+				CONTROL_NAMESPACE,
+				"delete",
+				"networkpolicy",
+				REPLACED_POLICY,
+				"--ignore-not-found",
+			])?;
+			(self.say)(&format!("removed networkpolicy/{REPLACED_POLICY}"));
 		}
 
 		// Those two wait for what they roll out as they go.

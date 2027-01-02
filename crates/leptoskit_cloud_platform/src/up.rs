@@ -26,6 +26,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use crate::PlatformError;
+use crate::addons::workloads::CONTROL_NAMESPACE;
+use crate::addons::workloads::REPLACED_POLICY;
 use crate::config::Cluster;
 use crate::config::PlatformConfig;
 use crate::config::Pool;
@@ -135,13 +137,16 @@ impl CommandRunner for DryRunRunner {
 	}
 }
 
+/// The phase that applies the rules between namespaces.
+pub(crate) const POLICY_PHASE: &str = "10-policies";
+
 /// Strict phase ordering for `kubectl apply` and intervening readiness gates.
 pub(crate) const APPLY_PHASES: &[&str] = &[
 	"00-namespaces",
 	"01-secrets",
 	"10-runtime",
 	"10-worker-rbac",
-	"10-policies",
+	POLICY_PHASE,
 	"20-charts",
 	"21-http",
 	"30-certificates",
@@ -356,6 +361,28 @@ pub fn execute(
 								"-f".into(),
 								file.to_string_lossy().into_owned(),
 							],
+						)?;
+					}
+
+					let has_control_plane = config.control_plane.is_some()
+						&& region == &config.default_region
+						&& cluster_name == &config.edge.cluster;
+
+					// What replaces it is there now. Rules add up, so that holds
+					// nothing back until this one is gone.
+					if phase == POLICY_PHASE && has_control_plane {
+						kubectl(
+							runner,
+							options.kubeconfig.as_deref(),
+							&[
+								"-n",
+								CONTROL_NAMESPACE,
+								"delete",
+								"networkpolicy",
+								REPLACED_POLICY,
+								"--ignore-not-found",
+							]
+							.map(str::to_owned),
 						)?;
 					}
 

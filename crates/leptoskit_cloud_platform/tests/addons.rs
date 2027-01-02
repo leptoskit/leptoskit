@@ -549,6 +549,8 @@ fn full_stack_emits_control_plane_workers_and_ordered_up_plan() {
 			.position(|line| line.contains(needle))
 			.unwrap()
 	};
+	let old_rule_goes = pos("delete networkpolicy platform-ingress");
+	assert!(pos("10-policies-") < old_rule_goes && old_rule_goes < pos("20-charts-"));
 	assert!(pos("50-control-plane-") < pos("job/control-migrate"));
 	assert!(pos("job/control-migrate") < pos("deployment/control"));
 
