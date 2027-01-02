@@ -1896,16 +1896,18 @@ enum Timing {
 }
 
 /// Whether a frame is for a picture to read back, which must be complete.
+#[cfg_attr(
+	target_arch = "wasm32",
+	expect(dead_code, reason = "the web draws for a screen only")
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Still {
 	/// It is for a screen.
 	No,
 	/// It is the picture, unless frames are mixed over time. Then another one comes
 	/// after it, and nobody sees this one.
-	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "the web has none"))]
 	Unfinished,
 	/// It is the last.
-	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "the web has none"))]
 	Finished,
 }
 
