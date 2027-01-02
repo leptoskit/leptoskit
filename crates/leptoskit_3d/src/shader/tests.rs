@@ -37,7 +37,7 @@ use crate::renderer::GLOBALS_STRIDE;
 use crate::renderer::GlobalsUniform;
 
 /// The shaders that must also run on WebGL2.
-fn webgl2_shaders() -> [(&'static str, String); 6] {
+fn webgl2_shaders() -> [(&'static str, String); 7] {
 	[
 		("cloud_map.wgsl", super::cloud_map_source()),
 		(
@@ -66,6 +66,7 @@ fn webgl2_shaders() -> [(&'static str, String); 6] {
 			"adapting.wgsl",
 			include_str!("../renderer/adapting.wgsl").to_owned(),
 		),
+		("marks_compat.wgsl", super::marks_compat_source()),
 	]
 }
 
@@ -467,10 +468,14 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 	let motion = super::motion_source();
 	let depth_first = super::depth_first_source();
 	let contact_search = super::contact_search_source();
-	let shaders: [(&str, &str); 21] = [
+	let marks_modern = super::marks_modern_source();
+	let marks_msaa = super::marks_msaa_source();
+	let shaders: [(&str, &str); 23] = [
 		("motion.wgsl", &motion),
 		("depth_first.wgsl", &depth_first),
 		("contact_search.wgsl", &contact_search),
+		("marks_modern.wgsl", &marks_modern),
+		("marks_msaa.wgsl", &marks_msaa),
 		("over_time.wgsl", include_str!("../over_time.wgsl")),
 		("water.wgsl", &water),
 		(
