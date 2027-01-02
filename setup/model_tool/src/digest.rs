@@ -19,7 +19,11 @@ pub fn is_hex(text: &str, chars: usize) -> bool {
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
-	raw(bytes).iter().fold(String::new(), |mut text, byte| {
+	text(&raw(bytes))
+}
+
+pub fn text(digest: &[u8; BYTES]) -> String {
+	digest.iter().fold(String::new(), |mut text, byte| {
 		let _ = write!(text, "{byte:02x}");
 		text
 	})

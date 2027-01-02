@@ -8,6 +8,7 @@ use crate::{
 	digest,
 	failure::{Code, Failure, Result},
 	pins,
+	seen::Remembered,
 	texture::ENCODER,
 };
 use serde::{Deserialize, Serialize};
@@ -19,7 +20,7 @@ use std::{
 	path::{Path, PathBuf},
 	process::Command,
 	str::FromStr,
-	time::{Duration, SystemTime},
+	time::SystemTime,
 };
 
 /// What a record calls the encoder in this tool.
@@ -30,8 +31,6 @@ const LIBRARY_PATH: &str = "LD_LIBRARY_PATH";
 
 /// Larger than any encoder, and small enough to read whole.
 const MAX_PROGRAM_BYTES: u64 = 256 << 20;
-/// How long a file must have stood unchanged before its times are taken as proof.
-const SETTLE: Duration = Duration::from_secs(2);
 
 /// The encoder of an evaluation, as every texture key and revision record names it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -146,66 +145,6 @@ fn runs(path: &Path) -> bool {
 	path.is_file()
 }
 
-/// Everything the filesystem says that changes when a file's bytes do, short of the
-/// bytes themselves.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Seen {
-	device: u64,
-	inode: u64,
-	bytes: u64,
-	/// Seconds and nanoseconds since 1970, as the file states them.
-	modified: [i64; 2],
-	/// When the file itself last changed. No program can set this one back.
-	changed: [i64; 2],
-}
-
-impl Seen {
-	#[cfg(unix)]
-	#[expect(
-		clippy::unnecessary_wraps,
-		reason = "the other systems have no change time, and so nothing to return"
-	)]
-	fn of(data: &fs::Metadata) -> Option<Self> {
-		use std::os::unix::fs::MetadataExt;
-		Some(Self {
-			device: data.dev(),
-			inode: data.ino(),
-			bytes: data.size(),
-			modified: [data.mtime(), data.mtime_nsec()],
-			changed: [data.ctime(), data.ctime_nsec()],
-		})
-	}
-
-	// Without a change time there is nothing that a rewrite could not put back.
-	#[cfg(not(unix))]
-	fn of(_: &fs::Metadata) -> Option<Self> {
-		None
-	}
-
-	// Times tick coarsely: a file written twice within one tick shows one time. A file
-	// is remembered only once that can no longer be the case.
-	fn settled(&self, now: SystemTime) -> bool {
-		let [seconds, nanoseconds] = self.changed;
-		let (Ok(seconds), Ok(nanoseconds)) = (u64::try_from(seconds), u32::try_from(nanoseconds))
-		else {
-			return false;
-		};
-		let changed = SystemTime::UNIX_EPOCH + Duration::new(seconds, nanoseconds);
-		now.duration_since(changed).is_ok_and(|age| age >= SETTLE)
-	}
-}
-
-/// The digest of a program with what the filesystem said about it then. Taking the
-/// digest costs more than the smallest edit it names, and while the same file reports
-/// the same size and times, its bytes have not changed.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Remembered {
-	seen: Seen,
-	identity: String,
-}
-
 impl Encoder {
 	/// The encoder in this tool. What it writes for the fixtures is its name, so one that
 	/// writes something else is another encoder.
@@ -271,15 +210,12 @@ impl Encoder {
 			.allowed(MAX_PROGRAM_BYTES));
 		}
 
-		let seen = Seen::of(&data);
 		let named = |identity: String| Codec {
 			encoder: ENCODER.to_owned(),
 			identity,
 		};
 
-		if let Some(known) = remembered
-			&& seen.as_ref() == Some(&known.seen)
-		{
+		if let Some(known) = remembered.filter(|known| known.is_of(&data)) {
 			let encoder = Self {
 				codec: named(known.identity.clone()),
 				program: Some(path),
@@ -289,14 +225,7 @@ impl Encoder {
 
 		let bytes = fs::read(&path).map_err(|error| Failure::io("read", &path, &error))?;
 		let identity = format!("sha256:{}", digest::sha256(&bytes));
-		// Only a file that stood still while it was read is the file that was seen.
-		let still = Seen::of(&look()?) == seen;
-		let remembered = seen
-			.filter(|seen| still && seen.settled(now))
-			.map(|seen| Remembered {
-				seen,
-				identity: identity.clone(),
-			});
+		let remembered = Remembered::of([&data, &look()?], now, identity.as_str());
 		let encoder = Self {
 			codec: named(identity),
 			program: Some(path),

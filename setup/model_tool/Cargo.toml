@@ -15,6 +15,7 @@ leptoskit_3d = { workspace = true, features = ["renderer"] }
 libm = "=0.2.16"
 png.workspace = true
 rayon.workspace = true
+rustc-hash.workspace = true
 serde = { workspace = true, features = ["derive"] }
 # Numbers must read the same in every build, so the exact parser is named here and not
 # left to whatever another workspace member happens to switch on.

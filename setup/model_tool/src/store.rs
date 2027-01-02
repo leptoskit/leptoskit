@@ -22,14 +22,13 @@ use crate::{
 	digest,
 	evaluate::{IMAGE, MESH, Revision},
 	failure::{Code, Failure, Result},
+	recipe::TEXTURE_FILE,
 	stamp,
 };
 #[cfg(unix)]
 use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
 use std::{
 	collections::BTreeSet,
 	fmt::Display,
@@ -39,6 +38,11 @@ use std::{
 	ops::Deref,
 	path::{Path, PathBuf},
 	time::SystemTime,
+};
+#[cfg(unix)]
+use std::{
+	fs::Permissions,
+	os::unix::fs::{OpenOptionsExt, PermissionsExt},
 };
 use tempfile::TempDir;
 
@@ -50,16 +54,24 @@ pub const FORMAT: u32 = 2;
 const MARKER: &str = "store.json";
 const HEAD: &str = "head.json";
 const LAST_RUN: &str = "last-run.json";
-const ENCODER: &str = "encoder.json";
+/// Notes that spare a run the digest of a file: of the encoder, and of a recipe's inputs.
+pub const ENCODER: &str = "encoder.json";
+pub const INPUTS: &str = "inputs.json";
 const LOCK: &str = "lock";
 const REVISIONS: &str = "revisions";
 const CACHE: &str = "cache";
 const PICTURES: &str = "pictures";
+/// What a texture was cached as before it was cached as a file. No run reads one any more,
+/// and it goes when the cache is full like any other step result.
+const EARLIER: &str = "texture";
 // What a writer makes under a temporary name: a revision being built, a file being
 // written, and what is being removed.
 const STAGE: &str = "stage-";
 const WRITE: &str = "write-";
 const GONE: &str = "gone-";
+/// What anyone may do with a file that revisions share.
+#[cfg(unix)]
+const READ_ONLY: u32 = 0o444;
 const MARK_CHARS: usize = 32;
 /// A revision is named by the start of a digest, this long.
 pub const REVISION_CHARS: usize = 16;
@@ -157,8 +169,30 @@ fn is_temporary(path: &Path, mark: &str) -> bool {
 // Whether a file in the cache has the name of a step result. Its bytes say if it is one.
 fn names_step_result(path: &Path) -> bool {
 	name(path).split_once('-').is_some_and(|(kind, key)| {
-		[MESH, IMAGE].contains(&kind) && digest::is_hex(key, digest::CHARS)
+		[MESH, IMAGE, EARLIER].contains(&kind) && digest::is_hex(key, digest::CHARS)
 	})
+}
+
+// Where the file of a step result is, for the kind that is published as it is. The entry
+// beside it holds no more than the digest of it.
+fn file_of(entry: &Path) -> Option<PathBuf> {
+	let published = name(entry).split_once('-')?.0 == IMAGE;
+	published.then(|| entry.with_file_name(format!("{}{TEXTURE_FILE}", name(entry))))
+}
+
+// Everything that a step result is made of, if its bytes say that it is one. A file goes
+// before its entry does, so that none is ever there without what proves it.
+fn step_result(entry: &Path) -> Result<Option<Vec<PathBuf>>> {
+	let bytes = read(entry)?;
+	let Some(held) = payload(&bytes) else {
+		return Ok(None);
+	};
+	let file = match file_of(entry) {
+		Some(file) if standing(&file)?.is_some() => file,
+		_ => return Ok(Some(vec![entry.to_owned()])),
+	};
+	let sound = is_file(&file)? && digest::raw(&read(&file)?) == held;
+	Ok(sound.then(|| vec![file, entry.to_owned()]))
 }
 
 // What a cache entry holds, if the digest before it is the digest of it.
@@ -252,6 +286,18 @@ fn foreign(revision: &Path) -> Result<Option<PathBuf>> {
 	}
 
 	Ok(None)
+}
+
+// What to say of something in the cache that is not what its name promises.
+fn damaged_at(path: &Path) -> Failure {
+	Failure::new(
+		Code::InvalidStore,
+		format!("the cached result {} is damaged", path.display()),
+		format!(
+			"move {} out of the store and run again; it is rebuilt",
+			path.display()
+		),
+	)
 }
 
 // Where a picture belongs, as its stamp has it.
@@ -612,15 +658,7 @@ impl Store {
 
 	/// What to say of a cached result that is not what its name promises.
 	pub fn damaged(&self, kind: &str, key: &str) -> Failure {
-		let path = self.entry(kind, key);
-		Failure::new(
-			Code::InvalidStore,
-			format!("the cached result {} is damaged", path.display()),
-			format!(
-				"move {} out of the store and run again; it is rebuilt",
-				path.display()
-			),
-		)
+		damaged_at(&self.entry(kind, key))
 	}
 
 	pub fn last_run(&self) -> Result<Option<Value>> {
@@ -628,9 +666,9 @@ impl Store {
 		Self::read(&path, &path)
 	}
 
-	/// What an earlier run noted about the encoder it found, for the next to prove.
-	pub fn encoder<T: DeserializeOwned>(&self) -> Result<Option<T>> {
-		let path = self.root.join(ENCODER);
+	/// What an earlier run left in one of the notes, for the next to hold to the files.
+	pub fn noted<T: DeserializeOwned>(&self, note: &str) -> Result<Option<T>> {
+		let path = self.root.join(note);
 		Self::read(&path, &path)
 	}
 }
@@ -638,11 +676,21 @@ impl Store {
 impl Writer<'_> {
 	// Under a temporary name first, so that a reader finds all of it or nothing new.
 	fn write(&self, path: &Path, bytes: &[u8]) -> Result<()> {
+		self.write_with(path, bytes, |_| Ok(()))
+	}
+
+	fn write_with(
+		&self,
+		path: &Path,
+		bytes: &[u8],
+		finish: impl FnOnce(&File) -> io::Result<()>,
+	) -> Result<()> {
 		let save = || {
 			let mut file = tempfile::Builder::new()
 				.prefix(&temporary(WRITE, &self.mark))
 				.tempfile_in(&self.root)?;
 			file.write_all(bytes)?;
+			finish(file.as_file())?;
 			file.persist(path).map_err(|error| error.error)?;
 			Ok(())
 		};
@@ -724,6 +772,73 @@ impl Writer<'_> {
 		self.write(&self.entry(kind, key), &entry)
 	}
 
+	/// Puts a step result that is published as it is at `to`. It is the cached file itself
+	/// under a second name, or a copy where the filesystem has no such thing. Returns its
+	/// bytes as they are at `to`, and their digest, which is the one it was stored with.
+	pub fn cached_file(
+		&self,
+		kind: &str,
+		key: &str,
+		to: &Path,
+	) -> Result<Option<(Vec<u8>, String)>> {
+		let Some(stored) = self.cached(kind, key)? else {
+			return Ok(None);
+		};
+		let entry = self.entry(kind, key);
+		let file = file_of(&entry).ok_or_else(|| damaged_at(&entry))?;
+
+		// A link there would be published as a link, which could lead to anything.
+		match standing(&file)? {
+			None => return Ok(None),
+			Some(data) if data.is_file() => {}
+			Some(_) => return Err(damaged_at(&file)),
+		}
+
+		fs::hard_link(&file, to)
+			.or_else(|_| fs::copy(&file, to).map(drop))
+			.map_err(|error| Failure::io("write", to, &error))?;
+		// Read from its new place: what is proved is what is published.
+		let bytes = read(to)?;
+		let found = digest::raw(&bytes);
+
+		if found != stored.as_slice() {
+			return Err(damaged_at(&file));
+		}
+
+		Ok(Some((bytes, digest::text(&found))))
+	}
+
+	/// Keeps a step result that is published as it is. Revisions share the file, so nobody
+	/// may write to it: one changed in place would change in all of them. The entry comes
+	/// first, and without the file it stands for nothing.
+	pub fn cache_file(&self, kind: &str, key: &str, bytes: &[u8]) -> Result<()> {
+		let entry = self.entry(kind, key);
+		let file = file_of(&entry).ok_or_else(|| damaged_at(&entry))?;
+
+		let there = standing(&file)?;
+
+		// Somebody else's, or what is left of one of ours.
+		if let Some(data) = &there
+			&& !(data.is_file() && read(&file)? == bytes)
+		{
+			return Err(damaged_at(&file));
+		}
+
+		self.cache(kind, key, &digest::raw(bytes))?;
+
+		if there.is_some() {
+			return Ok(());
+		}
+
+		self.write_with(&file, bytes, |file| {
+			#[cfg(unix)]
+			file.set_permissions(Permissions::from_mode(READ_ONLY))?;
+			#[cfg(not(unix))]
+			let _ = file;
+			Ok(())
+		})
+	}
+
 	// The folder for the pictures of a revision, made as far as it is not there. A link in
 	// its place could lead anywhere, so nothing is made or written behind one.
 	fn gallery(&self, revision: &str) -> Result<PathBuf> {
@@ -795,11 +910,8 @@ impl Writer<'_> {
 		self.write(&self.root.join(LAST_RUN), report.to_string().as_bytes())
 	}
 
-	pub fn set_encoder(&self, noted: &impl Serialize) -> Result<()> {
-		self.write(
-			&self.root.join(ENCODER),
-			json!(noted).to_string().as_bytes(),
-		)
+	pub fn note(&self, note: &str, seen: &impl Serialize) -> Result<()> {
+		self.write(&self.root.join(note), json!(seen).to_string().as_bytes())
 	}
 
 	/// Takes a revision out of every reader's sight in one step, and says where it is now.
@@ -986,6 +1098,43 @@ impl Writer<'_> {
 		.allowed(json!([0, REVISIONS_KEPT]))
 	}
 
+	// Drops the least recently used step results above the byte limit.
+	fn trim(&self) -> Result<()> {
+		let mut cached = Vec::new();
+
+		for path in listed(&self.root.join(CACHE))? {
+			if !names_step_result(&path) {
+				continue;
+			}
+
+			let Some(data) = standing(&path)?.filter(Metadata::is_file) else {
+				continue;
+			};
+			let file = file_of(&path).map_or(Ok(None), |file| standing(&file))?;
+			let bytes = data.len() + file.map_or(0, |data| data.len());
+			cached.push((used(&path, &data)?, bytes, path));
+		}
+
+		cached.sort();
+		let mut total: u64 = cached.iter().map(|(_, bytes, _)| bytes).sum();
+
+		for (_, bytes, path) in cached {
+			if total <= self.cache_bytes {
+				break;
+			}
+
+			// What is no step result after all is no part of the cache, so it stays and
+			// its bytes do not count. Only what would go is read for that.
+			for path in step_result(&path)?.into_iter().flatten() {
+				remove(&path)?;
+			}
+
+			total -= bytes;
+		}
+
+		Ok(())
+	}
+
 	/// Removes what interrupted writers left, then the least recently used step results
 	/// above the byte limit, then the pictures that queries drew of revisions that are
 	/// gone. What neither a run nor a query wrote stays.
@@ -1013,34 +1162,7 @@ impl Writer<'_> {
 			removed.map_err(|error| Failure::io("remove", &path, &error))?;
 		}
 
-		let mut cached = Vec::new();
-
-		for path in listed(&self.root.join(CACHE))? {
-			if !names_step_result(&path) {
-				continue;
-			}
-
-			if let Some(data) = standing(&path)?.filter(Metadata::is_file) {
-				cached.push((used(&path, &data)?, data.len(), path));
-			}
-		}
-
-		cached.sort();
-		let mut total: u64 = cached.iter().map(|(_, bytes, _)| bytes).sum();
-
-		for (_, bytes, path) in cached {
-			if total <= self.cache_bytes {
-				break;
-			}
-
-			// What is no step result after all is no part of the cache, so it stays and
-			// its bytes do not count. Only what would go is read for that.
-			if payload(&read(&path)?).is_some() {
-				remove(&path)?;
-			}
-
-			total -= bytes;
-		}
+		self.trim()?;
 
 		// A run that died between the two left the pictures of a revision that it removed.
 		let pictures = self.root.join(PICTURES);

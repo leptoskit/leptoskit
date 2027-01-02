@@ -9,6 +9,7 @@ use crate::{
 	pins::{self, Pin, Pins},
 	query::{self, Query},
 	recipe::{Op, Recipe},
+	seen::Remembered,
 	stone,
 	store::{REVISIONS_KEPT, Store},
 	texture,
@@ -554,7 +555,7 @@ fn a_remembered_encoder_is_digested_again_when_it_changes() -> Result<()> {
 	// remembered comes back, and there is no other road for it.
 	let mut marked = json!(remembered);
 	marked["identity"] = json!("sha256:planted");
-	let marked: crate::codec::Remembered = serde_json::from_value(marked)?;
+	let marked: Remembered = serde_json::from_value(marked)?;
 	let (found, kept) = Encoder::recall_in(search, Some(&marked), later)?;
 	assert_eq!(found.codec.identity, "sha256:planted");
 	assert_eq!(kept.as_ref(), Some(&marked));
@@ -1573,8 +1574,15 @@ fn no_program() -> Encoder {
 
 fn textures(store: &Path) -> Result<Vec<String>> {
 	let mut cached = names(&store.join("cache"))?;
-	cached.retain(|name| name.starts_with("texture-"));
+	cached.retain(|name| name.starts_with("image-"));
 	Ok(cached.into_iter().collect())
+}
+
+// Those of them that are published as they are, each beside the entry that proves it.
+fn texture_files(store: &Path) -> Result<Vec<String>> {
+	let mut cached = textures(store)?;
+	cached.retain(|name| Path::new(name).extension().is_some());
+	Ok(cached)
 }
 
 // An input can change after the run has proved it and before a step encodes it. What
@@ -1692,6 +1700,89 @@ fn a_run_after_a_changed_input_publishes_what_the_lock_names() -> Result<()> {
 	let failure = changed.expect_err("an input that changed");
 	assert_eq!(failure.detail().code, Code::InvalidInput, "{failure}");
 	assert_eq!(cached, Vec::<String>::new());
+	Ok(())
+}
+
+// The digest of an input is remembered as that of an encoder is, and no longer than the
+// file stands still. What a step encodes is proved by its bytes all the same.
+#[cfg(unix)]
+#[test]
+fn a_remembered_input_is_digested_again_when_it_changes() -> Result<()> {
+	let bench = Bench::new()?.with_pigment()?;
+	let recipe = bench.recipe(&parsed(STONE))?;
+	let later = SystemTime::now() + Duration::from_mins(1);
+	let recalled = |project: &Project| -> Result<Vec<Remembered>> {
+		Ok(serde_json::from_value(json!(project.remembered()))?)
+	};
+
+	// Files this new could be written again within the same tick of their clock.
+	assert_eq!(recalled(&Project::load(&recipe)?)?, []);
+	let noted = recalled(&Project::recall(&recipe, &[], later)?)?;
+	assert_eq!(noted.len(), PIGMENT_FILES.len());
+
+	// The first input under a digest that no file has. The lock names it, and only the
+	// note says that the file holds it: while the file stands, the note is believed.
+	let planted = sha256(b"planted");
+	let lock = bench.root.path().join("inputs.lock.json");
+	let real = noted[0].identity.clone();
+	fs::write(&lock, STONE_LOCK.replace(&real, &planted))?;
+	assert!(Project::recall(&recipe, &noted, later).is_err());
+	let mut marked = noted.clone();
+	marked[0].identity = planted;
+	let project = Project::recall(&recipe, &marked, later)?;
+	assert_eq!(recalled(&project)?, marked);
+
+	// Its pixels are not encoded on the word of a note.
+	let store = Store::create(&bench.store())?;
+	let encoder = project.encoder(Choice::Direct)?;
+	let failure = project
+		.evaluate(encoder.as_ref(), pins::CURRENT, &store.lock()?, None)
+		.expect_err("pixels that the lock does not name");
+	assert_eq!(failure.detail().code, Code::InvalidInput, "{failure}");
+	assert_eq!(textures(&bench.store())?, Vec::<String>::new());
+
+	// A rewrite of the same length that puts the old time back is a rewrite.
+	fs::write(&lock, STONE_LOCK)?;
+	let pigment = bench.root.path().join(PIGMENT_FILES[0]);
+	let modified = fs::metadata(&pigment)?.modified()?;
+	let mut pixels = fs::read(&pigment)?;
+	pixels[7] ^= 1;
+	std::thread::sleep(Duration::from_millis(20));
+	fs::write(&pigment, &pixels)?;
+	fs::File::options()
+		.write(true)
+		.open(&pigment)?
+		.set_modified(modified)?;
+	let failure = Project::recall(&recipe, &noted, later)
+		.err()
+		.context("an input that changed")?;
+	assert_eq!(failure.detail().measured, Some(json!(sha256(&pixels))));
+	Ok(())
+}
+
+// A run leaves its notes in the store, and the next one takes them from there.
+#[cfg(unix)]
+#[test]
+fn a_store_keeps_what_was_seen_of_the_inputs() -> Result<()> {
+	use std::os::unix::fs::MetadataExt;
+	let bench = Bench::new()?.with_pigment()?;
+	let mut recipe = parsed(STONE);
+	let note = bench.store().join("inputs.json");
+	bench.run(&recipe)?;
+	assert!(!note.exists(), "the inputs are too new to be known again");
+
+	// Until then every run takes the digests, and the first after that notes them.
+	std::thread::sleep(Duration::from_millis(2100));
+	bench.run(&recipe)?;
+	let noted: Vec<Remembered> = serde_json::from_slice(&fs::read(&note)?)?;
+	assert_eq!(noted.len(), PIGMENT_FILES.len());
+
+	// Nothing new to note, and a recipe that reads no input takes nothing away.
+	let written = fs::metadata(&note)?.ino();
+	recipe["steps"][4]["roughness"] = json!(0.5);
+	bench.run(&recipe)?;
+	bench.run(&untextured(WALL))?;
+	assert_eq!(fs::metadata(&note)?.ino(), written);
 	Ok(())
 }
 
@@ -1983,6 +2074,133 @@ fn damaged_cache_entry_is_reported_and_never_published() -> Result<()> {
 	Ok(())
 }
 
+// Every texture is one file, in the cache and in each revision that publishes it. Nobody
+// may write to it, because a change in one place would be a change in all.
+#[cfg(unix)]
+#[test]
+fn revisions_share_the_files_of_their_textures() -> Result<()> {
+	use std::os::unix::fs::MetadataExt;
+	let bench = Bench::new()?.with_pigment()?;
+	let mut recipe = parsed(STONE);
+	let mut inodes = Vec::new();
+
+	for roughness in [0.5, 0.6] {
+		recipe["steps"][4]["roughness"] = json!(roughness);
+		let reply = bench.run(&recipe)?;
+		let folder = bench.revision(&reply)?;
+		let record: Value = serde_json::from_slice(&fs::read(folder.join("revision.json"))?)?;
+		let mut found = BTreeSet::new();
+
+		for texture in record["textures"].as_array().context("textures")? {
+			let path = folder.join(texture["file"].as_str().context("a file")?);
+			let data = fs::metadata(&path)?;
+			assert_eq!(json!(sha256(&fs::read(&path)?)), texture["sha256"]);
+			assert_eq!(json!(data.len()), texture["bytes"]);
+			assert_eq!(data.mode() & 0o777, 0o444, "{}", path.display());
+			found.insert(data.ino());
+		}
+
+		inodes.push(found);
+	}
+
+	let cache = bench.store().join("cache");
+	let cached: BTreeSet<_> = texture_files(&bench.store())?
+		.iter()
+		.map(|name| Ok(fs::metadata(cache.join(name))?.ino()))
+		.collect::<Result<_>>()?;
+	assert_eq!(cached.len(), 3);
+	assert_eq!(inodes, [cached.clone(), cached]);
+	Ok(())
+}
+
+// A cached file is held to the digest that it was stored with each time a revision takes
+// it. Whatever else stands in its place is reported, and a run rebuilds it once it is gone.
+#[test]
+fn a_damaged_texture_is_reported_and_never_published() -> Result<()> {
+	type Damage = fn(&Path) -> Result<()>;
+	let damages: [(&str, Damage); 4] = [
+		("other bytes", |file| {
+			let mut bytes = fs::read(file)?;
+			*bytes.last_mut().context("a texture")? ^= 1;
+			fs::remove_file(file)?;
+			Ok(fs::write(file, bytes)?)
+		}),
+		("nothing in it", |file| {
+			fs::remove_file(file)?;
+			Ok(fs::write(file, "")?)
+		}),
+		("a folder", |file| {
+			fs::remove_file(file)?;
+			Ok(fs::create_dir(file)?)
+		}),
+		#[cfg(unix)]
+		("a link to the same bytes", |file| {
+			let aside = file.with_extension("aside");
+			fs::rename(file, &aside)?;
+			Ok(std::os::unix::fs::symlink(aside, file)?)
+		}),
+	];
+
+	for (what, damage) in damages {
+		let bench = Bench::new()?.with_pigment()?;
+		let mut recipe = parsed(STONE);
+		bench.run(&recipe)?;
+		let before = published(&bench.store())?;
+		let cached = texture_files(&bench.store())?;
+		let file = bench.store().join("cache").join(&cached[0]);
+		damage(&file)?;
+		recipe["steps"][4]["roughness"] = json!(0.5);
+		let failure = bench.run(&recipe).expect_err(what);
+		assert_eq!(failure.detail().code, Code::InvalidStore, "{what}");
+		assert_eq!(published(&bench.store())?, before, "{what}");
+		let moved = follow_to_the_end(&bench, &recipe, failure)?;
+		assert_eq!(moved.len(), 1, "{what}: {moved:?}");
+		assert_eq!(moved[0].0, file, "{what}");
+		let after = files(&bench.revision(&bench.ask(&Query::Summary)?)?)?;
+		let textures = |files: &BTreeMap<PathBuf, String>| -> BTreeSet<String> {
+			let files = files.iter();
+			files
+				.filter(|(path, _)| path.extension().is_some_and(|kind| kind == "ktx2"))
+				.map(|(_, digest)| digest.clone())
+				.collect()
+		};
+		assert_eq!(textures(&after), textures(&before), "{what}");
+	}
+
+	Ok(())
+}
+
+// A full cache lets a texture go with its entry. The revisions keep theirs, and what stands
+// in the place of a cached file without an entry to prove it is somebody else's.
+#[test]
+fn a_full_cache_gives_up_textures_that_are_published() -> Result<()> {
+	let bench = Bench::new()?.with_pigment()?;
+	let recipe = parsed(STONE);
+	let reply = bench.run(&recipe)?;
+	let before = published(&bench.store())?;
+	let cache = bench.store().join("cache");
+	let cached = textures(&bench.store())?;
+	assert_eq!(cached.len(), 6, "three entries and three files");
+	let changed = cache.join(&cached[1]);
+	fs::remove_file(&changed)?;
+	fs::write(&changed, "mine")?;
+	let mut full = Store::open(&bench.store())?;
+	full.cache_bytes = 0;
+	full.lock()?.sweep()?;
+	assert_eq!(names(&cache)?, cached[..2].iter().cloned().collect());
+	assert_eq!(published(&bench.store())?, before);
+
+	// Without its entry too, and still no run writes over it.
+	fs::remove_file(cache.join(&cached[0]))?;
+	fs::remove_dir_all(bench.revision(&reply)?)?;
+	let failure = bench.run(&recipe).expect_err("somebody else's file");
+	assert_eq!(fs::read(&changed)?, b"mine");
+	follow_to_the_end(&bench, &recipe, failure)?;
+	assert_eq!(textures(&bench.store())?, cached);
+	assert_eq!(published(&bench.store())?, before);
+	Ok(())
+}
+
 // The name of a revision says what its files should hold. Before an evaluation answers
 // "unchanged", it proves that they still do.
 #[test]
@@ -2035,7 +2253,7 @@ fn a_published_file_that_changed_is_not_served() -> Result<()> {
 // than what is damaged, and after that the same recipe goes through.
 #[test]
 fn advice_for_a_damaged_store_loses_nothing() -> Result<()> {
-	for damaged in ["head.json", "last-run.json", "revision.json"] {
+	for damaged in ["head.json", "last-run.json", "inputs.json", "revision.json"] {
 		let bench = Bench::new()?;
 		let recipe = untextured(WALL);
 		let folder = bench.revision(&bench.run(&recipe)?)?;

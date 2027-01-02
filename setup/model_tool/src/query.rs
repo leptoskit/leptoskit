@@ -382,7 +382,8 @@ fn section(
 	};
 	store.verify(&record.id, &part.file, &part.sha256)?;
 	let folder = store.folder(&record.id);
-	let loaded = package::reload(&folder, &part.file, &part.node, &surface)?;
+	let beside = |name: &str| package::beside(&folder, name);
+	let loaded = package::reload(&folder, &part.file, &part.node, &surface, beside)?;
 	let at = (at_mm / MM) as f32;
 	let [low, high] = [0, 1].map(|end| part.measured.bounds_m[end][axis]);
 	// A point on the plane has to count as one side of it. It counts as above, except

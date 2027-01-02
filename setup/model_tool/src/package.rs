@@ -8,14 +8,10 @@ use crate::{
 };
 use glam::Vec3;
 use leptoskit_3d::Asset;
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::{
-	cell::RefCell,
-	collections::{BTreeMap, BTreeSet},
-	fs,
-	path::Path,
-};
+use std::{cell::RefCell, collections::BTreeSet, fs, path::Path};
 
 // glTF uses the numeric WebGL enums even on non-GL backends.
 const UNSIGNED_SHORT: u32 = 5123;
@@ -313,14 +309,20 @@ pub struct Loaded {
 }
 
 /// Reads `dir/file` with the game loader, which must find the one named node and
-/// read every texture the surface names.
-pub fn reload(dir: &Path, file: &str, node: &str, surface: &Surface) -> Result<Loaded> {
+/// read every texture the surface names. `textures` gives it each one by its name.
+pub fn reload(
+	dir: &Path,
+	file: &str,
+	node: &str,
+	surface: &Surface,
+	textures: impl Fn(&str) -> std::result::Result<Vec<u8>, String>,
+) -> Result<Loaded> {
 	let path = dir.join(file);
 	let bytes = fs::read(&path).map_err(|error| Failure::io("read", &path, &error))?;
 	let asked = RefCell::new(BTreeSet::new());
 	let asset = Asset::from_slice_with(&bytes, |name| {
 		asked.borrow_mut().insert(name.to_owned());
-		beside(dir, name)
+		textures(name)
 	})
 	.map_err(|error| rejected(file, error))?;
 	let mut pieces = asset.pieces();
@@ -361,8 +363,10 @@ pub fn size_mm([lower, upper]: [Vec3; 2]) -> [f64; 3] {
 
 /// Counts and sizes of decoded triangles. Positions that match bit for bit are one point.
 pub fn measure(loaded: &Loaded) -> Measured {
-	let mut ids = BTreeMap::new();
-	let mut edges: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+	let mut ids = FxHashMap::default();
+	let mut edges: FxHashMap<(u32, u32), u32> = FxHashMap::default();
+	ids.reserve(loaded.vertices);
+	edges.reserve(3 * loaded.triangles.len());
 	let [lower, upper] = kernel::bounds(loaded.triangles.iter().flatten().copied());
 	let centre = ((lower + upper) / 2.).as_dvec3();
 	let (mut area, mut outward, mut volume) = (0., 0., 0.);
@@ -370,7 +374,7 @@ pub fn measure(loaded: &Loaded) -> Measured {
 	for triangle in &loaded.triangles {
 		let corners = triangle.map(|corner| {
 			let key = corner.to_array().map(|x| (x + 0.).to_bits());
-			let next = ids.len();
+			let next = ids.len() as u32;
 			*ids.entry(key).or_insert(next)
 		});
 
