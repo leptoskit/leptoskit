@@ -145,6 +145,20 @@ Take named edges and rollback from Sculta, compact command replies and checkpoin
 | `budget dressed --all-levels`                         | Triangles, primitives, visible draws by pass, bytes by texture, influences and nonzero shapes after reload                                                       |
 | `picture head --camera side --crop mouth --width 512` | Game PNG, depth and object IDs with the camera and render manifest hashes                                                                                        |
 
+### What slice 3 built
+
+Slice 3 built this loop in the private tool for the beach stone and one wall of the round house. The [tool's README](../../setup/model_tool/readme.md) is the reference for its recipe, commands and replies. Where the plan above was open or the build differs, these are the choices.
+
+- **Commands.** `describe`, `check`, `run` and `query` exist on the tool's own executable. `lk model` does not exist yet. `run` stages, reloads, checks and publishes in one transaction, and there is no separate `export`. A revision an agent can query has therefore always passed its checks, and a failed edit leaves nothing half published. `query` takes the output folder and reads its current revision, or an earlier one with `--revision`.
+- **Recipe.** Version 1 holds `inputs`, `steps` and `outputs`, and three operations: `revolve`, `texture` and `material`. Both fixtures are rings around an axis, so one shape operation with two profiles builds both. A wear exponent is a field of the `superellipse` profile. The wall lists its rings with the `rows` profile and an arc. The recipe has no `seed`, because no operation draws a random number, and a field with no effect would be refused like any unknown field. An output is one file with a `nodes` list, and a node names its mesh step, its level and its material. The list holds exactly one node today, so a house of several parts becomes more entries and not version 2. A later tool reads a version 1 recipe as it stands and builds the same files. Each level is its own output with its own file and checks. Rows listed bottom to top face away from the axis. The other order is a valid surface too, so `run` and `measure` report the share of the area that faces outward and refuse neither.
+- **Inputs.** A lock file beside the recipe lists each outside file with its SHA-256 and size. The only kind is raw 8-bit RGB. The tool reads an input only after it knows that it is a regular file of the declared length. The stone's pigment enters this way, as the bulk generator this section allows. Its generator is the slice 1 port, which stays outside the recipe modules. A test refuses any asset name in those modules.
+- **Cache.** The cache is files in the output folder. A key hashes the schema, the operation's pin, its parameters and the digests of its inputs. A pin is the operation's version with the digests of what it writes for the fixtures. A test fails when one of those bytes moves, and the only way to pass it renames every result. So from the renewal on, a changed kernel cannot serve old geometry under a current name, and nobody has to remember to raise a number. Until then an old store is stale, because the test reads the sources and a run does not. The README lists the steps under "Changing an operation". A texture key also holds the identity of its encoder: the SHA-256 of the `ktx` program today, and a library version once an encoder runs inside the process. The pin of the file writer is part of every revision's name. One entry holds a mesh level as packed vertices with their visibility, and one holds an encoded texture, each behind the digest of its own bytes. Material and node name stay outside a mesh key, so a changed material reuses geometry. Each run first cuts the cache to 256 MiB by least recent use, and then adds its own.
+- **Store.** A run holds a file lock for its whole transaction, so writers take turns. That covers making the store, which first writers do once between them. It first clears what an interrupted run left. A revision is removed by one rename, then file by file as its record lists them, and a folder only when it is empty, so what somebody adds on the way goes back. It knows its own leftovers by a random mark that the lock file holds and every temporary name carries, and removes nothing that a run did not write. It holds at most 16 revisions. A run makes room for a new one just before it publishes, oldest first, and never removes the two that `head.json` names. So a failed edit removes none. A revision that is already there counts as published. Published files are compared with the digests in their record before a run answers `unchanged`, and a cache entry is checked against its digest when read. `run --parent REVISION` refuses an edit whose parent was replaced and publishes nothing.
+- **Warm worker.** There is no daemon. Warm means a fresh process that reads a populated store, and task C is measured that way.
+- **Queries.** `status`, `summary`, `measure`, `budget`, `changes` and `section` exist. `summary` shows what decided a revision: inputs with their digests, the tool, its operations and the encoder. `changes` names an edit by step id and file name, so a step added in front moves no path. `measure` has no local frame. `section` cuts on one axis plane and has no reference section to compare with. `silhouette`, `penetration` and `picture` wait for the game picture of slice 4 and a recipe with two surfaces.
+- **Advice.** The `next` of a failed size check is solved on the real builder and written with the fewest decimals that pass. When one field cannot meet the check, such as one radius for two widths, it says that no value does. Failed checks are listed with the largest miss first.
+- **Limits.** The tool checks step count, levels, segments and the triangles of each level before it allocates. It counts the visibility ray tests of the whole recipe before it places a point and refuses more than 2,000,000,000, about 14 seconds of one core. `check` reports the count and an estimate. It has no worker or memory budget for each job.
+
 ### Worked recipe 1 — clay portrait
 
 The following is proposed input. The local manifest binds `base` to the licensed neutral mesh and expression basis, `traces` to visible front, three-quarter and profile polylines, 68 landmarks plus 13 surface anchors and three perspective camera guesses. It also defines the jaw, ear, lid and mouth regions and a fixed studio. A silhouette cannot recover the hidden side of a face. The template and landmarks constrain that ambiguity.
@@ -153,7 +167,6 @@ The following is proposed input. The local manifest binds `base` to the licensed
 {
 	"version": 1,
 	"inputs": "portrait.lock",
-	"seed": 17,
 	"steps": [
 		{
 			"id": "fit",
@@ -190,7 +203,12 @@ The following is proposed input. The local manifest binds `base` to the licensed
 			"sampleWeights": [0, 0.25, 0.5, 0.75, 1]
 		}
 	],
-	"outputs": [{ "node": "face", "file": "clay.glb", "material": "clay" }]
+	"outputs": [
+		{
+			"file": "clay.glb",
+			"nodes": [{ "name": "face", "mesh": "face", "material": "clay" }]
+		}
+	]
 }
 ```
 
@@ -215,7 +233,6 @@ Use the [actual shoulder cut](https://github.com/leptoskit/rpg/blob/fbc14bb336da
 {
 	"version": 1,
 	"inputs": "seated.lock",
-	"seed": 23,
 	"steps": [
 		{ "id": "body", "op": "pose", "rig": "man", "clip": "sit", "timeS": 0 },
 		{
@@ -260,7 +277,50 @@ Use the [actual shoulder cut](https://github.com/leptoskit/rpg/blob/fbc14bb336da
 		}
 	],
 	"outputs": [
-		{ "node": "dressed", "file": "seated_L{level}.glb", "levels": [0, 1, 2, 3] }
+		{
+			"file": "seated_L0.glb",
+			"nodes": [
+				{
+					"name": "dressed",
+					"mesh": "dressed",
+					"level": 0,
+					"material": "cotton"
+				}
+			]
+		},
+		{
+			"file": "seated_L1.glb",
+			"nodes": [
+				{
+					"name": "dressed",
+					"mesh": "dressed",
+					"level": 1,
+					"material": "cotton"
+				}
+			]
+		},
+		{
+			"file": "seated_L2.glb",
+			"nodes": [
+				{
+					"name": "dressed",
+					"mesh": "dressed",
+					"level": 2,
+					"material": "cotton"
+				}
+			]
+		},
+		{
+			"file": "seated_L3.glb",
+			"nodes": [
+				{
+					"name": "dressed",
+					"mesh": "dressed",
+					"level": 3,
+					"material": "cotton"
+				}
+			]
+		}
 	]
 }
 ```
@@ -308,6 +368,28 @@ Randomise tool order, run three discarded warm-ups for warm tasks and 30 recorde
 
 Call the experiment worthwhile only if B and D meet their ceilings, B takes at most one fifth of Blender's time and one quarter of its peak memory, and D delivers at least three times Blender's throughput without swapping. Require C to beat warm Blender too. Against the fastest equivalent standalone Rust route, allow at most 10% overhead for validation and reporting. Claim a general speed lead only for rows at least twice as fast as **every** comparable baseline at equal quality. Otherwise name the winning tool and reuse it.
 
+**Measured C, slice 3.** The tool's `bench` command ran the edit 30 times after 3 warm-ups. Each turn copies a fresh snapshot of the parent store and starts a new release process, so the edited result is never cached. The time runs from starting the process to its exit. Memory is the process's own peak resident size. It started no encoder, so it is the whole process tree. The host was an Intel Xeon at 2.20 GHz with eight logical cores and 32 GiB, Linux x86-64, pinned to four cores. Other agents build on it, so every number stands beside the load average of its minute.
+
+The first three rows were measured before an independent review of slice 3. `bench` did not record the load average then.
+
+| Code                    | Load average, 1 minute           | Median  | p95     | Max     | Peak memory |
+| ----------------------- | -------------------------------- | ------- | ------- | ------- | ----------- |
+| Before the review       | Not recorded, quiet              | 44.6 ms | 45.8 ms | 46.0 ms | 7.5 MiB     |
+| Before the review       | Not recorded, other builds       | 52.7 ms | 74.5 ms | 74.8 ms | 7.5 MiB     |
+| Before the review       | Not recorded, worst of ten       | 91.5 ms | 119 ms  | 120 ms  | 7.5 MiB     |
+| Before the review       | 42                               | 92.2 ms | 118 ms  | 210 ms  | 7.7 MiB     |
+| With the review's fixes | 42, straight after the row above | 88.9 ms | 119 ms  | 155 ms  | 8.0 MiB     |
+| Before the review       | 46                               | 112 ms  | 301 ms  | 320 ms  | 7.8 MiB     |
+| With the review's fixes | 46 to 49, straight after         | 144 ms  | 486 ms  | 569 ms  | 8.0 MiB     |
+
+C met 75 ms and 96 MiB on a quiet host before the review, with memory to spare and 39% of the time to spare. The reviewer could not repeat that figure: at load averages of 30 to 66 the medians were 147 to 284 ms. The margin does not survive a host that other builds share, and the host has not been quiet since, so C is not measured on a quiet host for the code as it is now.
+
+What the review's fixes cost was measured another way. The processor time of the same edit is steadier than its time from start to exit. At a load average of 56 the median of 30 was 76 and 77 ms before the fixes and 82 and 83 ms with them, in two rounds each. That is about 6 ms, or 8%. About 4 ms of it is the SHA-256 of the three reused textures, which are now proved against their digests before they are copied. The quiet median for this code is therefore probably near 48 ms. That is an estimate and not a measurement.
+
+The digest of the encoder program would have cost far more: about 25 ms for the 2.5 MB of `ktx`, on a processor without SHA instructions. The store remembers that digest with the file's device, inode, size and times, and takes it again only when one of them changes.
+
+About 23 ms of the quiet 45 ms is the 32 visibility rays at each point, tested against every triangle. A tree over the triangles would remove most of it. The Blender, Sculta, Vork and Meshforge cells are still empty, so "beat warm Blender" is not shown.
+
 ## Can an agent make a better asset?
 
 Freeze the following tasks with rights-cleared source inputs, approved target pictures, fixed lights and camera matrices. Hide reference geometry, held-out poses and a fourth camera from the agents. Score the reopened files. Use the same external scorer, Blender reference harness and game build for both authoring routes.
@@ -336,7 +418,7 @@ Each row is one bounded assignment. Start the next only when its input exists. K
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1. Beach stone        | One private executable, no language or daemon. Reproduce [props/shape.py and skin.py](https://github.com/leptoskit/rpg/tree/fbc14bb336dad3167c56b767571f98252244c072/art/blender/props) with a Rust ring builder and the pigment maths isolated from the modules that import `bpy`. Include generation time. Use 34 × 23 and 14 × 8 segments with shared poles, 1,496 and 196 triangles, 512 × 256 maps, 32 visibility rays per vertex and the UV1 visibility ramp. Write both GLBs, tangents and external KTX2 maps. Reload and reproduce `props/build.py` checks for identity grip, one primitive, 80 × 30 × 60 mm within 6 mm and ≤ 1,550 / 220 triangles. Run B and D against Blender and direct Meshforge, and inspect the game picture. Blender participates only on the comparison side |
 | 2. Reproducibility    | Replay that fixture on both CPU architectures and the geometry subset on Wasm. Compare hashes, memory and a seam-breaking negative case                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| 3. Recipe and queries | Encode the stone and one wall without hard-coded object names. Prove a failed edit rolls back, a changed material reuses geometry and C meets its target                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 3. Recipe and queries | Encode the stone and one wall without hard-coded object names. Prove a failed edit rolls back, a changed material reuses geometry and C meets its target. Built: see "What slice 3 built" and "Measured C"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | 4. Game proof         | Replay a locked camera on the same GLB through the game and the optional preview. Diff the RGBA buffers and record M and N                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | 5. Face fit           | Fit the three outlines on the supplied basis. Report held-out error, raking clay and I. Reject a swapped camera                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | 6. Rig and shapes     | Round-trip blink, laugh, arm and walk fixtures, compare 30 poses including compatibility weights and reject lost targets                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |

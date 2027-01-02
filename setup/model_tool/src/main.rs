@@ -1,13 +1,46 @@
+mod advice;
+mod bench;
+mod cli;
+mod codec;
+mod describe;
+mod digest;
+mod evaluate;
+mod failure;
 mod glb;
 mod kernel;
+mod package;
+mod pins;
 mod preview;
+mod query;
+mod recipe;
+#[cfg(test)]
+mod recipe_tests;
+mod revolve;
 mod stone;
+mod store;
+mod strict;
 mod texture;
 
 use anyhow::{Result, bail, ensure};
+use describe::Example;
 use leptoskit_3d::{Asset, ProceduralMaterial};
 use serde_json::json;
-use std::{env, fs, path::Path};
+use std::{env, fs, path::Path, process::ExitCode};
+
+// Worked recipes that `describe` prints. The recipe modules themselves name no asset.
+const EXAMPLES: [Example; 2] = [
+	Example {
+		name: "beach_stone",
+		recipe: include_str!("../recipes/beach_stone/recipe.json"),
+	},
+	Example {
+		name: "house_wall",
+		recipe: include_str!("../recipes/house_wall/recipe.json"),
+	},
+];
+const PIGMENT_FILES: [&str; 2] = ["pigment_colour.rgb8", "pigment_normal.rgb8"];
+// The commands from before recipes. Every other first word is answered as JSON.
+const FIXED: [&str; 4] = ["cube", "stone", "picture", "stone-inputs"];
 
 const DEFAULT_SEED: u32 = 13;
 const LEVELS: [(&str, usize, usize, usize); 2] = [
@@ -39,10 +72,34 @@ fn export(out: &Path, seed: u32) -> Result<()> {
 	Ok(())
 }
 
+// The beach stone recipe reads its pigment as locked pixels. This writes them, so the
+// port of the game's generator stays outside the recipe modules.
+fn pigment(out: &Path, seed: u32) -> Result<()> {
+	fs::create_dir_all(out)?;
+
+	for (file, pixels) in PIGMENT_FILES.into_iter().zip(stone::maps(seed)) {
+		let bytes = pixels.as_flattened();
+		fs::write(out.join(file), bytes)?;
+		println!(
+			"{}",
+			json!({
+				"kind": "rgb8", "file": file, "sha256": digest::sha256(bytes),
+				"width": stone::WIDTH, "height": stone::HEIGHT
+			})
+		);
+	}
+
+	Ok(())
+}
+
 // Keep picture loading separate because export and its checks must work
 // on a CPU worker without a graphics device.
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
 	let args: Vec<_> = env::args().skip(1).collect();
+
+	if let Some(status) = cli::run(&args, &EXAMPLES, &FIXED) {
+		return Ok(status);
+	}
 
 	match args.as_slice() {
 		[command] if command == "cube" => {
@@ -62,8 +119,17 @@ fn main() -> Result<()> {
 			preview::render(dir, glb::reload(dir, file, limit)?)
 		}
 
-		_ => bail!("usage: leptoskit_model_tool cube | stone NEW_DIR [SEED] | picture DIR"),
-	}
+		[command, out] if command == "stone-inputs" => pigment(Path::new(out), DEFAULT_SEED),
+
+		[command, out, seed] if command == "stone-inputs" => pigment(Path::new(out), seed.parse()?),
+
+		_ => bail!(
+			"usage: leptoskit_model_tool cube | stone NEW_DIR [SEED] | picture DIR | stone-inputs DIR \
+			 [SEED] | describe | check RECIPE | run RECIPE --out FOLDER | query FOLDER QUESTION | bench \
+			 PARENT EDITED"
+		),
+	}?;
+	Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]

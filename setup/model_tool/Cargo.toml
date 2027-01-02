@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish = false
 rust-version.workspace = true
-description = "Private CPU beach stone export and game-renderer experiment."
+description = "Private CPU model recipes, queries, beach stone export and game-renderer experiment."
 
 [dependencies]
 anyhow.workspace = true
@@ -14,7 +14,12 @@ glam = { workspace = true, features = ["f64"] }
 leptoskit_3d = { workspace = true, features = ["renderer"] }
 libm = "=0.2.16"
 png.workspace = true
-serde_json.workspace = true
+serde = { workspace = true, features = ["derive"] }
+# Numbers must read the same in every build, so the exact parser is named here and not
+# left to whatever another workspace member happens to switch on.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+serde_path_to_error.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 
 [lints]
