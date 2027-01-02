@@ -298,6 +298,8 @@ pub struct AnalyticsRetention {
 	pub id: i64,
 	/// Latest committed receipt cutoff, inclusive. Null before the first sweep.
 	pub expired_through: Option<Timestamp>,
+	/// Managed usage bytes. Null until the first measurement.
+	pub usage_bytes: Option<i64>,
 }
 
 /// Bumped by the batch writer at most once per `refresh_seconds`, so live

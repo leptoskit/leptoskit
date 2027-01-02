@@ -14,10 +14,8 @@ use leptoskit_axum::axum::extract::Request;
 use leptoskit_axum::axum::http::StatusCode;
 use leptoskit_axum::axum::middleware;
 use leptoskit_axum::axum::response::Response;
-use leptoskit_db::Column as _;
 use leptoskit_db::Db;
 use leptoskit_db::DbError;
-use leptoskit_db::Dialect;
 use leptoskit_db::Read as _;
 use leptoskit_db::Statement;
 use leptoskit_db::Timestamp;
@@ -34,6 +32,7 @@ use super::serve;
 use super::tail::Tail;
 
 mod http;
+pub(super) mod storage;
 pub(super) use http::HttpCapacity;
 
 /// Only capacity is shared across projects. Each writer owns its queue and ring.
@@ -70,6 +69,7 @@ type Lookup<T> = Arc<dyn Fn() -> BoxFuture<'static, rpc::Result<T>> + Send + Syn
 /// Trusted control-plane binding for one isolated database.
 #[derive(Clone)]
 pub struct Source {
+	pub(super) usage_storage_bytes: u64,
 	read: Lookup<Policy>,
 	lock: Lookup<(Policy, Tx)>,
 }
@@ -82,6 +82,10 @@ pub(super) struct Admission {
 }
 
 impl Admission {
+	pub(super) fn usage_storage_bytes(&self) -> u64 {
+		self.source.usage_storage_bytes
+	}
+
 	async fn check(&self) -> rpc::Result<()> {
 		if (self.source.read)().await? != self.policy {
 			return Err(rpc::Error::forbidden("collection policy changed"));
@@ -161,6 +165,7 @@ impl Source {
 		L: Future<Output = rpc::Result<(Policy, Tx)>> + Send + 'static,
 	{
 		Self {
+			usage_storage_bytes: IngestConfig::default().managed_usage_storage_bytes,
 			read: Arc::new(move || Box::pin(read())),
 			lock: Arc::new(move || Box::pin(lock())),
 		}
@@ -263,38 +268,6 @@ pub fn routes(
 	serve::build(db, origin, config, callers, Some((policy, &HTTP)))
 }
 
-/// SQLite transactions already begin IMMEDIATE. On PostgreSQL, writers
-/// share the row until commit. A sweep must wait for all of them before
-/// deleting anything, and later writers see its committed cutoff.
-#[derive(Clone, Copy)]
-pub(super) enum RetentionLock {
-	Writer,
-	Sweep,
-}
-
-pub(super) async fn lock_retention(
-	tx: &Tx,
-	mode: RetentionLock,
-) -> leptoskit_db::Result<Option<Timestamp>> {
-	let lock = match (tx.dialect(), mode) {
-		(Dialect::Sqlite, _) => "",
-		(Dialect::Postgres, RetentionLock::Writer) => " FOR SHARE",
-		(Dialect::Postgres, RetentionLock::Sweep) => " FOR UPDATE",
-	};
-	let rows = tx
-		.fetch(Statement::new(
-			format!("SELECT expired_through FROM analytics_retention WHERE id = 1{lock}"),
-			vec![],
-		))
-		.await?;
-	let value = rows
-		.into_iter()
-		.flatten()
-		.next()
-		.ok_or_else(|| DbError::Query("missing analytics retention row".into()))?;
-	Ok(Option::<Timestamp>::from_value(value)?)
-}
-
 /// Remove expired usage data from a managed database. Receipt time is
 /// trusted even if the device clock is wrong. Discard visits touching an
 /// expired event so an entry page or referrer cannot outlive its source.
@@ -310,7 +283,7 @@ pub async fn prune(db: &Db, now: Timestamp, days: NonZeroU16) -> leptoskit_db::R
 
 async fn prune_through(db: &Db, requested: Timestamp) -> leptoskit_db::Result<(u64, Timestamp)> {
 	let tx = db.begin().await?;
-	let previous = lock_retention(&tx, RetentionLock::Sweep).await?;
+	let (previous, _) = storage::lock(&tx).await?;
 	let through = previous.map_or(requested, |old| old.max(requested));
 	let cutoff = Value::Timestamp(through);
 	if previous != Some(through) {
@@ -353,6 +326,7 @@ async fn prune_through(db: &Db, requested: Timestamp) -> leptoskit_db::Result<(u
 		vec![cutoff],
 	)
 	.await?;
+	storage::refresh(&tx).await?;
 	tx.commit().await?;
 
 	Ok((removed, through))
@@ -388,6 +362,7 @@ mod tests {
 	use crate::service::Rate;
 	use crate::service::accept;
 
+	mod accounting;
 	mod budgets;
 	mod http;
 	#[cfg(feature = "postgres")]
@@ -688,7 +663,7 @@ mod tests {
 	#[tokio::test]
 	async fn cutoff_migration_and_mixed_receipts() {
 		let db = leptoskit_db::testing::sqlite_migrated(MIGRATIONS).await;
-		db.rollback(MIGRATIONS, 1).await.unwrap();
+		db.rollback(MIGRATIONS, 2).await.unwrap();
 		db.migrate(MIGRATIONS).await.unwrap();
 		let (source, _settings) = project().await;
 		let admission = source.admit().await.unwrap();

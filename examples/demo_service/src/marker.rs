@@ -86,7 +86,9 @@ use sha2::Sha256;
 /// Format 39 adds the Cloud project’s collection choices and usage retention.
 /// Format 40 adds the Apple push key an organisation's apps share there
 /// (`apple_push_keys`).
-pub const GENERATION_FORMAT: u32 = 40;
+/// Format 41 adds how many bytes of usage data a project's analytics holds
+/// (`analytics_retention.usage_bytes`).
+pub const GENERATION_FORMAT: u32 = 41;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

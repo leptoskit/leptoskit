@@ -21,6 +21,8 @@ use sha2::Sha256;
 
 use super::ingest::Insert;
 use super::managed;
+use super::managed::storage::Storage;
+use super::managed::storage::Table;
 
 /// The metric types stored: OTLP's `AGGREGATION_TEMPORALITY_DELTA`.
 const DELTA: i64 = 1;
@@ -220,14 +222,28 @@ pub(super) async fn write_with(
 	admission: Option<&managed::Admission>,
 ) -> leptoskit_db::Result<u64> {
 	let tx = db.begin().await?;
-	if admission.is_some()
-		&& managed::lock_retention(&tx, managed::RetentionLock::Writer)
-			.await?
-			.is_some_and(|cutoff| received_at <= cutoff)
-	{
-		managed::commit(tx, admission).await?;
-		return Ok(0);
-	}
+	let storage = if let Some(permit) = admission {
+		let mut storage = Storage::begin(&tx, permit.usage_storage_bytes()).await?;
+
+		if storage.cutoff.is_some_and(|cutoff| received_at <= cutoff) {
+			managed::commit(tx, admission).await?;
+
+			return Ok(0);
+		}
+
+		storage
+			.track(
+				&tx,
+				Table::Metrics,
+				windows.iter().map(|w| w.id),
+				Value::Int,
+			)
+			.await?;
+		Some(storage)
+	} else {
+		None
+	};
+
 	let mut stored = 0;
 
 	for chunk in windows.chunks(ROWS_PER_STATEMENT) {
@@ -281,6 +297,10 @@ pub(super) async fn write_with(
 		statement.sql.push_str(" RETURNING \"id\"");
 
 		stored += tx.fetch(statement).await?.len() as u64;
+	}
+
+	if let Some(storage) = storage {
+		storage.finish(&tx).await?;
 	}
 
 	managed::commit(tx, admission).await?;
