@@ -1,5 +1,5 @@
 //! SHA-256, as the lowercase hexadecimal text that keys, records and replies hold.
-use sha2::{Digest, Sha256};
+use ring::digest::{Context, SHA256};
 use std::fmt::Write;
 
 pub const BYTES: usize = 32;
@@ -7,7 +7,20 @@ pub const BYTES: usize = 32;
 pub const CHARS: usize = 2 * BYTES;
 
 pub fn raw(bytes: &[u8]) -> [u8; BYTES] {
-	Sha256::digest(bytes).into()
+	joined(&[bytes])
+}
+
+/// The digest of some parts as if they were one, without putting them together.
+pub fn joined(parts: &[&[u8]]) -> [u8; BYTES] {
+	let mut context = Context::new(&SHA256);
+
+	for part in parts {
+		context.update(part);
+	}
+
+	let mut digest = [0; BYTES];
+	digest.copy_from_slice(context.finish().as_ref());
+	digest
 }
 
 /// Whether `text` is `chars` digits as this module writes them.

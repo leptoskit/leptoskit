@@ -107,8 +107,23 @@ impl Subject<'_> {
 	}
 
 	fn stage(&self, studio: &Studio, record: &Revision, part: &Part) -> Result<Stage> {
+		self.stage_as(studio, record, part, self.clay)
+	}
+
+	// An outline needs no more than the clay, whatever surface the question is about.
+	fn outline(&self, studio: &Studio, part: &Part) -> Result<Stage> {
+		self.stage_as(studio, self.record, part, true)
+	}
+
+	fn stage_as(
+		&self,
+		studio: &Studio,
+		record: &Revision,
+		part: &Part,
+		clay: bool,
+	) -> Result<Stage> {
 		let folder = self.store.folder(&record.id);
-		let model = studio::model(&folder, &part.file, self.clay)?;
+		let model = studio::model(&folder, &part.file, clay)?;
 		studio.stage(model, part.measured.bounds_m)
 	}
 
@@ -124,9 +139,10 @@ impl Subject<'_> {
 	}
 
 	fn save(&self, revision: &str, name: &str, frame: &Frame) -> Result<Value> {
+		let (png, rgba_sha256) = rayon::join(|| frame.png(), || frame.sha256());
 		let written = Written {
-			png: &frame.png()?,
-			rgba_sha256: frame.sha256(),
+			png: &png?,
+			rgba_sha256,
 			size: [frame.width, frame.height],
 		};
 		self.write(revision, name, &written)
@@ -203,7 +219,7 @@ pub fn silhouette(subject: &Subject) -> Result<Value> {
 	let camera = Camera::load(subject.camera)?;
 	let part = subject.part()?;
 	let studio = Studio::open()?;
-	let mut stage = subject.stage(&studio, subject.record, part)?;
+	let mut stage = subject.outline(&studio, part)?;
 	let silhouette = stage.draw(&camera, Pass::Mask)?.silhouette();
 	in_view(&camera, part, silhouette.box_px.is_some())?;
 	let mut answer = subject.heading(&studio, part, &camera);
@@ -337,9 +353,9 @@ pub fn turntable(subject: &Subject, views: usize) -> Result<Value> {
 }
 
 /// What one picture of a resident part spends its time on, in order: reading the
-/// camera and drawing with the pixels read back, encoding the PNG, taking the digest
-/// of the pixels, and writing the file.
-pub const STEPS: [&str; 4] = ["drawAndReadBack", "encodePng", "digestRgba", "write"];
+/// camera and drawing with the pixels read back, encoding the PNG while the digest of
+/// the pixels is taken, and writing the file.
+pub const STEPS: [&str; 3] = ["drawAndReadBack", "encodePngAndDigest", "write"];
 
 /// A part that stays on its stage, for many pictures from one process.
 pub struct Resident<'a> {
@@ -381,12 +397,10 @@ impl<'a> Resident<'a> {
 		let camera = Camera::load(self.subject.camera)?;
 		let frame = self.stage.draw(&camera, Pass::Picture)?;
 		let draw = lap();
-		let png = frame.png()?;
+		let (png, rgba_sha256) = rayon::join(|| frame.png(), || frame.sha256());
 		let encode = lap();
-		let rgba_sha256 = frame.sha256();
-		let digest = lap();
 		let written = Written {
-			png: &png,
+			png: &png?,
 			rgba_sha256,
 			size: [frame.width, frame.height],
 		};
@@ -394,6 +408,6 @@ impl<'a> Resident<'a> {
 		let saved = self
 			.subject
 			.write(&self.subject.record.id, &name, &written)?;
-		Ok((saved, [draw, encode, digest, lap()]))
+		Ok((saved, [draw, encode, lap()]))
 	}
 }

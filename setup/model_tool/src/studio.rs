@@ -300,7 +300,15 @@ impl Studio {
 	}
 
 	/// Puts `model` in an empty scene, over a floor at the lowest point of `bounds`.
-	pub fn stage(&self, model: Asset, bounds: [[f32; 3]; 2]) -> Result<Stage> {
+	pub fn stage(&self, model: Model, bounds: [[f32; 3]; 2]) -> Result<Stage> {
+		let outline = model.outline.map(|outline| self.scene(outline, bounds));
+		Ok(Stage {
+			renderer: self.scene(model.shown, bounds)?,
+			outline: outline.transpose()?,
+		})
+	}
+
+	fn scene(&self, model: Asset, bounds: [[f32; 3]; 2]) -> Result<Renderer> {
 		let (floor, under) = floor(bounds);
 		let mut renderer = Renderer::new(&self.gpu);
 		let world = renderer.world_mut();
@@ -336,13 +344,15 @@ impl Studio {
 			}
 		}
 
-		Ok(Stage { renderer })
+		Ok(renderer)
 	}
 }
 
 /// One model in the studio, ready to be drawn from any camera.
 pub struct Stage {
 	renderer: Renderer,
+	/// Draws the masks. None when `renderer` has nothing to spare for them.
+	outline: Option<Renderer>,
 }
 
 impl Stage {
@@ -352,7 +362,11 @@ impl Stage {
 		let over_time = picture && camera.edges == Edges::OverTime;
 		let [red, green, blue] = single(camera.backdrop);
 		let distance = (Vec3::from(single(camera.target_m)) - view.eye).length();
-		self.renderer.world_mut().apply([
+		let renderer = match &mut self.outline {
+			Some(outline) if pass == Pass::Mask => outline,
+			_ => &mut self.renderer,
+		};
+		renderer.world_mut().apply([
 			Op::SetCamera {
 				transform: Transform {
 					translation: view.eye.to_array(),
@@ -398,13 +412,10 @@ impl Stage {
 				visible: picture && camera.ground,
 			},
 		]);
-		self.renderer.advance(0.);
+		renderer.advance(0.);
 		let [width, height] = camera.size;
-		let rgba = self
-			.renderer
-			.render_to_rgba(width, height)
-			.map_err(failed)?;
-		let waiting = self.renderer.stats().waiting;
+		let rgba = renderer.render_to_rgba(width, height).map_err(failed)?;
+		let waiting = renderer.stats().waiting;
 
 		if waiting > 0 {
 			return Err(failed(format!("{waiting} parts were still being prepared")));
@@ -470,15 +481,36 @@ fn clay(glb: &[u8]) -> Option<Vec<u8>> {
 	))
 }
 
+/// A published model, ready for a stage.
+#[derive(Debug)]
+pub struct Model {
+	/// What a picture shows.
+	pub shown: Asset,
+	/// The same geometry as clay, when that is not what `shown` is. A mask says which
+	/// pixels the model covers, and no material or texture of a published model has a say
+	/// in that, so it is drawn without them for a small part of the work.
+	pub outline: Option<Asset>,
+}
+
 /// Loads a published model as the game does, with the textures beside it.
-pub fn model(folder: &Path, file: &str, as_clay: bool) -> Result<Asset> {
+pub fn model(folder: &Path, file: &str, as_clay: bool) -> Result<Model> {
 	let path = folder.join(file);
-	let mut bytes = fs::read(&path).map_err(|error| Failure::io("read", &path, &error))?;
-
-	if as_clay {
-		bytes = clay(&bytes).ok_or_else(|| unreadable(file, "it is not a glTF binary"))?;
-	}
-
-	Asset::from_slice_with(&bytes, |name| package::beside(folder, name))
-		.map_err(|error| unreadable(file, error))
+	let bytes = fs::read(&path).map_err(|error| Failure::io("read", &path, &error))?;
+	let load = |bytes: &[u8]| {
+		Asset::from_slice_with(bytes, |name| package::beside(folder, name))
+			.map_err(|error| unreadable(file, error))
+	};
+	let plain = clay(&bytes).ok_or_else(|| unreadable(file, "it is not a glTF binary"))?;
+	let plain = load(&plain)?;
+	Ok(if as_clay {
+		Model {
+			shown: plain,
+			outline: None,
+		}
+	} else {
+		Model {
+			shown: load(&bytes)?,
+			outline: Some(plain),
+		}
+	})
 }

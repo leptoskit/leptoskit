@@ -99,7 +99,7 @@ impl Bench {
 		let record = self.record()?;
 		let part = &record.outputs[0];
 		let folder = Store::open(&self.store())?.folder(&record.id);
-		let model = studio::model(&folder, &part.file, false)?;
+		let model = studio::model(&folder, &part.file, false)?.shown;
 		// A game holds a camera in single precision, so it narrows the file's numbers
 		// first, as the preview does.
 		let eye = Vec3::from(single(camera.eye_m));
@@ -675,7 +675,8 @@ fn clay_needs_no_texture() -> Result<()> {
 		Code::InvalidStore
 	);
 	let clay = studio::model(folder, "ball.glb", true)?;
-	let piece = clay.pieces().next().context("clay keeps the mesh")?;
+	ensure!(clay.outline.is_none(), "clay is its own outline");
+	let piece = clay.shown.pieces().next().context("clay keeps the mesh")?;
 	ensure!(piece.triangles().count() == mesh.faces.len());
 	ensure!(piece.material() == "skin", "and the name of its material");
 	Ok(())
@@ -1820,6 +1821,45 @@ fn camera_sized(camera: &Camera, size: [u32; 2]) -> Camera {
 	let mut sized = camera.clone();
 	sized.size = size;
 	sized
+}
+
+// A mask is drawn from clay, and says what the textured model would: every sample of every
+// edge is covered by the same geometry.
+#[test]
+#[ignore = "needs a GPU or a software Vulkan adapter"]
+fn a_mask_is_the_same_without_the_textures() -> Result<()> {
+	let bench = stone()?;
+	let record = bench.record()?;
+	let folder = Store::open(&bench.store())?.folder(&record.id);
+	let studio = Studio::open().context(NEEDS_GPU)?;
+	let alpha = |frame: &Frame| -> Vec<u8> {
+		let pixels = frame.rgba.as_chunks::<4>().0;
+		pixels.iter().map(|[_, _, _, alpha]| *alpha).collect()
+	};
+
+	for part in &record.outputs {
+		let model = || studio::model(&folder, &part.file, false);
+		let mut textured = model()?;
+		ensure!(textured.outline.take().is_some(), "clay stands in for it");
+		let mut whole = studio.stage(textured, part.measured.bounds_m)?;
+		let mut plain = studio.stage(model()?, part.measured.bounds_m)?;
+
+		for turn in [0., 50., 100., 220.] {
+			let camera = small(STONE_CAMERA, |_| {}).turned(turn);
+			let [whole, plain] = [
+				whole.draw(&camera, Pass::Mask)?,
+				plain.draw(&camera, Pass::Mask)?,
+			];
+			ensure!(alpha(&whole) == alpha(&plain), "{} at {turn}", part.file);
+			ensure!(whole.silhouette() == plain.silhouette());
+			ensure!(
+				alpha(&plain).iter().any(|&share| share > 0 && share < 255),
+				"some edge covers part of a pixel"
+			);
+		}
+	}
+
+	Ok(())
 }
 
 #[test]
