@@ -64,6 +64,11 @@ name = "still"
 harness = false
 required-features = ["renderer"]
 
+[[bench]]
+name = "crowd"
+harness = false
+required-features = ["renderer"]
+
 [features]
 default = ["renderer"]
 # The glTF loader, the retained scene, and the wgpu renderer. Without it the

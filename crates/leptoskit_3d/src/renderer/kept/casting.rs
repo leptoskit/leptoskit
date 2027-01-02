@@ -6,13 +6,13 @@
 
 use std::ops::Range;
 
-use glam::Mat4;
-
+use super::Dirty;
 use super::Group;
 use super::Kept;
 use super::Missing;
 use super::NONE;
 use super::Use;
+use super::record_dirty_run;
 use super::send;
 use crate::asset::AlphaMode;
 use crate::asset::MaskShadow;
@@ -26,6 +26,10 @@ use crate::morph_sums::MorphSource;
 
 /// How many bytes an instance has.
 const RECORD: usize = size_of::<CasterRecord>();
+/// Maximum disjoint dirty spans uploaded separately before falling back to one contiguous write.
+const MAX_PARTIAL_RUNS: usize = 16;
+/// Maximum dirty caster indices tracked before falling back to one contiguous write.
+const MAX_PARTIAL_DIRTY: usize = 128;
 
 #[derive(Default)]
 pub(in crate::renderer) struct Casting {
@@ -35,6 +39,10 @@ pub(in crate::renderer) struct Casting {
 	next: Vec<u32>,
 	/// The part that each instance on the GPU is of.
 	pub(super) instances: Vec<u32>,
+	/// Reusable dirty instance indices collected during `list_casters` for partial uploads.
+	dirty_indices: Vec<usize>,
+	/// Reusable coalesced dirty instance upload spans for partial shadow updates.
+	dirty_runs: Vec<Range<usize>>,
 	/// Its casters are kinds: one for all the parts that one draw can draw.
 	pub(in crate::renderer) list: CasterList,
 }
@@ -57,6 +65,7 @@ impl Group {
 			by_alpha: is_cut_out && shadow == MaskShadow::ByAlpha,
 			first_index: self.batch.first_index,
 			index_count: self.index_count,
+			vertex_count: 0,
 			vertex_offset: u64::from(self.batch.base_vertex) * size_of::<Vertex>() as u64,
 			skin_offset: None,
 			morphs: MorphSource::None,
@@ -105,6 +114,10 @@ impl Kept {
 	/// Lists what casts into each of `maps` shadow maps, and has the instances on
 	/// the GPU match.
 	pub(in crate::renderer) fn cast(&mut self, maps: usize, gpu: &Gpu) {
+		if !self.dirty.take(Dirty::CASTING) {
+			return;
+		}
+
 		let count: u32 = self
 			.casting
 			.parts
@@ -118,10 +131,26 @@ impl Kept {
 		}
 
 		let missing = self.list_casters(maps);
-		let records = self.casting.instances[missing.clone()]
-			.iter()
-			.map(|place| bytemuck::cast(self.caster_record(*place)));
-		send::<RECORD>(&self.casting.list.instances, gpu, missing.start, records);
+
+		if missing.is_empty() {
+			return;
+		}
+
+		if !self.casting.dirty_runs.is_empty() && self.casting.dirty_runs.len() <= MAX_PARTIAL_RUNS
+		{
+			for idx in 0..self.casting.dirty_runs.len() {
+				let run = self.casting.dirty_runs[idx].clone();
+				let records = self.casting.instances[run.clone()]
+					.iter()
+					.map(|place| bytemuck::cast(self.caster_record(*place)));
+				send::<RECORD>(&self.casting.list.instances, gpu, run.start, records);
+			}
+		} else {
+			let records = self.casting.instances[missing.clone()]
+				.iter()
+				.map(|place| bytemuck::cast(self.caster_record(*place)));
+			send::<RECORD>(&self.casting.list.instances, gpu, missing.start, records);
+		}
 	}
 
 	/// Lists what casts into each of `maps` shadow maps. Returns the instances to
@@ -131,12 +160,16 @@ impl Kept {
 			parts,
 			next,
 			instances,
+			dirty_indices,
+			dirty_runs,
 			list,
 		} = &mut self.casting;
 		let kinds = list.kinds();
 		let (tags, groups) = (&self.tags, &self.groups);
 		let kind = |place: u32| groups[tags[place as usize].group as usize].casts_as;
 
+		dirty_indices.clear();
+		dirty_runs.clear();
 		next.clear();
 		next.resize(maps * kinds, 0);
 
@@ -148,6 +181,7 @@ impl Kept {
 		instances.resize(list.lay_out(maps, next), NONE);
 		let mut missing = Missing::among(instances.len());
 		let marks = list.marks(maps);
+		let mut overflowed = false;
 
 		for (place, maps) in &*parts {
 			let kind = kind(*place);
@@ -159,17 +193,52 @@ impl Kept {
 				let instance = *next as usize;
 				*next += 1;
 				let before = std::mem::replace(&mut instances[instance], *place);
-				missing.add_if(before != *place || changed, instance);
+				let dirty = before != *place || changed;
+				missing.add_if(dirty, instance);
+				track_dirty_caster(dirty, instance, dirty_indices, &mut overflowed);
 				marks[map] = marks[map].and(mark);
 			});
 		}
 
+		coalesce_dirty_casters(dirty_indices, dirty_runs, overflowed);
 		missing.range()
 	}
 
 	pub(super) fn caster_record(&self, place: u32) -> CasterRecord {
-		let model = Mat4::from_cols_array_2d(&self.records[place as usize].model);
-		CasterRecord::new(&model, [NONE; 2])
+		CasterRecord::from_col_matrix(self.records[place as usize].model, [NONE; 2])
+	}
+}
+
+fn track_dirty_caster(
+	dirty: bool,
+	instance: usize,
+	dirty_indices: &mut Vec<usize>,
+	overflowed: &mut bool,
+) {
+	if !dirty || *overflowed {
+		return;
+	}
+
+	if dirty_indices.len() < MAX_PARTIAL_DIRTY {
+		dirty_indices.push(instance);
+	} else {
+		*overflowed = true;
+	}
+}
+
+fn coalesce_dirty_casters(
+	dirty_indices: &mut [usize],
+	dirty_runs: &mut Vec<Range<usize>>,
+	overflowed: bool,
+) {
+	if overflowed || dirty_indices.is_empty() {
+		return;
+	}
+
+	dirty_indices.sort_unstable();
+
+	for &index in dirty_indices.iter() {
+		record_dirty_run(dirty_runs, index);
 	}
 }
 

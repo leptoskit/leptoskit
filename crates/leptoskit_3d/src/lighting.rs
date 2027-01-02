@@ -654,6 +654,8 @@ pub(crate) struct ModernLightingState {
 	light_indices_buf: wgpu::Buffer,
 	shadow_pass_buf: wgpu::Buffer,
 	shadow_pass_stride: u64,
+	shadow_pass_staging: Vec<u8>,
+	cached_shadow_pass_bg: Option<(wgpu::TextureView, wgpu::BindGroup)>,
 	csm_resolution: u32,
 	csm_texture: wgpu::Texture,
 	csm_array_view: wgpu::TextureView,
@@ -664,6 +666,7 @@ pub(crate) struct ModernLightingState {
 	/// Reads the sun's maps as they are, to find what casts a shadow.
 	shadow_depth_sampler: wgpu::Sampler,
 	group3_bg: wgpu::BindGroup,
+	cached_group3_contacts: [Option<(wgpu::TextureView, wgpu::BindGroup)>; 2],
 	contact: ContactMap,
 	cull_bg: wgpu::BindGroup,
 	packed_lights: Vec<GpuPunctualLight>,
@@ -951,6 +954,8 @@ impl ModernLightingState {
 			light_indices_buf,
 			shadow_pass_buf,
 			shadow_pass_stride,
+			shadow_pass_staging: vec![0_u8; MAX_SHADOW_MAPS * shadow_pass_stride as usize],
+			cached_shadow_pass_bg: None,
 			csm_resolution,
 			csm_texture,
 			csm_array_view,
@@ -960,6 +965,7 @@ impl ModernLightingState {
 			shadow_cmp_sampler,
 			shadow_depth_sampler,
 			group3_bg,
+			cached_group3_contacts: [None, None],
 			contact,
 			cull_bg,
 			packed_lights: Vec::new(),
@@ -985,13 +991,37 @@ impl ModernLightingState {
 		self.csm_array_view = array_view;
 		self.csm_layer_views = layer_views;
 		self.held.cascades = [None; MAX_CASCADES];
+		self.cached_group3_contacts = [None, None];
 		self.bind_group3(device);
 	}
 
 	/// Has the meshes read this frame's contact shadows, or none.
 	pub fn read_contacts(&mut self, device: &wgpu::Device, contact: Option<ContactMap>) {
-		self.contact = contact.unwrap_or_else(|| ContactMap::unread(device));
+		let Some(contact) = contact else {
+			self.contact = ContactMap::unread(device);
+			self.cached_group3_contacts = [None, None];
+			self.bind_group3(device);
+			return;
+		};
+
+		if let Some(idx) = self.cached_group3_contacts.iter().position(|entry| {
+			entry
+				.as_ref()
+				.is_some_and(|(view, _)| *view == contact.found)
+		}) {
+			self.contact = contact;
+			self.group3_bg = self.cached_group3_contacts[idx]
+				.as_ref()
+				.expect("matched")
+				.1
+				.clone();
+			return;
+		}
+
+		self.contact = contact;
 		self.bind_group3(device);
+		self.cached_group3_contacts.swap(0, 1);
+		self.cached_group3_contacts[0] = Some((self.contact.found.clone(), self.group3_bg.clone()));
 	}
 
 	fn bind_group3(&mut self, device: &wgpu::Device) {
@@ -1226,42 +1256,52 @@ impl ModernLightingState {
 			})
 	}
 
-	/// Uploads shadow-pass uniforms for `maps` and binds them alongside `data_view`.
+	/// Uploads shadow-pass uniforms for `maps` and caches the bind group for `data_view`.
 	fn prepare_shadow_pass_bg(
-		&self,
+		&mut self,
 		device: &wgpu::Device,
 		queue: &wgpu::Queue,
 		maps: &[DrawnMap],
 		data_view: &wgpu::TextureView,
-	) -> wgpu::BindGroup {
+	) {
 		let stride = self.shadow_pass_stride as usize;
-		let mut staging = vec![0_u8; maps.len() * stride];
+		let total = maps.len() * stride;
+		let staging = &mut self.shadow_pass_staging[..total];
+		staging.fill(0);
 
 		for (map, slot) in maps.iter().zip(staging.chunks_exact_mut(stride)) {
 			let bytes = bytemuck::bytes_of(&map.from);
 			slot[..bytes.len()].copy_from_slice(bytes);
 		}
 
-		queue.write_buffer(&self.shadow_pass_buf, 0, &staging);
+		queue.write_buffer(&self.shadow_pass_buf, 0, staging);
 
-		device.create_bind_group(&wgpu::BindGroupDescriptor {
-			label: Some("leptoskit_3d shadow pass bg"),
-			layout: &self.shadow_pass_bgl,
-			entries: &[
-				wgpu::BindGroupEntry {
-					binding: 0,
-					resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-						buffer: &self.shadow_pass_buf,
-						offset: 0,
-						size: std::num::NonZeroU64::new(size_of::<ShadowPassUniform>() as u64),
-					}),
-				},
-				wgpu::BindGroupEntry {
-					binding: 1,
-					resource: wgpu::BindingResource::TextureView(data_view),
-				},
-			],
-		})
+		let hit = self
+			.cached_shadow_pass_bg
+			.as_ref()
+			.is_some_and(|(view, _)| view == data_view);
+
+		if !hit {
+			let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+				label: Some("leptoskit_3d shadow pass bg"),
+				layout: &self.shadow_pass_bgl,
+				entries: &[
+					wgpu::BindGroupEntry {
+						binding: 0,
+						resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+							buffer: &self.shadow_pass_buf,
+							offset: 0,
+							size: std::num::NonZeroU64::new(size_of::<ShadowPassUniform>() as u64),
+						}),
+					},
+					wgpu::BindGroupEntry {
+						binding: 1,
+						resource: wgpu::BindingResource::TextureView(data_view),
+					},
+				],
+			});
+			self.cached_shadow_pass_bg = Some((data_view.clone(), bg));
+		}
 	}
 
 	/// Draws the shadow maps that don't hold yet what they should.
@@ -1300,8 +1340,8 @@ impl ModernLightingState {
 			return;
 		}
 
-		let shadow_pass_bg =
-			self.prepare_shadow_pass_bg(device, queue, &maps[..plan.maps()], data_view);
+		self.prepare_shadow_pass_bg(device, queue, &maps[..plan.maps()], data_view);
+		let shadow_pass_bg = &self.cached_shadow_pass_bg.as_ref().expect("cached above").1;
 		let pipelines = self
 			.shadow_pipelines
 			.as_ref()
@@ -1319,7 +1359,7 @@ impl ModernLightingState {
 				.filter(|_| !casters.is_empty(i))
 				.and_then(|p| p.render_pass_timestamps(format!("csm_cascade_{i}")));
 			let mut pass = begin_map(encoder, "leptoskit_3d csm cascade", layer_view, ts);
-			pass.set_bind_group(0, &shadow_pass_bg, &[offset]);
+			pass.set_bind_group(0, shadow_pass_bg, &[offset]);
 			casters.draw(i, &mut pass, &pipelines.sun);
 			self.held.cascades[i] = Some(cascades[i]);
 			self.maps_drawn += 1;
@@ -1346,7 +1386,7 @@ impl ModernLightingState {
 					LOCAL_SHADOW_TILE_SIZE,
 					LOCAL_SHADOW_TILE_SIZE,
 				);
-				pass.set_bind_group(0, &shadow_pass_bg, &[offset]);
+				pass.set_bind_group(0, shadow_pass_bg, &[offset]);
 				casters.draw(map, &mut pass, &pipelines.spot);
 			}
 

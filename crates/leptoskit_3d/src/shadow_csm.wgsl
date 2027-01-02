@@ -70,12 +70,19 @@ fn data_texel(index: u32) -> vec4<f32> {
 	return textureLoad(data, vec2<u32>(index % DATA_WIDTH, index / DATA_WIDTH), 0);
 }
 
-fn joint(first: u32, index: u32) -> mat4x4<f32> {
-	let at = first + index * 3u;
-	let r0 = data_texel(at);
-	let r1 = data_texel(at + 1u);
-	let r2 = data_texel(at + 2u);
-	return transpose(mat4x4<f32>(r0, r1, r2, vec4<f32>(0.0, 0.0, 0.0, 1.0)));
+struct SkinRows {
+	r0: vec4<f32>,
+	r1: vec4<f32>,
+	r2: vec4<f32>,
+}
+
+fn add_joint_row(first: u32, index: u32, w: f32, rows: ptr<function, SkinRows>) {
+	if (w > 0.0) {
+		let at = first + index * 3u;
+		(*rows).r0 += data_texel(at) * w;
+		(*rows).r1 += data_texel(at + 1u) * w;
+		(*rows).r2 += data_texel(at + 2u) * w;
+	}
 }
 
 fn morph_delta(texel: u32) -> vec4<u32> {
@@ -119,11 +126,13 @@ fn place_skinned(vertex: ShadowVertex, skin: ShadowSkin, instance: ShadowInstanc
 	var position = vertex.position;
 	apply_morph(instance.params.y, vertex.index, &position);
 	let first = instance.params.x;
-	let skinning = joint(first, skin.joints.x) * skin.weights.x
-		+ joint(first, skin.joints.y) * skin.weights.y
-		+ joint(first, skin.joints.z) * skin.weights.z
-		+ joint(first, skin.joints.w) * skin.weights.w;
-	return cast_from(skinning * vec4<f32>(position, 1.0));
+	var rows = SkinRows(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+	add_joint_row(first, skin.joints.x, skin.weights.x, &rows);
+	add_joint_row(first, skin.joints.y, skin.weights.y, &rows);
+	add_joint_row(first, skin.joints.z, skin.weights.z, &rows);
+	add_joint_row(first, skin.joints.w, skin.weights.w, &rows);
+	let p = vec4<f32>(position, 1.0);
+	return cast_from(vec4<f32>(dot(rows.r0, p), dot(rows.r1, p), dot(rows.r2, p), 1.0));
 }
 
 @vertex

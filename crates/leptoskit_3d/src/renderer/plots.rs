@@ -40,7 +40,10 @@ impl Plots {
 	/// Notes where the model at `id` stands, if it is ground.
 	pub fn put(&mut self, id: NodeId, instance: &Instance) {
 		let Some(plot) = plot(instance) else {
-			self.remove(id);
+			if !self.by_node.is_empty() {
+				self.remove(id);
+			}
+
 			return;
 		};
 		let (rows, idle) = (&mut self.rows, &mut self.idle);
@@ -60,6 +63,10 @@ impl Plots {
 	/// The first texel of the plot of the model at `id`, or [`NONE`] where its mask
 	/// lies in the world.
 	pub fn of(&self, id: NodeId) -> u32 {
+		if self.by_node.is_empty() {
+			return NONE;
+		}
+
 		let index = self.by_node.get(&id);
 		index.map_or(NONE, |index| Self::START + index * 2)
 	}

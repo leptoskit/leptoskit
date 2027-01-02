@@ -30,7 +30,7 @@ const JOINT: usize = 3;
 
 /// The parts of a scene that moved, while its frames are mixed over time.
 #[derive(Default)]
-pub(super) struct Moved {
+pub(crate) struct Moved {
 	/// Whether they are, so that there is anything to do here.
 	pub on: bool,
 	/// Whether anything in the scene changed since the last frame.
@@ -39,16 +39,21 @@ pub(super) struct Moved {
 	/// set off, or took on another colour, and no pixel can tell.
 	pub is_sudden: bool,
 	/// The parts to draw, and one record for each.
-	pub records: Vec<MovedRecord>,
-	pub draws: Vec<Draw>,
+	pub(super) records: Vec<MovedRecord>,
+	/// Optional stable part key `(node, asset_node, first_index, asset_ptr)`
+	/// parallel to `records` for GPU compute-skinned motion matching.
+	pub(crate) record_parts: Vec<Option<(NodeId, usize, u32, usize)>>,
+	pub(crate) draws: Vec<Draw>,
 	/// The kept parts that moved, by their places, and their matrices before.
 	pub kept: Vec<(usize, Matrix)>,
 	/// The places of those that moved in the last frame, in order.
 	kept_last: Vec<usize>,
+	/// Reusable scratch buffer for sorting moved kept places without per-frame allocation.
+	kept_places: Vec<usize>,
 	/// How the models with a pose were drawn, by [`Posed::part`]: in the last
 	/// frame, and in this one.
 	last: Vec<Posed>,
-	now: Vec<Posed>,
+	pub(crate) now: Vec<Posed>,
 	/// How many of the last ones there still are.
 	met: usize,
 	/// The last frame's texels, which [`Posed`] points into.
@@ -60,16 +65,21 @@ pub(super) struct Moved {
 
 /// How a part of a model with a pose was drawn.
 #[derive(Clone, Copy)]
-struct Posed {
+pub(crate) struct Posed {
 	/// The model's node, the asset's node, and the first index of the primitive.
-	part: (NodeId, usize, u32),
+	pub(crate) part: (NodeId, usize, u32),
 	/// Where the asset is in memory.
-	asset: usize,
+	pub(crate) asset: usize,
+	/// Frame asset slot and mesh offsets for compute-skinned motion lookup.
+	pub(crate) asset_slot: usize,
+	pub(crate) base_vertex: u32,
+	pub(crate) skin_base: Option<u32>,
+	pub(crate) vertex_count: u32,
 	model: Matrix,
 	/// The first texels of its joints, and of its morph targets, or [`NONE`].
-	joints: u32,
-	morph: u32,
-	morphs: MorphSource,
+	pub(crate) joints: u32,
+	pub(crate) morph: u32,
+	pub(crate) morphs: MorphSource,
 	/// Whether it moved in that frame.
 	moves: bool,
 }
@@ -87,6 +97,7 @@ impl Moved {
 	pub fn rest(&mut self) {
 		if !self.records.iter().any(MovedRecord::moves) {
 			self.records.clear();
+			self.record_parts.clear();
 			self.draws.clear();
 		}
 
@@ -151,6 +162,7 @@ impl Moved {
 		self.now.clear();
 		self.met = 0;
 		self.records.clear();
+		self.record_parts.clear();
 		self.draws.clear();
 
 		if follows {
@@ -267,6 +279,12 @@ impl FrameScratch {
 		let mut posed = Posed {
 			part: (part.id, part.index, item.first_index),
 			asset: std::ptr::from_ref(part.asset) as usize,
+			asset_slot: item.asset,
+			base_vertex: (item.vertex_offset / size_of::<crate::asset::Vertex>() as u64) as u32,
+			skin_base: item
+				.skin_offset
+				.map(|offset| (offset / size_of::<crate::asset::SkinVertex>() as u64) as u32),
+			vertex_count: item.vertex_count,
 			model: record.model,
 			joints,
 			morph,
@@ -327,17 +345,40 @@ impl FrameScratch {
 			last.model,
 			[joints, morph, last_joints, last_morph],
 		));
-		self.moved.draws.push(Draw {
-			morphs,
-			..item.draw(instance)
+		self.moved.record_parts.push(was.is_none().then_some((
+			posed.part.0,
+			posed.part.1,
+			posed.part.2,
+			posed.asset,
+		)));
+		let can_join = self.moved.draws.last_mut().filter(|prev| {
+			prev.variant == item.variant
+				&& prev.asset == item.asset
+				&& prev.first_index == item.first_index
+				&& prev.index_count == item.index_count
+				&& prev.vertex_offset == item.vertex_offset
+				&& prev.skin_offset == item.skin_offset
+				&& prev.morphs == morphs
+				&& prev.instances.end == instance
 		});
+
+		if let Some(prev) = can_join {
+			prev.instances.end = instance + 1;
+		} else {
+			self.moved.draws.push(Draw {
+				morphs,
+				..item.draw(instance)
+			});
+		}
 	}
 
 	/// Lists the kept parts that `sight` sees and that moved, now or in the last
 	/// frame.
 	pub(super) fn trace_kept(&mut self, sight: &Sight<'_>) {
 		let mut parts = std::mem::take(&mut self.moved.kept);
-		let mut places: Vec<usize> = parts.iter().map(|(place, _)| *place).collect();
+		let mut places = std::mem::take(&mut self.moved.kept_places);
+		places.clear();
+		places.extend(parts.iter().map(|(place, _)| *place));
 		places.sort_unstable();
 
 		for place in &self.moved.kept_last {
@@ -348,7 +389,8 @@ impl FrameScratch {
 			}
 		}
 
-		self.moved.kept_last = places;
+		std::mem::swap(&mut self.moved.kept_last, &mut places);
+		self.moved.kept_places = places;
 		self.moved.is_sudden |= self.moved.met < self.moved.last.len();
 		parts.sort_unstable_by_key(|(place, _)| self.kept.group_of(*place));
 		let mut open = None;
@@ -362,6 +404,7 @@ impl FrameScratch {
 			self.moved
 				.records
 				.push(MovedRecord::new(model, last, [NONE; 4]));
+			self.moved.record_parts.push(None);
 			let group = self.kept.group_of(place);
 
 			if open == Some(group)

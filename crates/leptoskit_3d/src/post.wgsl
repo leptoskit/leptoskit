@@ -125,6 +125,7 @@ struct PostParams {
 @group(0) @binding(2) var aux_tex: texture_2d<f32>;
 @group(0) @binding(3) var linear_sampler: sampler;
 @group(0) @binding(4) var<storage, read> read_exposure: ExposureState;
+@group(0) @binding(5) var bloom_dst: texture_storage_2d<rgba16float, write>;
 
 struct FullscreenOut {
 	@builtin(position) clip: vec4<f32>,
@@ -189,35 +190,52 @@ fn downsample_13_tap(uv: vec2<f32>, dx: vec2<f32>, use_karis: bool) -> vec3<f32>
 		+ (j + k + l + m) * 0.125;
 }
 
-@fragment
-fn fs_bloom_prefilter(in: FullscreenOut) -> @location(0) vec4<f32> {
-	let dx = post.texel_bloom.xy;
-	let sampled = max(downsample_13_tap(in.uv, dx, true), vec3<f32>(0.0));
+fn upsample_9_tap(uv: vec2<f32>, r: vec2<f32>) -> vec3<f32> {
+	let a = textureSampleLevel(src_tex, linear_sampler, uv + vec2<f32>(-r.x,  r.y), 0.0).rgb;
+	let b = textureSampleLevel(src_tex, linear_sampler, uv + vec2<f32>( 0.0,  r.y), 0.0).rgb;
+	let c = textureSampleLevel(src_tex, linear_sampler, uv + vec2<f32>( r.x,  r.y), 0.0).rgb;
+	let d = textureSampleLevel(src_tex, linear_sampler, uv + vec2<f32>(-r.x,  0.0), 0.0).rgb;
+	let e = textureSampleLevel(src_tex, linear_sampler, uv,                         0.0).rgb;
+	let f = textureSampleLevel(src_tex, linear_sampler, uv + vec2<f32>( r.x,  0.0), 0.0).rgb;
+	let g = textureSampleLevel(src_tex, linear_sampler, uv + vec2<f32>(-r.x, -r.y), 0.0).rgb;
+	let h = textureSampleLevel(src_tex, linear_sampler, uv + vec2<f32>( 0.0, -r.y), 0.0).rgb;
+	let i = textureSampleLevel(src_tex, linear_sampler, uv + vec2<f32>( r.x, -r.y), 0.0).rgb;
+	return (e * 4.0 + (b + d + f + h) * 2.0 + (a + c + g + i)) * (1.0 / 16.0);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_bloom_prefilter(@builtin(global_invocation_id) gid: vec3<u32>) {
+	let dims = textureDimensions(bloom_dst);
+	if (gid.x >= dims.x || gid.y >= dims.y) {
+		return;
+	}
+	let uv = (vec2<f32>(gid.xy) + 0.5) / vec2<f32>(dims);
+	let sampled = max(downsample_13_tap(uv, post.texel_bloom.xy, true), vec3<f32>(0.0));
 	let bright = soft_threshold(sampled, post.texel_bloom.z, post.texel_bloom.w);
-	return vec4<f32>(bright, 1.0);
+	textureStore(bloom_dst, vec2<i32>(gid.xy), vec4<f32>(bright, 1.0));
 }
 
-@fragment
-fn fs_bloom_downsample(in: FullscreenOut) -> @location(0) vec4<f32> {
-	let sampled = max(downsample_13_tap(in.uv, post.texel_bloom.xy, false), vec3<f32>(0.0));
-	return vec4<f32>(sampled, 1.0);
+@compute @workgroup_size(8, 8, 1)
+fn cs_bloom_downsample(@builtin(global_invocation_id) gid: vec3<u32>) {
+	let dims = textureDimensions(bloom_dst);
+	if (gid.x >= dims.x || gid.y >= dims.y) {
+		return;
+	}
+	let uv = (vec2<f32>(gid.xy) + 0.5) / vec2<f32>(dims);
+	let sampled = max(downsample_13_tap(uv, post.texel_bloom.xy, false), vec3<f32>(0.0));
+	textureStore(bloom_dst, vec2<i32>(gid.xy), vec4<f32>(sampled, 1.0));
 }
 
-@fragment
-fn fs_bloom_upsample(in: FullscreenOut) -> @location(0) vec4<f32> {
-	let r = post.texel_bloom.xy * post.flags.z;
-	let a = textureSampleLevel(src_tex, linear_sampler, in.uv + vec2<f32>(-r.x,  r.y), 0.0).rgb;
-	let b = textureSampleLevel(src_tex, linear_sampler, in.uv + vec2<f32>( 0.0,  r.y), 0.0).rgb;
-	let c = textureSampleLevel(src_tex, linear_sampler, in.uv + vec2<f32>( r.x,  r.y), 0.0).rgb;
-	let d = textureSampleLevel(src_tex, linear_sampler, in.uv + vec2<f32>(-r.x,  0.0), 0.0).rgb;
-	let e = textureSampleLevel(src_tex, linear_sampler, in.uv,                         0.0).rgb;
-	let f = textureSampleLevel(src_tex, linear_sampler, in.uv + vec2<f32>( r.x,  0.0), 0.0).rgb;
-	let g = textureSampleLevel(src_tex, linear_sampler, in.uv + vec2<f32>(-r.x, -r.y), 0.0).rgb;
-	let h = textureSampleLevel(src_tex, linear_sampler, in.uv + vec2<f32>( 0.0, -r.y), 0.0).rgb;
-	let i = textureSampleLevel(src_tex, linear_sampler, in.uv + vec2<f32>( r.x, -r.y), 0.0).rgb;
-	let tent = (e * 4.0 + (b + d + f + h) * 2.0 + (a + c + g + i)) * (1.0 / 16.0);
-	let base = textureSampleLevel(aux_tex, linear_sampler, in.uv, 0.0).rgb;
-	return vec4<f32>(base + tent, 1.0);
+@compute @workgroup_size(8, 8, 1)
+fn cs_bloom_upsample(@builtin(global_invocation_id) gid: vec3<u32>) {
+	let dims = textureDimensions(bloom_dst);
+	if (gid.x >= dims.x || gid.y >= dims.y) {
+		return;
+	}
+	let uv = (vec2<f32>(gid.xy) + 0.5) / vec2<f32>(dims);
+	let tent = upsample_9_tap(uv, post.texel_bloom.xy * post.flags.z);
+	let base = textureSampleLevel(aux_tex, linear_sampler, uv, 0.0).rgb;
+	textureStore(bloom_dst, vec2<i32>(gid.xy), vec4<f32>(base + tent, 1.0));
 }
 
 // --- Filmic Tonemappers ---

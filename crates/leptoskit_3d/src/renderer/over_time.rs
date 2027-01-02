@@ -25,6 +25,7 @@ use super::ViewParams;
 use super::adapting::Adapting;
 use super::moved::Moved;
 use super::scene_texture;
+use crate::compute_skin::DeformedFrame;
 use crate::gpu::Gpu;
 use crate::gpu::Variant;
 use crate::gpu::texture_entry;
@@ -166,6 +167,7 @@ pub(super) struct Drawn<'a> {
 	pub moved: &'a Moved,
 	pub assets: &'a [Arc<GpuAsset>],
 	pub morph_sums: &'a wgpu::BindGroup,
+	pub deformed: Option<&'a DeformedFrame<'a>>,
 	pub exposure: f32,
 	/// Whether anything in it differs from the last one.
 	pub is_new: bool,
@@ -210,8 +212,8 @@ struct Pipelines {
 	motion_layout: wgpu::BindGroupLayout,
 	resolve_layout: wgpu::BindGroupLayout,
 	camera: wgpu::RenderPipeline,
-	/// Static parts then skinned ones, for each of [`HIDDEN`].
-	moved: [[wgpu::RenderPipeline; 2]; 3],
+	/// Static parts, skinned parts, then pre-deformed compute-skinned parts, for each of [`HIDDEN`].
+	moved: [[wgpu::RenderPipeline; 3]; 3],
 	resolve: wgpu::RenderPipeline,
 	/// A sampler that blends texels, then one that takes the nearest.
 	samplers: [wgpu::Sampler; 2],
@@ -223,6 +225,8 @@ pub(super) struct OverTime {
 	resolve_uniform: wgpu::Buffer,
 	moved: Growable,
 	textures: Option<Textures>,
+	cached_motion_bg: Option<(wgpu::TextureView, wgpu::BindGroup)>,
+	cached_resolve_bgs: [Option<(wgpu::TextureView, wgpu::TextureView, wgpu::BindGroup)>; 2],
 	/// Whether the motion there is of a frame in which nothing moved.
 	rests: bool,
 	/// Which of the two pictures the last frame wrote.
@@ -254,6 +258,8 @@ impl OverTime {
 			resolve_uniform: uniform("leptoskit_3d over time", size_of::<ResolveUniform>() as u64),
 			moved: Growable::new("leptoskit_3d moved parts", wgpu::BufferUsages::VERTEX),
 			textures: None,
+			cached_motion_bg: None,
+			cached_resolve_bgs: [None, None],
 			rests: false,
 			latest: 0,
 			last: None,
@@ -275,6 +281,8 @@ impl OverTime {
 
 		if self.textures.as_ref().is_none_or(|kept| kept.size != size) {
 			self.textures = Some(Textures::new(gpu, size));
+			self.cached_motion_bg = None;
+			self.cached_resolve_bgs = [None, None];
 			self.rests = false;
 			self.last = None;
 		}
@@ -389,23 +397,36 @@ impl OverTime {
 		);
 
 		let Moved { records, draws, .. } = drawn.moved;
-		self.moved
-			.upload(device, queue, bytemuck::cast_slice(records));
-		let inputs = device.create_bind_group(&wgpu::BindGroupDescriptor {
-			label: Some("leptoskit_3d motion"),
-			layout: &self.pipelines.motion_layout,
-			entries: &[
-				wgpu::BindGroupEntry {
-					binding: 0,
-					resource: self.motion_uniform.as_entire_binding(),
-				},
-				wgpu::BindGroupEntry {
-					binding: 1,
-					resource: wgpu::BindingResource::TextureView(depth),
-				},
-			],
-		});
 
+		if !records.is_empty() {
+			self.moved
+				.upload(device, queue, bytemuck::cast_slice(records));
+		}
+
+		let motion_hit = self
+			.cached_motion_bg
+			.as_ref()
+			.is_some_and(|(cached_depth, _)| cached_depth == depth);
+
+		if !motion_hit {
+			let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+				label: Some("leptoskit_3d motion"),
+				layout: &self.pipelines.motion_layout,
+				entries: &[
+					wgpu::BindGroupEntry {
+						binding: 0,
+						resource: self.motion_uniform.as_entire_binding(),
+					},
+					wgpu::BindGroupEntry {
+						binding: 1,
+						resource: wgpu::BindingResource::TextureView(depth),
+					},
+				],
+			});
+			self.cached_motion_bg = Some((depth.clone(), bg));
+		}
+
+		let inputs = &self.cached_motion_bg.as_ref().expect("cached above").1;
 		let textures = self.textures.as_ref().expect("a frame has begun");
 		let timestamps = profiler.and_then(|p| p.render_pass_timestamps("motion"));
 		let mut pass = begin_pass(
@@ -415,7 +436,7 @@ impl OverTime {
 			timestamps,
 		);
 		pass.set_bind_group(0, drawn.globals, &[0]);
-		pass.set_bind_group(1, &inputs, &[]);
+		pass.set_bind_group(1, inputs, &[]);
 		pass.set_pipeline(&self.pipelines.camera);
 		pass.draw(0..3, 0..1);
 
@@ -424,25 +445,10 @@ impl OverTime {
 		};
 
 		pass.set_vertex_buffer(1, moved.slice(..));
+		let mut state = MotionBindState::default();
 
-		for draw in draws {
-			let asset = &drawn.assets[draw.asset];
-			let skin = draw.skin_offset.zip(asset.skin.as_ref());
-			let pipelines = &self.pipelines.moved[hidden_side(draw.variant)];
-			pass.set_pipeline(&pipelines[usize::from(skin.is_some())]);
-			pass.set_bind_group(2, asset.morphs(draw.morphs, drawn.morph_sums), &[]);
-			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
-			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
-
-			if let Some((offset, skin)) = skin {
-				pass.set_vertex_buffer(2, skin.slice(offset..));
-			}
-
-			pass.draw_indexed(
-				draw.first_index..draw.first_index + draw.index_count,
-				0,
-				draw.instances.clone(),
-			);
+		for (draw_idx, draw) in draws.iter().enumerate() {
+			state.draw_part(&mut pass, &self.pipelines.moved, drawn, draw_idx, draw);
 		}
 	}
 
@@ -495,26 +501,52 @@ impl OverTime {
 
 			let last = &textures.pictures[self.latest];
 			let next = 1 - self.latest;
-			let view = wgpu::BindingResource::TextureView;
-			let resources = [
-				self.resolve_uniform.as_entire_binding(),
-				view(drawn.picture),
-				view(depth),
-				view(&textures.motion),
-				view(last),
-				wgpu::BindingResource::Sampler(&self.pipelines.samplers[0]),
-				wgpu::BindingResource::Sampler(&self.pipelines.samplers[1]),
-			];
-			let entries: Vec<_> = (0..)
-				.zip(resources)
-				.map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
-				.collect();
-			let inputs = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
-				label: Some("leptoskit_3d over time"),
-				layout: &self.pipelines.resolve_layout,
-				entries: &entries,
-			});
+			let slot = &mut self.cached_resolve_bgs[self.latest];
+			let hit = slot
+				.as_ref()
+				.is_some_and(|(pic, dep, _)| pic == drawn.picture && dep == depth);
 
+			if !hit {
+				let view = wgpu::BindingResource::TextureView;
+				let entries = [
+					wgpu::BindGroupEntry {
+						binding: 0,
+						resource: self.resolve_uniform.as_entire_binding(),
+					},
+					wgpu::BindGroupEntry {
+						binding: 1,
+						resource: view(drawn.picture),
+					},
+					wgpu::BindGroupEntry {
+						binding: 2,
+						resource: view(depth),
+					},
+					wgpu::BindGroupEntry {
+						binding: 3,
+						resource: view(&textures.motion),
+					},
+					wgpu::BindGroupEntry {
+						binding: 4,
+						resource: view(last),
+					},
+					wgpu::BindGroupEntry {
+						binding: 5,
+						resource: wgpu::BindingResource::Sampler(&self.pipelines.samplers[0]),
+					},
+					wgpu::BindGroupEntry {
+						binding: 6,
+						resource: wgpu::BindingResource::Sampler(&self.pipelines.samplers[1]),
+					},
+				];
+				let bg = gpu.device().create_bind_group(&wgpu::BindGroupDescriptor {
+					label: Some("leptoskit_3d over time"),
+					layout: &self.pipelines.resolve_layout,
+					entries: &entries,
+				});
+				*slot = Some((drawn.picture.clone(), depth.clone(), bg));
+			}
+
+			let inputs = &slot.as_ref().expect("cached above").2;
 			let timestamps = profiler.and_then(|p| p.render_pass_timestamps("over_time"));
 			let mut pass = begin_pass(
 				encoder,
@@ -523,7 +555,7 @@ impl OverTime {
 				timestamps,
 			);
 			pass.set_pipeline(&self.pipelines.resolve);
-			pass.set_bind_group(0, &inputs, &[]);
+			pass.set_bind_group(0, inputs, &[]);
 			pass.draw(0..3, 0..1);
 			drop(pass);
 			self.latest = next;
@@ -536,6 +568,146 @@ impl OverTime {
 	/// Whether the picture would still get better if nothing changed.
 	pub fn is_settling(&self) -> bool {
 		self.still < PLACES
+	}
+}
+
+/// Tracks redundant GPU state bindings across moved-part draws in one motion pass.
+#[derive(Default)]
+struct MotionBindState {
+	pipe: Option<(usize, usize)>,
+	morphs: Option<(usize, crate::morph_sums::MorphSource)>,
+	asset: Option<usize>,
+	vb0: Option<(usize, u64)>,
+	vb2: Option<(usize, u64)>,
+}
+
+impl MotionBindState {
+	fn draw_part(
+		&mut self,
+		pass: &mut wgpu::RenderPass<'_>,
+		pipelines: &[[wgpu::RenderPipeline; 3]; 3],
+		drawn: &Drawn<'_>,
+		draw_idx: usize,
+		draw: &super::Draw,
+	) {
+		let asset = &drawn.assets[draw.asset];
+		let deformed_items = drawn
+			.deformed
+			.filter(|frame| frame.prev_buf.is_some())
+			.and_then(|frame| frame.moved_items(draw_idx));
+
+		if let (Some(frame), Some(prev_buf), Some(items)) = (
+			drawn.deformed,
+			drawn.deformed.and_then(|frame| frame.prev_buf),
+			deformed_items,
+		) {
+			self.bind_pipeline(pass, pipelines, (hidden_side(draw.variant), 2));
+			self.bind_asset(pass, draw.asset, asset);
+			let indices = draw.first_index..draw.first_index + draw.index_count;
+			self.draw_deformed(pass, frame, prev_buf, indices, items);
+			return;
+		}
+
+		let skin = draw.skin_offset.zip(asset.skin.as_ref());
+		self.bind_pipeline(
+			pass,
+			pipelines,
+			(hidden_side(draw.variant), usize::from(skin.is_some())),
+		);
+
+		if self.morphs != Some((draw.asset, draw.morphs)) {
+			pass.set_bind_group(2, asset.morphs(draw.morphs, drawn.morph_sums), &[]);
+			self.morphs = Some((draw.asset, draw.morphs));
+		}
+
+		self.bind_asset(pass, draw.asset, asset);
+
+		if self.vb0 != Some((draw.asset, draw.vertex_offset)) {
+			pass.set_vertex_buffer(0, asset.vertices.slice(draw.vertex_offset..));
+			self.vb0 = Some((draw.asset, draw.vertex_offset));
+		}
+
+		if let Some((offset, skin_buf)) = skin
+			&& self.vb2 != Some((draw.asset, offset))
+		{
+			pass.set_vertex_buffer(2, skin_buf.slice(offset..));
+			self.vb2 = Some((draw.asset, offset));
+		}
+
+		pass.draw_indexed(
+			draw.first_index..draw.first_index + draw.index_count,
+			0,
+			draw.instances.clone(),
+		);
+	}
+
+	fn bind_pipeline(
+		&mut self,
+		pass: &mut wgpu::RenderPass<'_>,
+		pipelines: &[[wgpu::RenderPipeline; 3]; 3],
+		key: (usize, usize),
+	) {
+		if self.pipe != Some(key) {
+			pass.set_pipeline(&pipelines[key.0][key.1]);
+			self.pipe = Some(key);
+		}
+	}
+
+	fn bind_asset(&mut self, pass: &mut wgpu::RenderPass<'_>, asset_idx: usize, asset: &GpuAsset) {
+		if self.asset != Some(asset_idx) {
+			pass.set_index_buffer(asset.indices.slice(..), wgpu::IndexFormat::Uint32);
+			self.asset = Some(asset_idx);
+		}
+	}
+
+	fn draw_deformed(
+		&mut self,
+		pass: &mut wgpu::RenderPass<'_>,
+		frame: &DeformedFrame<'_>,
+		prev_buf: &wgpu::Buffer,
+		indices: std::ops::Range<u32>,
+		items: &[(u32, u32, u32)],
+	) {
+		let stride = size_of::<crate::asset::Vertex>() as u64;
+
+		for &(cur_base, raw_prev_base, inst) in items {
+			let prev_base = if frame.resting {
+				cur_base
+			} else {
+				raw_prev_base
+			};
+
+			if cur_base == prev_base {
+				self.bind_deformed_whole(pass, frame.cur_buf, prev_buf);
+				pass.draw_indexed(indices.clone(), cur_base as i32, inst..inst + 1);
+				continue;
+			}
+
+			let cur_off = u64::from(cur_base) * stride;
+			let prev_off = u64::from(prev_base) * stride;
+			pass.set_vertex_buffer(0, frame.cur_buf.slice(cur_off..));
+			pass.set_vertex_buffer(2, prev_buf.slice(prev_off..));
+			self.vb0 = Some((usize::MAX, cur_off));
+			self.vb2 = Some((usize::MAX, prev_off));
+			pass.draw_indexed(indices.clone(), 0, inst..inst + 1);
+		}
+	}
+
+	fn bind_deformed_whole(
+		&mut self,
+		pass: &mut wgpu::RenderPass<'_>,
+		cur_buf: &wgpu::Buffer,
+		prev_buf: &wgpu::Buffer,
+	) {
+		if self.vb0 != Some((usize::MAX, 0)) {
+			pass.set_vertex_buffer(0, cur_buf.slice(..));
+			self.vb0 = Some((usize::MAX, 0));
+		}
+
+		if self.vb2 != Some((usize::MAX, 0)) {
+			pass.set_vertex_buffer(2, prev_buf.slice(..));
+			self.vb2 = Some((usize::MAX, 0));
+		}
 	}
 }
 
@@ -726,10 +898,20 @@ impl Pipelines {
 			moved: HIDDEN.map(|hidden| {
 				let [position, instance, skin] =
 					crate::gpu::moved_vertex_layouts::<MovedRecord>().map(Some);
+				let deformed = crate::gpu::moved_deformed_vertex_layouts::<MovedRecord>().map(Some);
 				let skinned = [position.clone(), instance.clone(), skin];
 				[
 					moved("vs_moved", &[position, instance], hidden),
 					moved("vs_moved_skinned", &skinned, hidden),
+					pipeline(
+						"leptoskit_3d moved deformed",
+						&shapes[..2],
+						&motion,
+						["vs_moved_deformed", "fs_moved"],
+						&deformed,
+						hidden,
+						MOTION_FORMAT.into(),
+					),
 				]
 			}),
 			resolve: pipeline(

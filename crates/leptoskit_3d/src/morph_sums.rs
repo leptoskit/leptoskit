@@ -59,7 +59,7 @@ impl SlopesAt {
 }
 
 /// Where a draw reads its morph targets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum MorphSource {
 	/// It has none at work.
 	None,
@@ -82,11 +82,13 @@ pub(crate) struct MorphSums {
 	surface: Vec<[f32; 9]>,
 	halves: Vec<f16>,
 	uploaded: Option<Uploaded>,
+	upload_gen: u64,
 }
 
 /// The texture the shader reads, which grows as needed.
 struct Uploaded {
 	texture: wgpu::Texture,
+	view: wgpu::TextureView,
 	group: wgpu::BindGroup,
 	rows: u32,
 }
@@ -192,7 +194,10 @@ impl MorphSums {
 
 		let uploaded = match self.uploaded.take() {
 			Some(uploaded) if uploaded.rows >= rows => uploaded,
-			_ => Uploaded::new(gpu.device(), shared, rows.next_power_of_two()),
+			_ => {
+				self.upload_gen = self.upload_gen.wrapping_add(1);
+				Uploaded::new(gpu.device(), shared, rows.next_power_of_two())
+			}
 		};
 
 		gpu.queue().write_texture(
@@ -219,6 +224,15 @@ impl MorphSums {
 			.as_ref()
 			.map_or(&shared.no_morphs, |uploaded| &uploaded.group)
 	}
+
+	/// Raw texture view and reallocation generation for GPU compute skinning.
+	pub fn view_with_gen<'a>(&'a self, shared: &'a Shared) -> (&'a wgpu::TextureView, u64) {
+		self.uploaded
+			.as_ref()
+			.map_or((&shared.no_morphs_view, 0), |uploaded| {
+				(&uploaded.view, self.upload_gen)
+			})
+	}
 }
 
 impl Uploaded {
@@ -241,6 +255,7 @@ impl Uploaded {
 		let group = shared.morph_group(device, &view);
 		Self {
 			texture,
+			view,
 			group,
 			rows,
 		}

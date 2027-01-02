@@ -327,6 +327,8 @@ pub(crate) struct GpuAsset {
 	/// Optional 8-bone skinning storage buffer for Modern GPU compute skinning.
 	/// See [`Self::skin8`].
 	skin8: OnceLock<wgpu::Buffer>,
+	/// Whether this asset has genuine secondary bone influences (`JOINTS_1`/`WEIGHTS_1`).
+	pub has_eight_bones: bool,
 	pub indices: wgpu::Buffer,
 	pub morphs: Option<wgpu::BindGroup>,
 	/// Raw morph texture view for Modern GPU compute skinning pre-pass.
@@ -463,6 +465,17 @@ impl GpuAsset {
 		}))
 	}
 
+	/// Returns the GPU storage buffer carrying skin weights for live compute
+	/// skinning, alongside whether it stores 8-bone (`SkinVertex8`) or 4-bone
+	/// (`SkinVertex`) records.
+	pub fn skin_storage(&self) -> Option<(&wgpu::Buffer, bool)> {
+		if self.has_eight_bones {
+			self.skin8.get().map(|buf| (buf, true))
+		} else {
+			self.skin.as_ref().map(|buf| (buf, false))
+		}
+	}
+
 	/// Uploads an asset: one buffer each for its vertices, skins, and
 	/// indices, a texture of its morph deltas, and a bind group per
 	/// material. Textures come from `store`, which uploads an image once for
@@ -513,13 +526,29 @@ impl GpuAsset {
 				wgpu::BufferUsages::VERTEX,
 			)
 		});
+		let skin_usage = if caps.supports_compute {
+			wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE
+		} else {
+			wgpu::BufferUsages::VERTEX
+		};
 		let skin = (!arrays.skin_vertices.is_empty()).then(|| {
 			buffer(
 				"leptoskit_3d skin",
 				bytemuck::cast_slice(&arrays.skin_vertices),
-				wgpu::BufferUsages::VERTEX,
+				skin_usage,
 			)
 		});
+		let has_eight_bones = !arrays.skin_vertices_8.is_empty();
+		let skin8 = OnceLock::new();
+
+		if has_eight_bones && caps.supports_compute {
+			let _ = skin8.set(buffer(
+				"leptoskit_3d skin8",
+				bytemuck::cast_slice(&arrays.skin_vertices_8),
+				wgpu::BufferUsages::STORAGE,
+			));
+		}
+
 		let indices = buffer(
 			"leptoskit_3d indices",
 			bytemuck::cast_slice(&arrays.indices),
@@ -771,7 +800,8 @@ impl GpuAsset {
 			ink,
 			knockout,
 			skin,
-			skin8: OnceLock::new(),
+			skin8,
+			has_eight_bones,
 			indices,
 			morphs,
 			morphs_view,

@@ -130,15 +130,11 @@ fn outline_skinned_vertex(vertex: OutlineVertex, skin: Skin, instance: OutlineIn
 	var position = vertex.position;
 	var normal = vertex.normal;
 	morph(instance.params.y, vertex.index, &position, &normal);
-	let first = instance.params.x;
-	let skinning = joint(first, skin.joints.x) * skin.weights.x
-		+ joint(first, skin.joints.y) * skin.weights.y
-		+ joint(first, skin.joints.z) * skin.weights.z
-		+ joint(first, skin.joints.w) * skin.weights.w;
-	let m = mat3x3<f32>(skinning[0].xyz, skinning[1].xyz, skinning[2].xyz);
+	let rows = skin_rows(instance.params.x, skin);
+	let m = skin_linear(rows);
 	let world_normal = outline_normal(m, ink_vertex.xyz, normal, vertex.normal);
 	let local = local_position(vertex.position, instance.params.w);
-	return outline(skinning * vec4<f32>(position, 1.0), world_normal, local, instance.ink, ink_vertex.w + 1.0, instance.params.z);
+	return outline(skin_position(rows, position), world_normal, local, instance.ink, ink_vertex.w + 1.0, instance.params.z);
 }
 
 // The line's colour, exactly as the style or the part set it: no exposure
