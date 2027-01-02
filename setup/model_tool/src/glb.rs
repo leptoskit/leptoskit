@@ -36,9 +36,10 @@ pub const UV0_OFFSET: usize = 40;
 pub const UV1_OFFSET: usize = 48;
 pub const STRIDE: usize = 56;
 
+/// The vertices and indices of a mesh, or None when they are more than 16-bit indices reach.
 // Index the full corner because UV seams and mirrored tangent frames
 // must survive flattening. First use fixes the order of the vertex bytes.
-pub fn vertex_data(mesh: &Mesh, visibility: &[f32]) -> (Vec<u8>, Vec<u16>) {
+pub fn vertex_data(mesh: &Mesh, visibility: &[f32]) -> Option<(Vec<u8>, Vec<u16>)> {
 	let mut ids = FxHashMap::default();
 	let mut data = Vec::with_capacity(mesh.points.len() * STRIDE);
 	let mut indices = Vec::with_capacity(mesh.faces.len() * 3);
@@ -49,8 +50,8 @@ pub fn vertex_data(mesh: &Mesh, visibility: &[f32]) -> (Vec<u8>, Vec<u16>) {
 			corner.uv.map(f32::to_bits),
 			corner.tangent.map(f32::to_bits),
 		);
+		let next = u16::try_from(data.len() / STRIDE).ok();
 		let index = ids.entry(key).or_insert_with(|| {
-			let index = u16::try_from(data.len() / STRIDE).expect("fixed stone fits u16");
 			for component in mesh.points[corner.point]
 				.to_array()
 				.into_iter()
@@ -62,16 +63,17 @@ pub fn vertex_data(mesh: &Mesh, visibility: &[f32]) -> (Vec<u8>, Vec<u16>) {
 				let value = component + 0.; // Canonicalise negative zero.
 				data.extend(value.to_le_bytes());
 			}
-			index
+			next
 		});
-		indices.push(*index);
+		indices.push((*index)?);
 	}
 
-	(data, indices)
+	Some((data, indices))
 }
 
 pub fn encode(mesh: &Mesh) -> Vec<u8> {
-	let (mut data, indices) = vertex_data(mesh, &kernel::visibility(mesh));
+	let (mut data, indices) =
+		vertex_data(mesh, &kernel::visibility(mesh)).expect("fixed stone fits u16");
 	let offset = data.len();
 	let count = offset / STRIDE;
 	let [min, max] = kernel::bounds(mesh.points.iter().copied()).map(|v| v.to_array());

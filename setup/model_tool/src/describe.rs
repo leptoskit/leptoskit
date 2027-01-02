@@ -1,17 +1,21 @@
 //! What an agent needs before writing a recipe or a camera: fields, units, limits and
 //! failures. Limits come from the constants that validation enforces.
 use crate::{
+	basis::{MARKS, MAX_FACES, MAX_MODES, MAX_POINTS, MAX_REGIONS},
 	camera::{self, AMBIENT, CLIP, DISTANCE_M, EXPOSURE, FOV_DEG, INTENSITY, MAX_NAME, SIDE},
 	evaluate::MAX_RAY_TESTS,
 	failure::{Code, Failure, Result},
+	fit::MAX_TURN_DEG,
 	picture::{SHEET_SIDE, THRESHOLD, VIEWS},
 	recipe::{
-		EXPONENT, MAX_LEVELS, MAX_LOBES, MAX_METRES, MAX_NODES, MAX_ROWS, MAX_SEGMENTS, MAX_STEPS,
-		MAX_TRIANGLES, MAX_WAVES, OPERATIONS, VERSION,
+		CAMERA_DISTANCE_M, EXPONENT, ITERATIONS, MAX_LEVELS, MAX_LOBES, MAX_METRES, MAX_MOVE_MM,
+		MAX_NODES, MAX_ROWS, MAX_SEGMENTS, MAX_SIGMA, MAX_SOLVES, MAX_STEPS, MAX_TRIANGLES,
+		MAX_WAVES, OPERATIONS, SPREAD_MM, VERSION, VIEW_WEIGHT,
 	},
 	serve::{MAX_LINE, SERVED},
 	store::{CACHE_BYTES, REVISIONS_KEPT},
 	studio::GROUND_SPAN,
+	trace::{LEAST_MARKS, MAX_HELD_OUT, OUTLINE, VIEWS as VIEWS_FITTED},
 };
 use serde_json::{Value, json};
 
@@ -25,6 +29,8 @@ pub const CAMERA_EXAMPLE: &str = r#"{"version": 1, "name": "front", "eyeM": [0, 
 pub struct Example {
 	pub name: &'static str,
 	pub recipe: &'static str,
+	/// Whether it has a fit with a warp after it, for `bench fit`.
+	pub fits: bool,
 }
 
 fn revolve() -> Value {
@@ -86,6 +92,124 @@ fn revolve() -> Value {
 			 precision; `field` names the row",
 			"check-failed: the file misses `checks` of its output; `next` holds an edit that \
 			 was tried and passes, or says that no value of that field can",
+		],
+	})
+}
+
+fn basis_file() -> Value {
+	json!({
+		"kind": "basis",
+		"layout": "the bytes LKSB, then little-endian: u32 1, u32 length of the header, the \
+			header (one JSON object, padded with spaces to a multiple of 4), f32 points[points][3] \
+			in metres, u32 corners[faces][3] counter-clockwise from outside, f32 uv[faces][3][2], \
+			f32 modes[modes][points][3]",
+		"header": {
+			"points": format!("number of welded points, at most {MAX_POINTS}"),
+			"faces": format!("number of triangles, at most {MAX_FACES}"),
+			"sigma": format!("one standard deviation of each mode, 1 to {MAX_MODES} of them"),
+			"marks": format!(
+				"the point of each mark, {} to {}, in the order that traces list them",
+				MARKS[0], MARKS[1]
+			),
+			"span": "two marks. Errors are given as a share of the distance between them: for a \
+				head, take the hairline and the chin",
+			"regions": format!("up to {MAX_REGIONS} of {{NAME: [points]}} for pins and limits"),
+		},
+		"modes": "take out of every mode what moves, turns or scales the whole; a camera \
+			does that too, and a fit could not tell the two apart",
+	})
+}
+
+fn traces_file() -> Value {
+	json!({
+		"kind": "traces",
+		"layout": "one JSON object: {version: 1, views, heldOut}. Pixels run right and down from \
+			the top left corner of the picture",
+		"views": format!(
+			"{} to {} of {{name, sizePx: [width, height], camera, marksPx: one [x, y] for each \
+			 mark of the basis or null where it is hidden, at least {LEAST_MARKS} visible, \
+			 outlinePx: {} to {} [x, y] around the whole thing}}",
+			VIEWS_FITTED[0], VIEWS_FITTED[1], OUTLINE[0], OUTLINE[1]
+		),
+		"heldOut": format!(
+			"up to {MAX_HELD_OUT} of the same. They move nothing in the shape. Only their camera \
+			 is found, from their own marks, and the report says how well the shape explains them"
+		),
+		"camera": format!(
+			"{{yawDeg (0 from the front, 90 from +X), pitchDeg (up), rollDeg, fovYDeg, targetM \
+			 default the middle of the basis}}: about where the eye was. A fit may turn it by \
+			 {MAX_TURN_DEG} degrees at most"
+		),
+	})
+}
+
+fn fit() -> Value {
+	json!({
+		"makes": "the shape of a basis and the cameras that together explain marks and outlines \
+			traced in several views. The same bytes on any number of threads",
+		"fields": {
+			"mesh": "required name of a locked input of kind basis",
+			"views": "required name of a locked input of kind traces",
+			"weights": format!(
+				"optional: what each view counts, {} to {}, in the order of the traces; default \
+				 1 each",
+				VIEW_WEIGHT[0], VIEW_WEIGHT[1]
+			),
+			"cameraDistanceM": format!(
+				"required first guess of the distance from eye to target, {} to {}",
+				CAMERA_DISTANCE_M[0], CAMERA_DISTANCE_M[1]
+			),
+			"maxSigma": format!(
+				"optional: how many standard deviations any mode may go, {} to {}, default 2.5",
+				MAX_SIGMA[0], MAX_SIGMA[1]
+			),
+			"iterations": format!(
+				"optional passes over cameras and shape, {} to {}, default 10",
+				ITERATIONS[0], ITERATIONS[1]
+			),
+		},
+		"lock": "{\"kind\": \"basis\" or \"traces\", \"file\": PATH, \"sha256\": HEX, \"bytes\": N}",
+		"files": [basis_file(), traces_file()],
+		"reply": "`solves` in the reply of a run, and in full in `query FOLDER summary`: for \
+			every view the error of its marks in percent of the span, the error of its outline, \
+			the overlap of the two outlines (iou, 1 is all) and its camera. Judge by heldOut: a \
+			fit can always please the views it was given",
+		"limits": format!("{MAX_SOLVES} fits and warps in one recipe"),
+		"failures": [
+			"swapped-camera: a trace fits the camera of another view far better than its own. \
+			 `measured` names both views and what each misses by; exchange their cameras or their \
+			 traces. Nothing is published",
+			"inconsistent-views: one view fits no camera near its own, as when it is mirrored, \
+			 its marks are in another order, or it shows something else. Nothing is published",
+			"invalid-input: a file does not read; `field` names the place in it",
+			"invalid-geometry: the fitted surface folds over itself",
+		],
+	})
+}
+
+fn warp() -> Value {
+	json!({
+		"makes": "a smooth move of a fitted surface towards the marks and outlines that the fit \
+			left over, which no mode of its basis can reach. An edit of a warp keeps the fit",
+		"fields": {
+			"mesh": "required id of an earlier fit step",
+			"pins": "optional regions of the basis that do not move at all; the move dies away \
+				towards them. `pinDriftM` in the reply is measured, and is 0",
+			"field": "required, \"biharmonic\": bends as a thin plate does",
+			"maxMm": format!(
+				"required: no point moves farther, {} to {}",
+				MAX_MOVE_MM[0], MAX_MOVE_MM[1]
+			),
+			"regionMaxMm": "optional {REGION: millimetres} instead of maxMm in that region, eased \
+				in around it",
+			"spreadMm": format!(
+				"optional: how far a pull is felt, {} to {}, default 12",
+				SPREAD_MM[0], SPREAD_MM[1]
+			),
+		},
+		"failures": [
+			"unknown-reference: a region is not in the basis; `allowed` lists those that are",
+			"invalid-geometry: the move folds the surface; raise spreadMm or lower maxMm",
 		],
 	})
 }
@@ -265,7 +389,7 @@ fn overview(examples: &[Example]) -> Value {
 				"outputs": format!(
 					"required list of {{file (.glb), nodes, checks}}. File names must differ \
 					 by more than case. `nodes` is a list of {{name (of the node in the file), \
-					 mesh (a revolve step), level (default 0), material (a material step)}} \
+					 mesh (a revolve, fit or warp step), level (default 0; a fit or a warp has one), material (a material step)}} \
 					 and holds exactly {MAX_NODES} entry in this version"
 				),
 				"checks": "optional {sizeMm: {target: [x, y, z], tolerance}, maxTriangles}; \
@@ -300,6 +424,8 @@ fn overview(examples: &[Example]) -> Value {
 				part as the game draws it, and what it covers in pixels; see `describe camera`",
 			"bench PARENT EDITED": "time the edit from PARENT to EDITED in fresh processes, \
 				with the load average of the host before and after",
+			"bench fit": "time a fit and a warp of a made-up subject of 20,000 points in \
+				memory, and say how near they came to views that were held out",
 			"bench FOLDER PART --camera FILE": "time a picture of a part the same way",
 			"reproducibility [--wasm FILE]": "verify pinned digests across 1, 2 and 4 host \
 				threads and against Wasm32 in Wasmtime, reporting per-stage SHA-256 hashes, \
@@ -357,6 +483,8 @@ pub fn answer(topic: Option<&str>, examples: &[Example]) -> Result<Value> {
 	match topic {
 		None => Ok(overview(examples)),
 		Some("revolve") => Ok(revolve()),
+		Some("fit") => Ok(fit()),
+		Some("warp") => Ok(warp()),
 		Some("texture") => Ok(texture()),
 		Some("material") => Ok(material()),
 		Some(CAMERA) => camera(),

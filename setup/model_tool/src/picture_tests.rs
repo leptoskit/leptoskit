@@ -449,7 +449,15 @@ fn the_described_camera_is_a_camera() -> Result<()> {
 	ensure!(fields.len() == written.as_object().map_or(0, serde_json::Map::len));
 	let failure = crate::describe::answer(Some("lens"), &[]).expect_err("no such topic");
 	ensure!(failure.detail().code == Code::Usage);
-	ensure!(failure.detail().allowed == Some(json!(["revolve", "texture", "material", "camera"])));
+	ensure!(
+		failure.detail().allowed
+			== Some(json!(
+				crate::recipe::OPERATIONS
+					.iter()
+					.chain(&["camera"])
+					.collect::<Vec<_>>()
+			))
+	);
 	Ok(())
 }
 

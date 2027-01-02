@@ -91,6 +91,7 @@ pub fn answer(
 			"inputs": record.inputs,
 			"tool": record.tool,
 			"codec": record.codec,
+			"solves": record.solves,
 		})),
 		Query::Measure { part } => {
 			let parts = select(&record, part)?;

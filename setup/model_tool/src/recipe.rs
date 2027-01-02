@@ -7,7 +7,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const VERSION: u32 = 1;
 pub const MAX_STEPS: usize = 64;
@@ -23,7 +23,20 @@ pub const EXPONENT: [f64; 2] = [0.05, 8.];
 pub const MAX_METRES: f64 = 1000.;
 pub const MAX_LOBES: usize = 16;
 pub const MAX_WAVES: u32 = 64;
-pub const OPERATIONS: [&str; 3] = ["revolve", "texture", "material"];
+pub const OPERATIONS: [&str; 5] = ["revolve", "fit", "warp", "texture", "material"];
+/// Metres from a camera to what it looks at, when a fit begins.
+pub const CAMERA_DISTANCE_M: [f64; 2] = [0.05, 1000.];
+/// Standard deviations that a fit may take any mode to.
+pub const MAX_SIGMA: [f64; 2] = [0.1, 6.];
+pub const ITERATIONS: [usize; 2] = [1, 64];
+/// How much one view counts beside another.
+pub const VIEW_WEIGHT: [f64; 2] = [0.01, 100.];
+/// Millimetres that a warp may move a point.
+pub const MAX_MOVE_MM: [f64; 2] = [0.001, 1000.];
+/// Millimetres after which a pull has mostly died away.
+pub const SPREAD_MM: [f64; 2] = [0.1, 10_000.];
+/// Fits and warps of one recipe together.
+pub const MAX_SOLVES: usize = 16;
 pub const CURVES: [&str; 2] = ["superellipse", "rows"];
 pub const SOURCES: [&str; 2] = ["input", "visibilityRamp"];
 const MAX_NAME: usize = 64;
@@ -54,8 +67,69 @@ pub struct Step {
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum Op {
 	Revolve(Revolve),
+	Fit(Fit),
+	Warp(Warp),
 	Texture(Texture),
 	Material(Material),
+}
+
+/// The shape of a basis, and the cameras, that explain traces of several views.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Fit {
+	/// The locked basis.
+	pub mesh: String,
+	/// The locked traces.
+	pub views: String,
+	/// What each view counts, in the order of the traces. Left out: all the same.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub weights: Option<Vec<f64>>,
+	pub camera_distance_m: f64,
+	#[serde(default = "Fit::max_sigma")]
+	pub max_sigma: f64,
+	#[serde(default = "Fit::iterations")]
+	pub iterations: usize,
+}
+
+/// A smooth move of a fitted surface towards what the fit left over.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Warp {
+	/// An earlier fit step.
+	pub mesh: String,
+	/// Regions of the basis that do not move at all.
+	#[serde(default)]
+	pub pins: Vec<String>,
+	pub field: Field,
+	pub max_mm: f64,
+	/// Regions with a limit of their own instead of `maxMm`.
+	#[serde(default)]
+	pub region_max_mm: BTreeMap<String, f64>,
+	#[serde(default = "Warp::spread_mm")]
+	pub spread_mm: f64,
+}
+
+/// What makes a move smooth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Field {
+	Biharmonic,
+}
+
+impl Fit {
+	const fn max_sigma() -> f64 {
+		2.5
+	}
+
+	const fn iterations() -> usize {
+		10
+	}
+}
+
+impl Warp {
+	const fn spread_mm() -> f64 {
+		12.
+	}
 }
 
 /// Rings of points around the up axis, joined row to row into a welded surface.
@@ -308,6 +382,38 @@ impl<'a> Maps<'a> {
 	}
 }
 
+/// What makes a surface.
+#[derive(Clone, Copy, Debug)]
+pub enum Shape<'a> {
+	Revolve(&'a Revolve),
+	Solved(Solve<'a>),
+}
+
+/// A fitted surface, and the warp that came after if one did.
+#[derive(Clone, Copy, Debug)]
+pub struct Solve<'a> {
+	/// The id of the fit step.
+	pub id: &'a str,
+	pub fit: &'a Fit,
+	pub warp: Option<&'a Warp>,
+}
+
+impl<'a> Shape<'a> {
+	pub fn levels(&self) -> usize {
+		match self {
+			Self::Revolve(shape) => shape.levels(),
+			Self::Solved(_) => 1,
+		}
+	}
+
+	pub fn revolve(&self) -> Option<&'a Revolve> {
+		match self {
+			Self::Revolve(shape) => Some(shape),
+			Self::Solved(_) => None,
+		}
+	}
+}
+
 /// One node of one output with everything it names, found once so that nothing
 /// looks a step up by its name again.
 #[derive(Clone, Copy, Debug)]
@@ -318,7 +424,7 @@ pub struct Resolved<'a> {
 	pub node: &'a Node,
 	/// Where the step that makes the surface sits in `steps`.
 	pub step: usize,
-	pub shape: &'a Revolve,
+	pub shape: Shape<'a>,
 	pub material: &'a Material,
 	pub maps: Maps<'a>,
 }
@@ -528,6 +634,35 @@ impl Recipe {
 		})
 	}
 
+	/// What the step at `steps[step]` makes, if that is a surface.
+	pub fn shape(&self, step: usize) -> Result<Option<Shape<'_>>> {
+		let Step { id, op } = &self.steps[step];
+
+		Ok(match op {
+			Op::Revolve(shape) => Some(Shape::Revolve(shape)),
+			Op::Fit(fit) => Some(Shape::Solved(Solve {
+				id,
+				fit,
+				warp: None,
+			})),
+			Op::Warp(warp) => {
+				let Some((index, Op::Fit(fit))) = self.earlier(step, &warp.mesh) else {
+					let at = At {
+						step: id,
+						path: format!("steps[{step}]"),
+					};
+					return Err(at.missing("mesh", &warp.mesh, "an earlier fit step"));
+				};
+				Some(Shape::Solved(Solve {
+					id: &self.steps[index].id,
+					fit,
+					warp: Some(warp),
+				}))
+			}
+			Op::Texture(_) | Op::Material(_) => None,
+		})
+	}
+
 	/// Every node of every output with the steps it names, in the order of `outputs`.
 	pub fn resolve(&self) -> Result<Vec<Resolved<'_>>> {
 		let mut found = Vec::new();
@@ -539,9 +674,9 @@ impl Recipe {
 					path: format!("outputs[{index}].nodes[{place}]"),
 				};
 				let all = self.steps.len();
-				let Some((step, Op::Revolve(shape))) = self.earlier(all, &node.mesh) else {
-					return Err(at.missing("mesh", &node.mesh, "a step that makes a surface"));
-				};
+				let missing = || at.missing("mesh", &node.mesh, "a step that makes a surface");
+				let (step, _) = self.earlier(all, &node.mesh).ok_or_else(missing)?;
+				let shape = self.shape(step)?.ok_or_else(missing)?;
 
 				if node.level >= shape.levels() {
 					let last = shape.levels() - 1;
@@ -586,6 +721,7 @@ impl Recipe {
 		};
 		count("steps", self.steps.len(), MAX_STEPS)?;
 		count("outputs", self.outputs.len(), MAX_STEPS)?;
+		self.solves()?;
 		let mut files = BTreeSet::new();
 		let mut ids = BTreeSet::new();
 
@@ -598,6 +734,11 @@ impl Recipe {
 
 			match &step.op {
 				Op::Revolve(shape) => shape.validate(&at)?,
+				Op::Fit(fit) => fit.validate(&at)?,
+				Op::Warp(warp) => {
+					warp.validate(&at)?;
+					self.shape(index)?;
+				}
 				Op::Texture(texture) => {
 					file(&texture.file, TEXTURE_FILE, &mut files)
 						.map_err(|why| at.refuse("file", &why))?;
@@ -653,6 +794,25 @@ impl Recipe {
 		self.unused(&resolved)
 	}
 
+	// Each may take a second, and no count of points says so before a basis is read.
+	fn solves(&self) -> Result<()> {
+		let solves = |step: &&Step| matches!(step.op, Op::Fit(_) | Op::Warp(_));
+		let found = self.steps.iter().filter(solves).count();
+
+		if found <= MAX_SOLVES {
+			return Ok(());
+		}
+
+		Err(Failure::new(
+			Code::LimitExceeded,
+			format!("the recipe holds {found} fits and warps"),
+			"put some of them in a recipe of their own",
+		)
+		.field("steps")
+		.measured(found)
+		.allowed(json!([0, MAX_SOLVES])))
+	}
+
 	// A step or level that nothing publishes is a typo more often than a plan.
 	fn unused(&self, resolved: &[Resolved]) -> Result<()> {
 		let mut used = BTreeSet::new();
@@ -661,12 +821,16 @@ impl Recipe {
 			used.insert((part.node.mesh.as_str(), part.node.level));
 			used.insert((part.node.material.as_str(), 0));
 			used.extend(part.maps.all().map(|bound| (bound.id, 0)));
+
+			if let Shape::Solved(solve) = part.shape {
+				used.insert((solve.id, 0));
+			}
 		}
 
 		for (index, step) in self.steps.iter().enumerate() {
 			let levels = match &step.op {
 				Op::Revolve(shape) => shape.levels(),
-				Op::Texture(_) | Op::Material(_) => 1,
+				Op::Fit(_) | Op::Warp(_) | Op::Texture(_) | Op::Material(_) => 1,
 			};
 
 			if let Some(level) =
@@ -722,6 +886,8 @@ impl Step {
 		let named = fields.remove("op");
 		let op = match named.as_ref().and_then(Value::as_str) {
 			Some("revolve") => Revolve::read(fields).map(Op::Revolve),
+			Some("fit") => strict::read(Value::Object(fields)).map(Op::Fit),
+			Some("warp") => strict::read(Value::Object(fields)).map(Op::Warp),
 			Some("texture") => Texture::read(fields).map(Op::Texture),
 			Some("material") => strict::read(Value::Object(fields)).map(Op::Material),
 			_ => {
@@ -930,6 +1096,40 @@ impl Revolve {
 	}
 }
 
+impl Fit {
+	fn validate(&self, at: &At) -> Result<()> {
+		at.range("cameraDistanceM", self.camera_distance_m, CAMERA_DISTANCE_M)?;
+		at.range("maxSigma", self.max_sigma, MAX_SIGMA)?;
+		at.count("iterations", self.iterations, ITERATIONS)?;
+
+		for (view, &weight) in self.weights.iter().flatten().enumerate() {
+			at.range(&format!("weights[{view}]"), weight, VIEW_WEIGHT)?;
+		}
+
+		Ok(())
+	}
+}
+
+impl Warp {
+	fn validate(&self, at: &At) -> Result<()> {
+		at.range("maxMm", self.max_mm, MAX_MOVE_MM)?;
+		at.range("spreadMm", self.spread_mm, SPREAD_MM)?;
+
+		for (region, &limit) in &self.region_max_mm {
+			at.range(&format!("regionMaxMm.{region}"), limit, MAX_MOVE_MM)?;
+
+			if self.pins.contains(region) {
+				return Err(at.refuse(
+					&format!("regionMaxMm.{region}"),
+					"limits a region that `pins` holds still",
+				));
+			}
+		}
+
+		Ok(())
+	}
+}
+
 impl Superellipse {
 	fn validate(&self, at: &At) -> Result<()> {
 		for (field, exponent) in [
@@ -1040,8 +1240,10 @@ impl Material {
 }
 
 impl Resolved<'_> {
-	pub fn grid(&self) -> Grid {
-		Grid::of(self.shape, self.node.level)
+	/// The lattice of a revolve. A fitted surface has the triangles of its basis.
+	pub fn grid(&self) -> Option<Grid> {
+		let shape = self.shape.revolve()?;
+		Some(Grid::of(shape, self.node.level))
 	}
 
 	/// The name of what this node builds, as `rebuilt` and `reused` list it.
@@ -1069,10 +1271,10 @@ impl Resolved<'_> {
 			}
 		}
 
-		let Some(limit) = checks.max_triangles else {
+		// What a basis holds is counted once it is read.
+		let (Some(limit), Some(grid)) = (checks.max_triangles, self.grid()) else {
 			return Ok(());
 		};
-		let grid = self.grid();
 		let triangles = grid.triangles();
 
 		if triangles <= limit {

@@ -57,6 +57,10 @@ wasmtime = { workspace = true, optional = true, features = ["runtime", "cranelif
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# What the kernel says of the memory of a process, which Linux tells in a file.
+nix = { version = "0.31", default-features = false, features = ["resource"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # The game's own way to draw a still, which pictures are proved against.
 leptoskit_game.workspace = true

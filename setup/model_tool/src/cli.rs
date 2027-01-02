@@ -36,7 +36,7 @@ const USAGE: &str = "describe [TOPIC] | check RECIPE [--encoder direct|libktx] |
 	FILE|difference PART --camera FILE [--from REVISION] [--threshold N] [--clay]|turntable PART \
 	--camera FILE --views N [--clay] [--revision REVISION] | bench PARENT EDITED [--encoder direct|libktx] \
 	[--warmups N] [--repetitions N] | bench FOLDER PART --camera FILE [--clay] [--revision REVISION] [--warmups \
-	N] [--repetitions N] | bench visibility [--warmups N] [--repetitions N] | reproducibility [--wasm FILE] | serve";
+	N] [--repetitions N] | bench visibility|fit [--warmups N] [--repetitions N] | reproducibility [--wasm FILE] | serve";
 // Options that stand alone. Every other `--name` takes the word after it.
 const SWITCHES: [&str; 1] = ["clay"];
 
@@ -100,6 +100,13 @@ impl Words {
 
 	fn encoder(&mut self) -> Result<Choice> {
 		Ok(self.option("encoder")?.unwrap_or_default())
+	}
+
+	fn turns(&mut self, warmups: usize, repetitions: usize) -> Result<bench::Turns> {
+		Ok(bench::Turns {
+			warmups: self.option("warmups")?.unwrap_or(warmups),
+			repetitions: self.option("repetitions")?.unwrap_or(repetitions),
+		})
 	}
 
 	fn switch(&mut self, name: &str) -> bool {
@@ -202,25 +209,31 @@ fn ask(mut words: Words, session: &mut Session) -> Result<Value> {
 }
 
 // Times an edit from one recipe to another or, when a camera is named, a picture. The one
-// word `visibility` times rays, which needs neither.
-fn time(mut words: Words) -> Result<Value> {
-	if words.plain.len() == 2 && words.plain[1] == "visibility" {
-		let turns = bench::Turns {
-			warmups: words.option("warmups")?.unwrap_or(1),
-			repetitions: words.option("repetitions")?.unwrap_or(bench::SKIES),
-		};
-		words.done(2)?;
-		return bench::sky(turns);
+// word `visibility` times rays and the one word `fit` a fit, which need neither.
+fn time(mut words: Words, examples: &[Example]) -> Result<Value> {
+	let alone = (words.plain.len() == 2).then(|| words.plain[1].clone());
+
+	match alone.as_deref() {
+		Some("visibility") => {
+			let turns = words.turns(1, bench::SKIES)?;
+			words.done(2)?;
+			return bench::sky(turns);
+		}
+		Some("fit") => {
+			let turns = words.turns(bench::WARMUPS, bench::REPETITIONS)?;
+			words.done(2)?;
+			let example = examples.iter().find(|example| example.fits);
+			let example = example.ok_or_else(|| usage("this tool has no recipe that fits"))?;
+			return bench::fitting(example.recipe, turns);
+		}
+		_ => {}
 	}
 
 	let first = words
 		.word(1, "a recipe, or the folder of an evaluation")?
 		.to_owned();
 	let second = words.word(2, "the edited recipe, or a part")?.to_owned();
-	let turns = bench::Turns {
-		warmups: words.option("warmups")?.unwrap_or(bench::WARMUPS),
-		repetitions: words.option("repetitions")?.unwrap_or(bench::REPETITIONS),
-	};
+	let turns = words.turns(bench::WARMUPS, bench::REPETITIONS)?;
 	let camera: Option<String> = words.option("camera")?;
 
 	let Some(camera) = camera else {
@@ -277,7 +290,7 @@ fn dispatch(
 			)
 		}
 		"query" => ask(words, session),
-		"bench" => time(words),
+		"bench" => time(words, examples),
 		"reproducibility" => {
 			let wasm: Option<String> = words.option("wasm")?;
 			words.done(1)?;

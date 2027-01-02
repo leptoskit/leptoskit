@@ -39,7 +39,7 @@ fn uv_directions([origin, first, second]: &[Vertex; 3]) -> (Vec3, Vec3) {
 
 fn assert_uv_frame(mesh: &Mesh, min_alignment: f32) {
 	let visibility = vec![1.; mesh.points.len()];
-	let (data, indices) = vertex_data(mesh, &visibility);
+	let (data, indices) = vertex_data(mesh, &visibility).expect("few vertices");
 	let (vertices, _) = data.as_chunks::<STRIDE>();
 	let (triangles, _) = indices.as_chunks::<3>();
 

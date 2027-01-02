@@ -75,13 +75,17 @@ pub struct Measured {
 
 impl Buffers {
 	pub fn of(mesh: &Mesh) -> Self {
-		let (vertices, indices) = glb::vertex_data(mesh, &kernel::visibility(mesh));
-		Self { vertices, indices }
+		Self::from_visibility(mesh, &kernel::visibility(mesh))
 	}
 
 	pub fn from_visibility(mesh: &Mesh, visibility: &[f32]) -> Self {
-		let (vertices, indices) = glb::vertex_data(mesh, visibility);
-		Self { vertices, indices }
+		Self::within(mesh, visibility).expect("a lattice within its limits fits 16-bit indices")
+	}
+
+	/// None when seams and tangents split the points into more vertices than indices reach.
+	pub fn within(mesh: &Mesh, visibility: &[f32]) -> Option<Self> {
+		let (vertices, indices) = glb::vertex_data(mesh, visibility)?;
+		Some(Self { vertices, indices })
 	}
 
 	pub fn vertices(&self) -> &[u8] {

@@ -1,0 +1,9 @@
+{
+	"version": 1,
+	"name": "raking",
+	"eyeM": [0.62, 0.05, 1.15],
+	"targetM": [0, 0, 0.005],
+	"fovYDeg": 14,
+	"size": [768, 768],
+	"light": { "direction": [-1, -0.28, -0.12], "intensity": 4, "ambient": 0.15 }
+}

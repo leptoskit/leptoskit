@@ -6,6 +6,7 @@
 //! encoding, GLB packing, SHA-256 digests, and seam verification).
 #[cfg(feature = "host")]
 mod advice;
+pub mod basis;
 #[cfg(feature = "host")]
 mod bench;
 pub mod block;
@@ -16,15 +17,19 @@ mod camera;
 mod cli;
 #[cfg(feature = "host")]
 mod codec;
+pub mod dense;
 #[cfg(feature = "host")]
 mod describe;
 pub mod digest;
 #[cfg(feature = "host")]
 mod evaluate;
 pub mod failure;
+pub mod fit;
 pub mod glb;
 pub mod kernel;
 pub mod ktx2;
+pub mod lens;
+pub mod outline;
 pub mod package;
 #[cfg(feature = "host")]
 mod picture;
@@ -46,6 +51,10 @@ mod seen;
 mod serve;
 #[cfg(feature = "host")]
 mod session;
+pub mod sitter;
+#[cfg(feature = "host")]
+mod solving;
+pub mod spread;
 #[cfg(feature = "host")]
 mod stamp;
 pub mod stone;
@@ -55,7 +64,9 @@ pub mod strict;
 #[cfg(feature = "host")]
 mod studio;
 pub mod texture;
+pub mod trace;
 pub mod verify;
+pub mod warp;
 
 pub use stone::{DEFAULT_SEED, LEVELS};
 
@@ -68,25 +79,34 @@ use leptoskit_3d::{Asset, ProceduralMaterial};
 #[cfg(feature = "host")]
 use serde_json::json;
 #[cfg(feature = "host")]
+use sitter::{FULL, Sitter};
+#[cfg(feature = "host")]
 use std::{env, fs, path::Path, process::ExitCode};
 
 // Worked recipes that `describe` prints. The recipe modules themselves name no asset.
 #[cfg(feature = "host")]
-pub const EXAMPLES: [Example; 2] = [
+pub const EXAMPLES: [Example; 3] = [
 	Example {
 		name: "beach_stone",
 		recipe: include_str!("../recipes/beach_stone/recipe.json"),
+		fits: false,
 	},
 	Example {
 		name: "house_wall",
 		recipe: include_str!("../recipes/house_wall/recipe.json"),
+		fits: false,
+	},
+	Example {
+		name: "clay_portrait",
+		recipe: repro::PORTRAIT_RECIPE,
+		fits: true,
 	},
 ];
 #[cfg(feature = "host")]
 pub const PIGMENT_FILES: [&str; 2] = ["pigment_colour.rgb8", "pigment_normal.rgb8"];
 // The commands from before recipes. Every other first word is answered as JSON.
 #[cfg(feature = "host")]
-pub const FIXED: [&str; 4] = ["cube", "stone", "picture", "stone-inputs"];
+pub const FIXED: [&str; 5] = ["cube", "stone", "picture", "stone-inputs", "head-inputs"];
 
 // Stage beside the destination so publishing both levels and their shared
 // textures takes a single rename on the same filesystem.
@@ -134,6 +154,26 @@ fn pigment(out: &Path, seed: u32) -> Result<()> {
 	Ok(())
 }
 
+// The clay portrait fits a made-up head, so that no photograph of anyone is needed and the
+// right answer is known. This writes it, and prints what the lock says of each file.
+#[cfg(feature = "host")]
+fn head(out: &Path) -> Result<()> {
+	fs::create_dir_all(out)?;
+	let kinds = [("sitterBasis", "basis"), ("sitterTraces", "traces")];
+
+	for ((name, kind), (file, bytes)) in kinds.into_iter().zip(Sitter::of(FULL)?.files()) {
+		fs::write(out.join(file), &bytes)?;
+		println!(
+			"{}",
+			json!({name: {
+				"kind": kind, "file": file, "sha256": digest::sha256(&bytes), "bytes": bytes.len()
+			}})
+		);
+	}
+
+	Ok(())
+}
+
 #[cfg(feature = "host")]
 fn run_fixed(args: &[String]) -> Result<()> {
 	match args {
@@ -152,9 +192,10 @@ fn run_fixed(args: &[String]) -> Result<()> {
 		}
 		[command, out] if command == "stone-inputs" => pigment(Path::new(out), DEFAULT_SEED),
 		[command, out, seed] if command == "stone-inputs" => pigment(Path::new(out), seed.parse()?),
+		[command, out] if command == "head-inputs" => head(Path::new(out)),
 		_ => bail!(
 			"usage: leptoskit_model_tool cube | stone NEW_DIR [SEED] | picture DIR | stone-inputs DIR \
-			 [SEED] | describe | check RECIPE | run RECIPE --out FOLDER | query FOLDER QUESTION | bench \
+			 [SEED] | head-inputs DIR | describe | check RECIPE | run RECIPE --out FOLDER | query FOLDER QUESTION | bench \
 			 PARENT EDITED | reproducibility [--wasm FILE]"
 		),
 	}

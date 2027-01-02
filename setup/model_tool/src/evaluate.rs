@@ -10,11 +10,12 @@ use crate::{
 	package::{self, Buffers, Measured, Surface},
 	pins::{self, Pin, Pins},
 	recipe::{
-		Bound, Encoding, MODEL_FILE, Op, Profile, Recipe, Resolved, Revolve, Source, TEXTURE_FILE,
-		Texture, VERSION, names_file, thinner,
+		Bound, Encoding, MODEL_FILE, Op, Profile, Recipe, Resolved, Revolve, Shape, Source,
+		TEXTURE_FILE, Texture, VERSION, names_file, thinner,
 	},
 	revolve::{Flaw, Grid},
 	seen::Remembered,
+	solving::{self, Evidence, Solves},
 	store::{ENCODER, INPUTS, REVISION_CHARS, Store, Writer},
 	strict::{self, Fault},
 	texture::Map,
@@ -36,6 +37,8 @@ const RAMP: [usize; 2] = [kernel::RAMP_WIDTH; 2];
 const MAX_TEXTURE: usize = 4096;
 /// A recipe or lock file larger than this is not one that an agent wrote.
 const MAX_TEXT_BYTES: u64 = 4 << 20;
+/// The largest basis there can be is less than half of this.
+const MAX_INPUT_BYTES: u64 = 64 << 20;
 /// Ray tests that one evaluation may ask of the visibility pass, counted as if each ray
 /// were held to every box. That is the most work there can be, whatever the shape. A level
 /// at the triangle limit alone needs about half of this.
@@ -45,8 +48,9 @@ pub const MAX_RAY_TESTS: u64 = 2_000_000_000;
 const RAYS_PER_SECOND: u64 = 3_000_000;
 /// Further failed checks that a failure carries along.
 const RELATED: usize = 2;
-/// The two kinds of step result that a store caches.
+/// The kinds of step result that a store caches.
 pub const MESH: &str = "mesh";
+pub const SOLVE: &str = "solve";
 pub const IMAGE: &str = "image";
 
 /// The lock file: every outside file a recipe may read, with its digest.
@@ -63,23 +67,31 @@ struct Locked {
 	kind: Kind,
 	file: String,
 	sha256: String,
-	width: usize,
-	height: usize,
+	/// The size of an image, and of nothing else.
+	width: Option<usize>,
+	height: Option<usize>,
+	/// The length of any other file.
+	bytes: Option<u64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum Kind {
+pub enum Kind {
 	/// Rows of red, green, blue bytes from the top left, with no header.
 	Rgb8,
+	/// A neutral surface with the ways it varies.
+	Basis,
+	/// What was traced in several views, as JSON.
+	Traces,
 }
 
 /// An input that matched the lock when the evaluation began. Its bytes are not kept,
 /// because most runs take their textures from the cache. They come from `read` alone.
-struct Pixels {
+pub struct Outside {
 	name: String,
+	pub kind: Kind,
 	path: PathBuf,
-	input: Input,
+	pub input: Input,
 	/// What spares the next run the digest of this file.
 	remembered: Option<Remembered>,
 }
@@ -89,13 +101,23 @@ struct Pixels {
 pub struct Input {
 	pub file: String,
 	pub sha256: String,
-	pub width: usize,
-	pub height: usize,
+	#[serde(flatten)]
+	pub extent: Extent,
+}
+
+/// How much an input holds, which settles its length before a byte of it is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Extent {
+	Pixels { width: usize, height: usize },
+	Bytes { bytes: u64 },
 }
 
 pub struct Project {
 	pub recipe: Recipe,
-	inputs: BTreeMap<String, Pixels>,
+	inputs: BTreeMap<String, Outside>,
+	/// What the fits of the recipe rest on, read and held to each other.
+	pub evidence: Evidence,
 }
 
 /// Everything that decides the bytes of an evaluation, settled before any are built.
@@ -126,6 +148,9 @@ pub struct Revision {
 	pub results: BTreeMap<String, String>,
 	pub outputs: Vec<Part>,
 	pub textures: Vec<Picture>,
+	/// What each fit and warp found, by the id of its step.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub solves: BTreeMap<String, Value>,
 }
 
 /// The program that evaluated, and the version of each operation in it.
@@ -190,7 +215,7 @@ struct Load<'a> {
 	grid: Grid,
 }
 
-fn key(parts: &Value) -> String {
+pub fn key(parts: &Value) -> String {
 	sha256(json!([SCHEMA, parts]).to_string().as_bytes())
 }
 
@@ -262,13 +287,16 @@ fn inside(folder: &Path, relative: &str, field: &str) -> Result<PathBuf> {
 	Ok(real)
 }
 
-impl Pixels {
+impl Outside {
 	fn field(&self) -> String {
 		format!("inputs.{}", self.name)
 	}
 
 	fn declared(&self) -> u64 {
-		(self.input.width * self.input.height * 3) as u64
+		match self.input.extent {
+			Extent::Pixels { width, height } => (width * height * 3) as u64,
+			Extent::Bytes { bytes } => bytes,
+		}
 	}
 
 	// Fails unless a file of this length can be the image that the lock declares.
@@ -277,13 +305,23 @@ impl Pixels {
 			return Ok(());
 		}
 
+		let (declared, next) = match self.input.extent {
+			Extent::Pixels { width, height } => (
+				format!("{width} by {height}"),
+				"declare the size the file has, with three bytes a pixel and no header",
+			),
+			Extent::Bytes { bytes } => (
+				format!("{bytes}"),
+				"set `bytes` and `sha256` in the lock to those of the file if it is the right one",
+			),
+		};
 		Err(Failure::new(
 			Code::InvalidInput,
 			format!(
-				"input `{}` is {found} bytes, declared {} by {}",
-				self.name, self.input.width, self.input.height
+				"input `{}` is {found} bytes, declared {declared}",
+				self.name
 			),
-			"declare the size the file has, with three bytes a pixel and no header",
+			next,
 		)
 		.field(self.field())
 		.measured(found)
@@ -316,7 +354,7 @@ impl Pixels {
 	/// The bytes of the file, if they are the ones that the lock lists. The file can
 	/// change between any two looks at it, so what is proved here is the very buffer
 	/// that is returned, and never what an earlier look found.
-	fn read(&self) -> Result<Vec<u8>> {
+	pub fn read(&self) -> Result<Vec<u8>> {
 		let Self { path, input, .. } = self;
 		let (field, declared) = (self.field(), self.declared());
 		self.look()?;
@@ -349,37 +387,54 @@ impl Pixels {
 }
 
 impl Locked {
-	fn resolve(&self, folder: &Path, name: &str) -> Result<Pixels> {
-		let Self {
-			kind: Kind::Rgb8,
-			file,
-			sha256,
-			width,
-			height,
-		} = self;
+	// The size of an image or the length of anything else, settled so that no count of bytes
+	// that follows from it can overflow.
+	fn extent(&self, name: &str) -> Result<Extent> {
 		let field = format!("inputs.{name}");
-		let sized = |side: usize| side.is_power_of_two() && side <= MAX_TEXTURE;
+		let refuse = |what: String, next: String| {
+			Failure::new(Code::InvalidInput, format!("input `{name}` {what}"), next)
+				.field(field.as_str())
+		};
 
-		// Settled first, so that the byte count below cannot overflow.
-		if !(sized(*width) && sized(*height) && width >= height) {
-			return Err(Failure::new(
-				Code::InvalidInput,
-				format!("input `{name}` is declared {width} by {height}"),
-				format!("give a power of two up to {MAX_TEXTURE} a side, at least as wide as tall"),
-			)
-			.field(field)
-			.measured(json!([width, height]))
-			.allowed(json!([1, MAX_TEXTURE])));
+		match (self.kind, self.width, self.height, self.bytes) {
+			(Kind::Rgb8, Some(width), Some(height), None) => {
+				let sized = |side: usize| side.is_power_of_two() && side <= MAX_TEXTURE;
+
+				if sized(width) && sized(height) && width >= height {
+					return Ok(Extent::Pixels { width, height });
+				}
+
+				Err(refuse(
+					format!("is declared {width} by {height}"),
+					format!(
+						"give a power of two up to {MAX_TEXTURE} a side, at least as wide as tall"
+					),
+				)
+				.measured(json!([width, height]))
+				.allowed(json!([1, MAX_TEXTURE])))
+			}
+			(Kind::Rgb8, ..) => Err(refuse(
+				"is an image and needs a `width` and a `height`".into(),
+				"give both in pixels, and no `bytes`".into(),
+			)),
+			(_, None, None, Some(bytes)) if bytes <= MAX_INPUT_BYTES => Ok(Extent::Bytes { bytes }),
+			(..) => Err(refuse(
+				"is no image and needs its length in `bytes`".into(),
+				format!("give `bytes`, at most {MAX_INPUT_BYTES}, and no `width` or `height`"),
+			)),
 		}
+	}
 
-		Ok(Pixels {
+	fn resolve(&self, folder: &Path, name: &str) -> Result<Outside> {
+		let extent = self.extent(name)?;
+		Ok(Outside {
 			name: name.to_owned(),
-			path: inside(folder, file, &field)?,
+			kind: self.kind,
+			path: inside(folder, &self.file, &format!("inputs.{name}"))?,
 			input: Input {
-				file: file.clone(),
-				sha256: sha256.clone(),
-				width: *width,
-				height: *height,
+				file: self.file.clone(),
+				sha256: self.sha256.clone(),
+				extent,
 			},
 			remembered: None,
 		})
@@ -404,6 +459,7 @@ impl Project {
 		let mut project = Self {
 			recipe: Recipe::parse(&text)?,
 			inputs: BTreeMap::new(),
+			evidence: Evidence::default(),
 		};
 		project.bound()?;
 		let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
@@ -416,7 +472,8 @@ impl Project {
 					Code::InvalidInput,
 					format!("the lock file {lock} is not valid: {}", fault.message),
 					"write it as {\"version\": 1, \"inputs\": {NAME: {\"kind\": \"rgb8\", \"file\": \
-					 PATH, \"sha256\": HEX, \"width\": N, \"height\": N}}}",
+					 PATH, \"sha256\": HEX, \"width\": N, \"height\": N}}}; a basis or traces \
+					 give their length in `bytes` instead of a width and a height",
 				)
 				.field(if fault.path.starts_with("inputs") {
 					fault.path
@@ -441,13 +498,19 @@ impl Project {
 			let folder = lock_path.parent().unwrap_or(folder);
 
 			for (name, locked) in &parsed.inputs {
-				let mut pixels = locked.resolve(folder, name)?;
-				pixels.prove(noted, now)?;
-				project.inputs.insert(name.clone(), pixels);
+				let mut outside = locked.resolve(folder, name)?;
+
+				// Anything else is proved as it is read, which is always.
+				if outside.kind == Kind::Rgb8 {
+					outside.prove(noted, now)?;
+				}
+
+				project.inputs.insert(name.clone(), outside);
 			}
 		}
 
 		project.sources()?;
+		project.evidence = Evidence::read(&project.recipe, &project.inputs)?;
 		Ok(project)
 	}
 
@@ -461,20 +524,26 @@ impl Project {
 
 	// The pixels that a texture step names, or the refusal that lists the names there
 	// are. None for a source that reads no file.
-	fn input(&self, texture: &Texture) -> Result<Option<&Pixels>> {
+	fn input(&self, texture: &Texture) -> Result<Option<&Outside>> {
 		let Source::Input { name } = &texture.source else {
 			return Ok(None);
 		};
 
-		if let Some(pixels) = self.inputs.get(name) {
+		let images = || {
+			self.inputs
+				.iter()
+				.filter(|(_, file)| file.kind == Kind::Rgb8)
+		};
+
+		if let Some((_, pixels)) = images().find(|(known, _)| *known == name) {
 			return Ok(Some(pixels));
 		}
 
-		let known: Vec<_> = self.inputs.keys().collect();
+		let known: Vec<_> = images().map(|(name, _)| name).collect();
 		let mut failure = Failure::new(
 			Code::UnknownReference,
 			format!(
-				"`{}` reads input `{name}`, which the lock does not list",
+				"`{}` reads input `{name}`, which the lock does not list as an image",
 				texture.file
 			),
 			"name a locked input, or add this one to the lock file with its digest",
@@ -611,8 +680,10 @@ impl Project {
 
 	/// The width and height of a texture step, from its lock entry or its kind.
 	pub fn texture_size(&self, texture: &Texture) -> Result<[usize; 2]> {
-		let input = self.input(texture)?.map(|pixels| &pixels.input);
-		Ok(input.map_or(RAMP, |input| [input.width, input.height]))
+		Ok(match self.input(texture)?.map(|file| file.input.extent) {
+			Some(Extent::Pixels { width, height }) => [width, height],
+			_ => RAMP,
+		})
 	}
 
 	fn texture_key(&self, pin: &Pin, texture: &Texture, codec: &Codec) -> Result<String> {
@@ -653,6 +724,12 @@ impl Project {
 						results.insert(format!("{}[{level}]", step.id), named);
 					}
 				}
+				Op::Fit(_) | Op::Warp(_) => {
+					if let Some(Shape::Solved(solve)) = self.recipe.shape(index)? {
+						let named = Evidence::key(&self.inputs, pins, &solve);
+						results.insert(step.id.clone(), named);
+					}
+				}
 				Op::Texture(texture) => {
 					let named = self.texture_key(pins.texture, texture, codec()?)?;
 					results.insert(step.id.clone(), named);
@@ -667,6 +744,15 @@ impl Project {
 					let named = key(&json!(["material", material, textures]));
 					results.insert(step.id.clone(), named);
 				}
+			}
+		}
+
+		let parts = self.recipe.resolve()?;
+
+		for part in &parts {
+			if let Shape::Solved(_) = part.shape {
+				let named = solving::surface_key(&results[&part.node.mesh]);
+				results.insert(part.result(), named);
 			}
 		}
 
@@ -685,7 +771,7 @@ impl Project {
 		revision.truncate(REVISION_CHARS);
 		Ok(Plan {
 			project: self,
-			parts: self.recipe.resolve()?,
+			parts,
 			encoder,
 			pins,
 			results,
@@ -744,11 +830,11 @@ pub fn map(encoding: Encoding) -> Map {
 }
 
 // Where a surface broke, down to the row when the recipe lists its rows.
-fn flawed(part: &Resolved, flaw: &Flaw) -> Failure {
+fn flawed(part: &Resolved, shape: &Revolve, flaw: &Flaw) -> Failure {
 	let level = part.node.level;
 	let path = format!("steps[{}].profile.levels[{level}]", part.step);
 	let apart = "keep neighbouring rows and columns apart, so that no face loses its area";
-	let (field, what, next) = match (flaw, &part.shape.profile) {
+	let (field, what, next) = match (flaw, &shape.profile) {
 		(Flaw::Flat { rows }, Profile::Rows(_)) => (
 			format!("{path}.rows[{}]", rows + 1),
 			format!(
@@ -782,12 +868,11 @@ fn flawed(part: &Resolved, flaw: &Flaw) -> Failure {
 	.field(field)
 }
 
-/// One level of one surface, built from nothing but the recipe.
-pub fn buffers(part: &Resolved) -> Result<Buffers> {
-	let mesh = part
-		.shape
+/// One level of one revolved surface, built from nothing but the recipe.
+pub fn buffers(part: &Resolved, shape: &Revolve) -> Result<Buffers> {
+	let mesh = shape
 		.build(part.node.level)
-		.map_err(|flaw| flawed(part, &flaw))?;
+		.map_err(|flaw| flawed(part, shape, &flaw))?;
 	Ok(Buffers::of(&mesh))
 }
 
@@ -816,6 +901,8 @@ impl Plan<'_> {
 			.filter(|step| matches!(step.op, Op::Texture(_)))
 			.map(|step| step.id.clone())
 			.collect();
+
+		names.extend(solving::steps(&self.project.recipe).map(|(_, id)| id.to_owned()));
 
 		for part in &self.parts {
 			let name = part.result();
@@ -899,7 +986,7 @@ impl Plan<'_> {
 
 	// Build into `stage` only. The cache takes a result once the step that made it
 	// has validated it; whole-file checks come later and guard the revision.
-	fn build(&self, writer: &Writer, stage: &Path, work: &mut Work) -> Result<Textures> {
+	fn build(&self, writer: &Writer, stage: &Path, work: &mut Work) -> Result<(Textures, Solves)> {
 		let put = |file: &str, bytes: &[u8]| {
 			let path = stage.join(file);
 			fs::write(&path, bytes).map_err(|error| Failure::io("write", &path, &error))
@@ -912,9 +999,23 @@ impl Plan<'_> {
 			}
 		}
 
+		let mut solves = Solves::default();
+
+		for (index, id) in solving::steps(&self.project.recipe) {
+			if let Some(Shape::Solved(solve)) = self.project.recipe.shape(index)? {
+				let cached = solves.take(
+					&self.project.evidence,
+					(id, &self.results[id]),
+					&solve,
+					writer,
+				)?;
+				work.note(id.to_owned(), cached);
+			}
+		}
+
 		for part in &self.parts {
-			let key = mesh_key(self.pins.revolve, part.shape, part.node.level);
 			let name = part.result();
+			let key = self.results[&name].clone();
 			let cached = writer.cached(MESH, &key)?;
 
 			if !work.rebuilt.contains(&name) && !work.reused.contains(&name) {
@@ -924,14 +1025,19 @@ impl Plan<'_> {
 			let made = if let Some(bytes) = cached {
 				Buffers::from_bytes(&bytes).ok_or_else(|| writer.damaged(MESH, &key))?
 			} else {
-				let made = buffers(part)?;
+				let made = match part.shape {
+					Shape::Revolve(shape) => buffers(part, shape)?,
+					Shape::Solved(solve) => {
+						solves.surface(&self.project.evidence, &part.node.mesh, &solve)?
+					}
+				};
 				writer.cache(MESH, &key, &made.to_bytes())?;
 				made
 			};
 			put(&part.output.file, &model(part, &made))?;
 		}
 
-		Ok(pictures)
+		Ok((pictures, solves))
 	}
 
 	// Reload every staged model through the game loader and hold it to its checks. Levels
@@ -976,9 +1082,16 @@ impl Plan<'_> {
 		}
 	}
 
-	fn record(&self, outputs: Vec<Part>, textures: Vec<Picture>) -> Revision {
+	fn record(
+		&self,
+		outputs: Vec<Part>,
+		textures: Vec<Picture>,
+		solves: BTreeMap<String, Value>,
+	) -> Revision {
 		let versions = [
 			("revolve", self.pins.revolve.version),
+			("fit", self.pins.fit.version),
+			("warp", self.pins.warp.version),
 			("texture", self.pins.texture.version),
 			("glb", self.pins.glb.version),
 		];
@@ -1000,6 +1113,7 @@ impl Plan<'_> {
 			results: self.results.clone(),
 			outputs,
 			textures,
+			solves,
 		}
 	}
 
@@ -1008,8 +1122,9 @@ impl Plan<'_> {
 		let loads = self.project.loads();
 		let tests: u64 = loads.iter().map(|load| load.tests).sum();
 		let points = loads.iter().map(|load| load.grid.points());
-		let rays = kernel::rays(points.sum());
-		let meshes: Vec<_> = loads
+		let solved = self.project.evidence.effort(&self.parts);
+		let rays = kernel::rays(points.sum::<usize>() + solved.points);
+		let mut meshes: Vec<_> = loads
 			.iter()
 			.map(|load| {
 				json!({
@@ -1018,6 +1133,7 @@ impl Plan<'_> {
 				})
 			})
 			.collect();
+		meshes.extend(solved.meshes);
 		let mut textures = Vec::new();
 
 		for step in &self.project.recipe.steps {
@@ -1039,7 +1155,7 @@ impl Plan<'_> {
 			"work": {
 				"visibilityTests": tests,
 				"allowed": MAX_RAY_TESTS,
-				"estimatedSeconds": rays as f64 / RAYS_PER_SECOND as f64,
+				"estimatedSeconds": rays as f64 / RAYS_PER_SECOND as f64 + solved.seconds,
 			},
 		}))
 	}
@@ -1070,7 +1186,15 @@ fn gauge(part: &Resolved, found: &Measured) -> (Vec<Checked>, Vec<Miss>) {
 						"`{}` holds {} triangles, above {limit}",
 						output.file, found.triangles
 					),
-					thinner(&part.grid(), limit, node.level, &node.mesh),
+					part.grid().map_or_else(
+						|| {
+							format!(
+								"raise the limit to {}, or fit a basis with fewer faces",
+								found.triangles
+							)
+						},
+						|grid| thinner(&grid, limit, node.level, &node.mesh),
+					),
 				)
 				.step(&node.mesh)
 				.field(format!("{at}.maxTriangles"))
@@ -1235,16 +1359,16 @@ impl Project {
 			work.reused = plan.built();
 		} else {
 			let stage = writer.stage()?;
-			let textures = plan.build(writer, stage.path(), &mut work)?;
+			let (textures, solves) = plan.build(writer, stage.path(), &mut work)?;
 			let parts = plan.inspect(stage.path(), &textures)?;
 			let pictures = textures.into_iter().map(|(picture, _)| picture);
-			let record = plan.record(parts, pictures.collect());
+			let record = plan.record(parts, pictures.collect(), solves.told());
 			writer.publish(stage, &plan.revision, &record)?;
 		}
 
 		let head = writer.advance(&plan.revision)?;
 		let record: Revision = writer.record(&plan.revision)?;
-		Ok(json!({
+		let mut reply = json!({
 			"revision": head.revision,
 			"previous": head.previous,
 			"unchanged": before.as_ref() == Some(&head),
@@ -1253,7 +1377,13 @@ impl Project {
 			"outputs": record.outputs.iter().map(Part::brief).collect::<Vec<_>>(),
 			"folder": writer.folder(&plan.revision),
 			"process": {"peakRssKiB": peak_rss_kib(), "encoderProcesses": work.children},
-		}))
+		});
+
+		if !record.solves.is_empty() {
+			reply["solves"] = solving::brief(&record.solves);
+		}
+
+		Ok(reply)
 	}
 }
 
@@ -1273,6 +1403,17 @@ impl Part {
 
 /// The most memory this process has held at once, as the kernel counts it. None on a
 /// system that does not say.
+#[cfg(target_os = "macos")]
+pub fn peak_rss_kib() -> Option<u64> {
+	use nix::sys::resource::{UsageWho, getrusage};
+	// Bytes here, and kibibytes on every other system.
+	let bytes = getrusage(UsageWho::RUSAGE_SELF).ok()?.max_rss();
+	u64::try_from(bytes / 1024).ok()
+}
+
+/// The most memory this process has held at once, as the kernel counts it. None on a
+/// system that does not say.
+#[cfg(not(target_os = "macos"))]
 pub fn peak_rss_kib() -> Option<u64> {
 	let status = fs::read_to_string("/proc/self/status").ok()?;
 	let line = status

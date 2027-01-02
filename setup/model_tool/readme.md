@@ -2,7 +2,7 @@
 
 This private executable is where the [modelling engine](../../docs/design/modelling-engine.md) is tried out. It does two things:
 
-- It evaluates a **recipe**, a JSON file that describes an asset, into checked GLB and KTX2 files, and answers questions about the result as JSON. It draws the result from a **camera** file with the renderer the game uses, and compares two revisions picture by picture. This is slices 3 and 4, and the part an agent uses.
+- It evaluates a **recipe**, a JSON file that describes an asset, into checked GLB and KTX2 files, and answers questions about the result as JSON. It draws the result from a **camera** file with the renderer the game uses, and compares two revisions picture by picture. This is slices 3, 4 and 5, and the part an agent uses.
 - It keeps the fixed `stone` command of slice 1, which builds the [RPG beach stone](https://github.com/leptoskit/rpg/tree/fbc14bb336dad3167c56b767571f98252244c072/art/blender/props) without a recipe. The stone recipe must give the same five files, byte for byte.
 
 Run from the workspace root. The tool encodes textures itself and needs no other program. `ktx` of [KTX-Software](https://github.com/KhronosGroup/KTX-Software) is only for comparing with it, as [Encoders](#encoders) explains; the files here were checked with version 4.4.2. Only pictures need a GPU or a software Vulkan adapter, as [Pictures](#pictures) explains.
@@ -20,7 +20,7 @@ The tool also provides `"$tool" reproducibility [--wasm FILE]` to verify all pin
 
 ## The loop for an agent
 
-1. `"$tool" describe` prints the recipe's fields, units, limits, commands and two worked recipes. `"$tool" describe revolve` prints one operation, and `"$tool" describe camera` prints the camera file and the questions that use it.
+1. `"$tool" describe` prints the recipe's fields, units, limits, commands and three worked recipes. `"$tool" describe revolve` prints one operation, and `"$tool" describe camera` prints the camera file and the questions that use it.
 2. `"$tool" check RECIPE` validates the recipe and its inputs. It says what a run would build and how much work that is. It builds nothing.
 3. `"$tool" run RECIPE --out FOLDER` evaluates the recipe as one transaction and publishes a revision. Add `--parent REVISION` to publish only if that revision is still the current one.
 4. `"$tool" query FOLDER QUESTION` reads a revision. Edit the recipe, run again, and ask what changed, in the numbers or in the picture.
@@ -36,6 +36,8 @@ A recipe is an ordered list of named steps and the files they publish. Lengths a
 | Operation  | Makes                                                                                                                                  |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `revolve`  | A welded surface of rings around the up axis, one mesh per level. Smooth normals, corner tangents and open-sky visibility come with it |
+| `fit`      | The shape of a locked basis, and the cameras, that explain marks and outlines traced in several views: see [Fitting](#fitting)         |
+| `warp`     | A smooth move of a fitted surface towards what the fit left over, with regions that do not move at all                                 |
 | `texture`  | One KTX2 file with its mips, from locked pixels or from the built-in visibility ramp                                                   |
 | `material` | Roughness, an optional colour factor and the textures of a surface                                                                     |
 
@@ -47,6 +49,29 @@ An output is one file. Its `nodes` list names what the file holds: the node's na
 
 **Later versions.** A tool that allows more nodes or more operations reads a version 1 recipe as it stands and builds the same files. A recipe that uses anything this tool does not know must state a later `version`, and this tool refuses it with `unsupported-version`.
 
+### Fitting
+
+`fit` finds a shape that somebody drew or photographed from several sides. It needs two locked files:
+
+- A **basis**: a neutral surface, the ways it varies with one standard deviation of each, the points that the marks sit on, and named regions.
+- **Traces**: for each view, where those marks are in the picture, `null` for the ones that are hidden, the outline of the whole thing, and about where the camera stood.
+
+It moves the cameras and the shape in turns until both explain the marks and the outlines, and holds every mode within `maxSigma` standard deviations. `warp` then takes up what no mode can reach. It bends the surface as a thin plate bends. The regions in `pins` do not move at all, no point moves farther than `maxMm`, and `regionMaxMm` gives a region a limit of its own. Triangles that would turn over stop the run. `"$tool" describe fit` has both file formats to the byte, and `"$tool" describe warp` the fields.
+
+**Judge a fit by a view it was not given.** Traces can hold views under `heldOut`. They move nothing in the shape. Their camera is found from their own marks, and the report says how far the marks and the outline are off. Errors are in percent of a distance that the basis names, which for a head is hairline to chin. A run replies with the means under `solves`, and `query FOLDER summary` holds all of it, with every camera and the amount of every mode.
+
+**A swapped camera is refused.** If two views carry each other's camera or each other's traces, a fit would still answer, with a face that belongs to nobody. Before it fits anything, the tool looks at every trace from every declared camera. When another view's camera explains it far better than its own, the run fails with `swapped-camera`, names both views and what each misses by, and publishes nothing. A view that fits no camera near its own, such as a mirrored picture, fails with `inconsistent-views`. Two cameras that stand close together cannot be told apart this way.
+
+The [clay portrait](recipes/clay_portrait/recipe.json) fits a made-up head. Nobody's face is in it, so it needs no rights, and the right answer is known:
+
+```sh
+cp -r setup/model_tool/recipes/clay_portrait work && "$tool" head-inputs work
+"$tool" run work/recipe.json --out store
+"$tool" query store picture portrait.glb --camera work/raking.camera.json --clay
+```
+
+The camera lights the clay from the side, where light grazes the surface and shows every dent. An edit of the warp keeps the fit: `reused` lists it.
+
 ### Inputs
 
 A recipe reads outside files only through a lock file, named by `inputs` and kept beside the recipe. The lock lists each file with its SHA-256 and size. A run refuses a file that is missing, that leaves the recipe's folder by its path or through a link, or whose bytes no longer match. The error prints the digest it measured, so an intended change is one edit to the lock. The pixels are proved a second time as they are read for the encoder, so a file that changes during a run stops that run, and nothing made from it is kept.
@@ -55,9 +80,11 @@ An input whose digest was taken once is not read again until something about the
 
 The tool settles what a path names before it reads it. An input must be a regular file of exactly the length its size declares, and a recipe or lock file may hold 4 MiB at most. A pipe or a file of another length is refused without being read.
 
-The only input kind is `rgb8`: rows of red, green and blue bytes from the top left, with no header. The stone's pigment enters this way. Its generator is a port of the game's script and stays outside the recipe modules. `"$tool" stone-inputs DIR` writes the two files that the committed lock names.
+There are three kinds of input. `rgb8` is rows of red, green and blue bytes from the top left, with no header, and the lock gives its `width` and `height`. `basis` and `traces` are for a fit, and the lock gives their length in `bytes`. They are read and proved on every run. The stone's pigment enters this way. Its generator is a port of the game's script and stays outside the recipe modules. `"$tool" stone-inputs DIR` writes the two files that the committed lock names, and `"$tool" head-inputs DIR` those of the portrait.
 
 ### Work
+
+A fitted surface is not counted in the limit below, because its points are limited by its basis to 32,768. `check` adds its time to the estimate.
 
 Every point of a mesh casts 32 visibility rays. They run through a tree of boxes over the triangles, on every core, and the result is the same bit for bit on any number of them. `check` estimates the seconds of one core from the number of rays.
 
@@ -235,7 +262,7 @@ $ tool query store budget | jq -c '{withinBudget, totalBytes, parts: [.parts[] |
 {"withinBudget":true,"totalBytes":506448,"parts":[{"file":"beach_stone.glb","triangles":1496,"bytes":57744},{"file":"beach_stone_lod1.glb","triangles":196,"bytes":10464}]}
 
 $ tool query store summary | jq -c '{tool, codec, inputs: (.inputs | map_values(.sha256[:12]))}'
-{"tool":{"name":"leptoskit_model_tool","operations":{"glb":2,"revolve":3,"texture":1},"version":"0.5.2"},"codec":{"encoder":"direct","identity":"sha256:34a8fe04df8540d2da2652111342d1e262d3467652b68c14b56f841e403335a3"},"inputs":{"pigmentColour":"1f4f66dadcc3","pigmentNormal":"0862b062928d"}}
+{"tool":{"name":"leptoskit_model_tool","operations":{"fit":1,"glb":2,"revolve":3,"texture":1,"warp":1},"version":"0.5.2"},"codec":{"encoder":"direct","identity":"sha256:34a8fe04df8540d2da2652111342d1e262d3467652b68c14b56f841e403335a3"},"inputs":{"pigmentColour":"1f4f66dadcc3","pigmentNormal":"0862b062928d"}}
 ```
 
 An edit that fails. The stone becomes 25% wider, which breaks its size check after both models were built:
@@ -301,7 +328,7 @@ A mistyped command is answered like any other:
 
 ```console
 $ tool chekc work/recipe.json | jq -c '.error | {code, message, allowed}'
-{"code":"usage","message":"there is no command `chekc`","allowed":["describe","check","run","query","bench","serve","cube","stone","picture","stone-inputs"]}
+{"code":"usage","message":"there is no command `chekc`","allowed":["describe","check","run","query","bench","reproducibility","serve","cube","stone","picture","stone-inputs","head-inputs"]}
 ```
 
 ### The same stone, looked at
@@ -377,6 +404,8 @@ Two more measurements of the same recipe and host. Both start from an empty stor
 
 `"$tool" bench visibility` times the rays of task K alone: 16,777,216 of them from the points of a surface of 200,000 triangles, with the tree built anew each time. It took 0.96 seconds on four cores and 3.2 on one (`RAYON_NUM_THREADS=1`), in 94 MiB, where the target for the whole task is 5 seconds. The reply holds a digest of every answer, which is the same for any number of threads.
 
+`"$tool" bench fit` is task I of the contract: a made-up head of 20,000 points and twelve modes, three views with up to 81 marks and 256 places on each outline, ten passes and one pinned warp, then normals, tangents, open sky and the digest of the packed surface. Nothing touches a disk while it runs. On a Mac mini with an Apple M4, 30 repetitions after 3 warm-ups took 136 ms at the median and 138 ms at the 95th percentile on ten threads, and 281 and 284 ms on one. The process held 268 MiB at most, with the making of the head. The target is 2 seconds. The reply also says how near the held-out view came, and its digest is the same for any number of threads.
+
 ## Timing a picture
 
 `"$tool" bench FOLDER PART --camera FILE` keeps one part loaded and times a request for a picture of it: read the camera file, draw, read the pixels back, encode the PNG, take the digest of the pixels and write the file. It discards 3 warm-ups, records 30 repetitions and reports each step's median. Apart from those it reports opening the device with the part, the first picture with its shader compilation, and the same picture from 5 fresh processes, which is what one `query` costs.
@@ -394,7 +423,7 @@ sed 's/"name": "review"/"name": "still"/; s/"size": \[512, 512\]/"size": [1920, 
 "$tool" bench store beach_stone.glb --camera work/still.camera.json
 ```
 
-The development host has no GPU, so lavapipe drew on four cores of an Intel Xeon at 2.30 GHz, which was quiet:
+The host that the tool was first measured on has no GPU, so lavapipe drew on four cores of an Intel Xeon at 2.30 GHz, which was quiet:
 
 | Beach stone, 1,496 triangles, 30 times | Median  | p95     | Least   | Opening | First picture | Fresh process | Peak memory |
 | -------------------------------------- | ------- | ------- | ------- | ------- | ------------- | ------------- | ----------- |
@@ -403,7 +432,7 @@ The development host has no GPU, so lavapipe drew on four cores of an Intel Xeon
 
 **M meets its 80 ms here**, on a smaller scene than the 80,000 triangles that the contract names, because a recipe cannot make that many. A picture with textures is nearly all drawing, which a GPU would do.
 
-**N needs a GPU that this host lacks.** A still with history is 65 frames. One trial on lavapipe took 174 seconds, which says nothing about a target of 500 ms, so no number is recorded. Run the N command above on a machine with a GPU.
+**N needs a GPU.** A still with history is 65 frames, and one trial on lavapipe took 174 seconds. On a Mac mini with an Apple M4, through Metal, the N command above takes 122 ms at the median and at the 95th percentile. It opens in 21 ms and holds 141 MiB. Its first picture took 2.3 seconds on a machine that had never compiled these shaders. A fresh process after that took 187 ms. That meets the target of 500 ms on the same small scene as M.
 
 ## The fixed stone command
 
@@ -440,11 +469,12 @@ This is for work on the tool itself: on the kernel, the mip filter, the encoder 
 
 ## What a recipe cannot do yet
 
-- **One shape operation.** A surface is rings around an axis. A straight wall run, a panel, a box, a cut opening and a join of two surfaces all need operations that do not exist.
+- **Two ways to a shape.** A surface is rings around an axis, or a basis that came from outside and was fitted. A straight wall run, a panel, a box, a cut opening and a join of two surfaces all need operations that do not exist.
 - **No pigment operation.** Colour and normal pixels come from outside as locked `rgb8` files. Textures must be a power of two a side and at least as wide as tall.
 - **One part in a picture.** A picture shows one file on an empty stage. It cannot show a wall beside a wall, a part in the game's own scene, or a reference photograph to compare with. There is no depth picture, no crop and no mask of object names.
 - **No random numbers.** The recipe has no `seed`, because no operation draws one.
-- **Models under 21,845 triangles a level**, with one node a file, one primitive and a material that is not a metal.
+- **No expressions and no levels of a fitted surface.** The modes of a basis shape one still surface. It is exported with all its triangles and without shape keys.
+- **Revolved models under 21,845 triangles a level, fitted ones under 65,536 vertices**, with one node a file, one primitive and a material that is not a metal.
 - **Writers wait, and nothing more.** Runs into one store take turns behind a file lock. There is no queue, no timeout and no merge of two edits: the one that lost is told so and starts again from the current recipe.
 - **A wrapper hides its encoder.** `--encoder libktx` is pinned by the bytes of the program on PATH. A script that starts another program is pinned as the script, and a change to what it starts goes unseen. So does a change to the `libktx` that the program loads.
 - **No budget for memory or workers.** The ray tests of a recipe are bounded. Its memory is bounded only through the triangle limit. Rays and textures use every core, and `RAYON_NUM_THREADS` is the only way to give them fewer.

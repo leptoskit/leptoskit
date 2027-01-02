@@ -21,6 +21,8 @@ fn build_wall_lod0() -> Result<Mesh> {
 	let parts = recipe.resolve().map_err(|failure| anyhow!("{failure}"))?;
 	parts[0]
 		.shape
+		.revolve()
+		.context("a revolve")?
 		.build(parts[0].node.level)
 		.map_err(|flaw| anyhow!("{flaw:?}"))
 }
@@ -32,6 +34,7 @@ fn portable_suite_matches_all_pins_and_fixed_stone() -> Result<()> {
 	assert_eq!(report.inputs.len(), 2);
 	assert_eq!(report.meshes.len(), 6);
 	assert_eq!(report.textures.len(), 4);
+	assert_eq!(report.solves.len(), 2);
 	assert_eq!(report.fixed_stone.len(), 2);
 
 	for mesh in &report.meshes {
@@ -197,6 +200,8 @@ fn rejects_inverted_row_winding_and_tangled_seam_edges() -> Result<()> {
 	let parts = recipe.resolve().map_err(|failure| anyhow!("{failure}"))?;
 	let inverted_wall = parts[0]
 		.shape
+		.revolve()
+		.context("a revolve")?
 		.build(0)
 		.map_err(|flaw| anyhow!("{flaw:?}"))?;
 	let diag = verify::check_winding(&inverted_wall, false, true).expect_err("inverted wall");

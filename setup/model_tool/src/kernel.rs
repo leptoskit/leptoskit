@@ -27,7 +27,7 @@ pub struct Mesh {
 	pub faces: Vec<[Corner; 3]>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Corner {
 	pub point: usize,
 	pub uv: [f32; 2],

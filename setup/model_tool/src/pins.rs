@@ -42,6 +42,25 @@ pub const REVOLVE: Pin = Pin {
 	],
 };
 
+/// What `fit` finds in a made-up case whose answer is known: its numbers and report as the
+/// store keeps them, and then the buffers of its surface.
+pub const FIT: Pin = Pin {
+	version: 1,
+	digests: &[
+		"ca9f1fce50b48a693c0c0ce3904026b7d6e1fcb6547bf815bc392b0da12b70c1",
+		"96d67b698bcc35929024ccc8d11a0e2c95fc82bba964af0db93cc65e3ed244ca",
+	],
+};
+
+/// What `warp` makes of that: its report, and then the buffers of its surface.
+pub const WARP: Pin = Pin {
+	version: 1,
+	digests: &[
+		"435fb767b72ede35a07c3211e566a3ae0cffa96fb8a9df16da17e5cf9646e101",
+		"fdd087dd08f2fd8b8e59c61dafa874d379533a1996d92adf0a5c963e9df160f7",
+	],
+};
+
 /// The mips that `texture` hands to an encoder. What the encoder makes of them is
 /// pinned by the encoder's own name and options, in the same key.
 pub const TEXTURE: Pin = Pin {
@@ -83,12 +102,16 @@ pub const GLB: Pin = Pin {
 #[derive(Clone, Copy)]
 pub struct Pins {
 	pub revolve: &'static Pin,
+	pub fit: &'static Pin,
+	pub warp: &'static Pin,
 	pub texture: &'static Pin,
 	pub glb: &'static Pin,
 }
 
 pub const CURRENT: Pins = Pins {
 	revolve: &REVOLVE,
+	fit: &FIT,
+	warp: &WARP,
 	texture: &TEXTURE,
 	glb: &GLB,
 };

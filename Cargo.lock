@@ -7040,6 +7040,7 @@ dependencies = [
  "leptoskit_3d",
  "leptoskit_game",
  "libm",
+ "nix 0.31.4",
  "png 0.17.16",
  "rayon",
  "ring",

@@ -245,7 +245,10 @@ fn stone_recipe_gives_the_models_of_the_fixed_command() -> Result<()> {
 
 	for (part, (file, segments, sections, _)) in project.recipe.resolve()?.iter().zip(LEVELS) {
 		let fixed = glb::encode(&kernel::rings(segments, sections, stone::point)?);
-		let model = evaluate::model(part, &evaluate::buffers(part)?);
+		let model = evaluate::model(
+			part,
+			&evaluate::buffers(part, part.shape.revolve().context("a revolve")?)?,
+		);
 		assert_eq!(part.output.file, file);
 		assert_eq!(sha256(&model), sha256(&fixed), "{file} differs");
 	}
@@ -287,7 +290,7 @@ fn written() -> Result<[Vec<String>; 4]> {
 		let project = Project::load(&bench.recipe(&parsed(text))?)?;
 
 		for part in project.recipe.resolve()? {
-			let made = evaluate::buffers(&part)?;
+			let made = evaluate::buffers(&part, part.shape.revolve().context("a revolve")?)?;
 			buffers.push(sha256(&made.to_bytes()));
 			models.push(sha256(&evaluate::model(&part, &made)));
 		}
@@ -315,9 +318,12 @@ fn written() -> Result<[Vec<String>; 4]> {
 #[test]
 fn operations_write_what_their_pins_say() -> Result<()> {
 	let [buffers, mips, encoded, models] = written()?;
+	let solved = crate::repro::evaluate_suite()?.pins;
 
 	for (name, pin, found) in [
 		("REVOLVE", &pins::REVOLVE, buffers),
+		("FIT", &pins::FIT, solved.fit),
+		("WARP", &pins::WARP, solved.warp),
 		("TEXTURE", &pins::TEXTURE, mips),
 		("DIRECT", &pins::DIRECT, encoded),
 		("GLB", &pins::GLB, models),
@@ -3481,6 +3487,8 @@ fn visibility_does_not_depend_on_size() -> Result<()> {
 		let recipe = Recipe::parse(&recipe.to_string())?;
 		let mesh = recipe.resolve()?[0]
 			.shape
+			.revolve()
+			.context("a revolve")?
 			.build(0)
 			.ok()
 			.context("a surface")?;
@@ -3506,7 +3514,7 @@ fn recipe_modules_name_no_asset() {
 		.map(str::to_owned)
 		.into();
 
-	for fixture in [STONE, WALL] {
+	for fixture in [STONE, WALL, crate::repro::PORTRAIT_RECIPE] {
 		let recipe = parsed(fixture);
 		let steps = recipe["steps"].as_array().expect("steps").iter();
 		let outputs = recipe["outputs"].as_array().expect("outputs");
@@ -3530,6 +3538,7 @@ fn recipe_modules_name_no_asset() {
 
 	for (module, source) in [
 		("advice", include_str!("advice.rs")),
+		("basis", include_str!("basis.rs")),
 		("bench", include_str!("bench.rs")),
 		("block", include_str!("block.rs")),
 		("bc5", include_str!("block/bc5.rs")),
@@ -3538,11 +3547,15 @@ fn recipe_modules_name_no_asset() {
 		("camera", include_str!("camera.rs")),
 		("cli", include_str!("cli.rs")),
 		("codec", include_str!("codec.rs")),
+		("dense", include_str!("dense.rs")),
 		("describe", include_str!("describe.rs")),
 		("digest", include_str!("digest.rs")),
 		("evaluate", include_str!("evaluate.rs")),
 		("failure", include_str!("failure.rs")),
+		("fit", include_str!("fit.rs")),
 		("ktx2", include_str!("ktx2.rs")),
+		("lens", include_str!("lens.rs")),
+		("outline", include_str!("outline.rs")),
 		("package", include_str!("package.rs")),
 		("picture", include_str!("picture.rs")),
 		("pins", include_str!("pins.rs")),
@@ -3552,10 +3565,14 @@ fn recipe_modules_name_no_asset() {
 		("seen", include_str!("seen.rs")),
 		("serve", include_str!("serve.rs")),
 		("session", include_str!("session.rs")),
+		("solving", include_str!("solving.rs")),
+		("spread", include_str!("spread.rs")),
 		("store", include_str!("store.rs")),
 		("strict", include_str!("strict.rs")),
 		("studio", include_str!("studio.rs")),
+		("trace", include_str!("trace.rs")),
 		("verify", include_str!("verify.rs")),
+		("warp", include_str!("warp.rs")),
 	] {
 		let text = source.to_lowercase();
 		let used: BTreeSet<_> = text.split(|c: char| !c.is_ascii_alphanumeric()).collect();
@@ -3577,7 +3594,7 @@ fn described_examples_are_valid_recipes() -> Result<()> {
 		Recipe::parse(&example["recipe"].to_string())?;
 	}
 
-	assert_eq!(overview["examples"].as_array().map(Vec::len), Some(2));
+	assert_eq!(overview["examples"].as_array().map(Vec::len), Some(3));
 	let later = overview["recipe"]["laterVersions"]
 		.as_str()
 		.context("a promise")?;
@@ -3586,6 +3603,11 @@ fn described_examples_are_valid_recipes() -> Result<()> {
 		"{later}"
 	);
 	assert!(crate::describe::answer(Some("revolve"), &[])?["fields"].is_object());
+
+	for solving in ["fit", "warp"] {
+		assert!(crate::describe::answer(Some(solving), &[])?["fields"].is_object());
+	}
+
 	assert!(crate::describe::answer(Some("lathe"), &[]).is_err());
 	Ok(())
 }
@@ -3601,8 +3623,9 @@ fn a_revision_records_what_made_it() -> Result<()> {
 	assert_eq!(
 		summary["tool"]["operations"],
 		json!({
-			"glb": pins::GLB.version, "revolve": pins::REVOLVE.version,
-			"texture": pins::TEXTURE.version
+			"fit": pins::FIT.version, "glb": pins::GLB.version,
+			"revolve": pins::REVOLVE.version, "texture": pins::TEXTURE.version,
+			"warp": pins::WARP.version
 		})
 	);
 	assert_eq!(summary["codec"], Value::Null, "no texture, so no encoder");

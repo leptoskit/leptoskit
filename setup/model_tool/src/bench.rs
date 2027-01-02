@@ -5,16 +5,21 @@
 //! A picture is timed twice: in a process that keeps the part loaded, which is what
 //! the design's targets name, and in fresh processes, which is what a query costs.
 use crate::{
+	basis::Basis,
 	bvh::Tree,
 	camera::Camera,
 	codec::Choice,
 	digest,
 	evaluate::{Revision, peak_rss_kib},
 	failure::{Code, Failure, Result},
+	fit,
 	kernel::{self, Mesh},
 	picture::{Resident, STEPS, Subject},
 	query::Shot,
+	recipe::{Op, Recipe, Shape, Solve},
+	sitter::{FULL, Sitter},
 	store::Store,
+	warp,
 };
 use glam::{DVec3, Vec3};
 use rayon::prelude::*;
@@ -42,6 +47,9 @@ const LATTICE: [usize; 2] = [400, 251];
 /// One point for each pixel of a picture 1,024 a side, and the rays from each.
 const SAMPLES: usize = 1 << 20;
 const RAYS: usize = 16;
+
+/// The stages of one turn of the fit.
+const STAGES: [&str; 4] = ["fit", "warp", "pack", "digest"];
 
 /// How often a measurement runs: turns that are thrown away, then turns that count.
 #[derive(Clone, Copy)]
@@ -440,6 +448,113 @@ pub fn sky(turns: Turns) -> Result<Value> {
 	// The same on any number of threads.
 	report["sha256"] = json!(digest::sha256(&seen));
 	report["peakRssKiB"] = json!(peak_rss_kib());
+	Ok(report)
+}
+
+fn mistake(what: &str, why: impl std::fmt::Display) -> Failure {
+	Failure::new(
+		Code::CheckFailed,
+		format!("{what}: {why}"),
+		"report this mistake in the tool",
+	)
+}
+
+// What one turn of `fitting` spent on each of `STAGES`, and the packed surface.
+fn fit_once(
+	(basis, sitter): (&Basis, &Sitter),
+	solve: &Solve,
+) -> Result<([Duration; STAGES.len()], warp::Warped, String)> {
+	let mut laps = [Duration::ZERO; STAGES.len()];
+	let warp = solve
+		.warp
+		.ok_or_else(|| mistake("the recipe", "it has no warp"))?;
+	let mut start = Instant::now();
+	let mut lap = |stage: usize| {
+		laps[stage] = start.elapsed();
+		start = Instant::now();
+	};
+	let solved = fit::solve(basis, &sitter.traces, solve.fit)?;
+	lap(0);
+	let (points, warped) = warp::apply(basis, &sitter.traces, solve.fit, warp, &solved)?;
+	lap(1);
+	let packed = basis
+		.pack(&points)
+		.map_err(|why| mistake("the surface does not pack", why))?;
+	lap(2);
+	let sum = digest::sha256(&packed.to_bytes());
+	lap(3);
+	Ok((laps, warped, sum))
+}
+
+/// Times task I in the design: a fit and a pinned warp of a made-up subject of 20,000 points
+/// from three traced views, as the first fit and the first warp of `recipe` have them.
+/// Nothing is read from or written to a disk while the clock runs.
+pub fn fitting(recipe: &str, turns: Turns) -> Result<Value> {
+	turns.check()?;
+	let load = load_average();
+	let recipe = Recipe::parse(recipe)?;
+	let warp = recipe
+		.steps
+		.iter()
+		.position(|step| matches!(step.op, Op::Warp(_)));
+	let Some(Shape::Solved(solve)) = warp.map(|at| recipe.shape(at)).transpose()?.flatten() else {
+		return Err(mistake("the recipe", "it has no warp"));
+	};
+	let sitter = Sitter::of(FULL).map_err(|error| mistake("the subject", error))?;
+	let basis = Basis::read(&sitter.parts.to_bytes())
+		.map_err(|fault| mistake("the basis", fault.message))?;
+	let mut samples = Vec::with_capacity(turns.repetitions);
+	let mut stages: [Vec<f64>; STAGES.len()] = Default::default();
+	let mut last = None;
+
+	for turn in 0..turns.warmups + turns.repetitions {
+		let (laps, warped, sum) = fit_once((&basis, &sitter), &solve)?;
+
+		if last.as_ref().is_some_and(|(_, earlier)| *earlier != sum) {
+			return Err(mistake("two turns", "they gave different surfaces"));
+		}
+
+		last = Some((warped, sum));
+
+		if turn >= turns.warmups {
+			samples.push(millis(laps.iter().sum()));
+
+			for (stage, lap) in stages.iter_mut().zip(laps) {
+				stage.push(millis(lap));
+			}
+		}
+	}
+
+	let stages: serde_json::Map<_, _> = STAGES
+		.into_iter()
+		.zip(stages)
+		.map(|(name, mut times)| {
+			times.sort_by(f64::total_cmp);
+			(name.to_owned(), json!(median(&times)))
+		})
+		.collect();
+	let mut report = summary(turns, samples, load);
+	report["timed"] = json!(
+		"fit the shape and the cameras, warp the surface towards what is left, shade and pack it \
+		 with its open sky, and take its digest. Reading the files and writing a revision are not \
+		 in it"
+	);
+	report["stagesMedianMs"] = Value::Object(stages);
+	report["points"] = json!(basis.points.len());
+	report["triangles"] = json!(basis.faces.len());
+	report["modes"] = json!(basis.modes.len());
+	report["marks"] = json!(basis.marks.len());
+	report["views"] = json!(sitter.traces.views.len());
+	report["iterations"] = json!(solve.fit.iterations);
+	report["threads"] = json!(rayon::current_num_threads());
+	report["peakRssKiB"] = json!(peak_rss_kib());
+
+	if let Some((warped, sum)) = last {
+		report["found"] = json!(warped);
+		// The same on any number of threads.
+		report["sha256"] = json!(sum);
+	}
+
 	Ok(report)
 }
 

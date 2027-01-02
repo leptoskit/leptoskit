@@ -1,0 +1,17 @@
+{
+	"version": 1,
+	"inputs": {
+		"sitterBasis": {
+			"bytes": 4591256,
+			"file": "sitter.basis",
+			"kind": "basis",
+			"sha256": "f4809fc42ddd1ccafadf5ac5b8181587c7339f5bb74e093cdd2918d5840a59a9"
+		},
+		"sitterTraces": {
+			"bytes": 21853,
+			"file": "sitter.traces.json",
+			"kind": "traces",
+			"sha256": "8d4cdaa78fe42649167d30ea8fbfd867e85cfc35ac630032de22d23a5ee5dd81"
+		}
+	}
+}

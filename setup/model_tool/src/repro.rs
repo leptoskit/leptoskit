@@ -1,7 +1,7 @@
 //! Cross-architecture and Wasm32 reproducibility suite for the portable kernel.
 //!
 //! Evaluates the committed beach-stone and house-wall recipes alongside the two
-//! extra pinned shapes (`spindle` and `shell`), hashes every intermediate stage
+//! extra pinned shapes (`spindle` and `shell`) and the fit and warp of the clay portrait, hashes every intermediate stage
 //! (inputs, positions, normals, `MikkTSpace` tangents, QBVH visibility ramps,
 //! packed buffers, GLBs, per-mip RGBA levels, combined mips, and direct BC5/BC7
 //! KTX2 files), and verifies pins and target parity.
@@ -11,22 +11,29 @@ pub mod host;
 mod tests;
 
 use crate::{
+	basis::Basis,
 	digest::sha256,
-	glb, kernel,
+	fit, glb, kernel,
 	package::{Buffers, Surface},
 	pins,
-	recipe::{Bound, Encoding, Op, Recipe, Resolved, Source, Texture},
+	recipe::{Bound, Encoding, Op, Recipe, Resolved, Shape, Source, Texture},
+	sitter::{self, Sitter},
 	stone,
+	strict::Fault,
 	texture::Map,
+	trace::Traces,
 	verify::{self, Diagnostic, SeamDefect},
+	warp,
 };
 use anyhow::{Context, Result, anyhow, ensure};
+use glam::DVec3;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const STONE_RECIPE: &str = include_str!("../recipes/beach_stone/recipe.json");
 pub const STONE_LOCK: &str = include_str!("../recipes/beach_stone/inputs.lock.json");
 pub const WALL_RECIPE: &str = include_str!("../recipes/house_wall/recipe.json");
+pub const PORTRAIT_RECIPE: &str = include_str!("../recipes/clay_portrait/recipe.json");
 
 /// Closed lathe with poles at both ends (pinned in `pins.rs`).
 pub const SPINDLE_RECIPE: &str = r#"{"version": 1, "steps": [
@@ -105,6 +112,20 @@ pub struct TextureDigest {
 	pub ktx2_bytes: usize,
 }
 
+/// What the fit and the warp of one recipe found, and the files they started from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SolveDigest {
+	pub fixture: String,
+	pub step: String,
+	pub points: usize,
+	pub basis_sha256: String,
+	pub traces_sha256: String,
+	/// The numbers and the report, as the store keeps them.
+	pub found_sha256: String,
+	pub buffers_sha256: String,
+}
+
 /// Digest of the slice-1 fixed beach-stone export path (`kernel::rings` + `glb::encode`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -119,6 +140,8 @@ pub struct FixedStoneDigest {
 #[serde(rename_all = "camelCase")]
 pub struct PinSummary {
 	pub revolve: Vec<String>,
+	pub fit: Vec<String>,
+	pub warp: Vec<String>,
 	pub texture: Vec<String>,
 	pub direct: Vec<String>,
 	pub glb: Vec<String>,
@@ -131,6 +154,7 @@ pub struct SuiteReport {
 	pub inputs: Vec<InputDigest>,
 	pub meshes: Vec<MeshDigest>,
 	pub textures: Vec<TextureDigest>,
+	pub solves: Vec<SolveDigest>,
 	pub fixed_stone: Vec<FixedStoneDigest>,
 	pub pins: PinSummary,
 }
@@ -215,14 +239,15 @@ fn evaluate_inputs() -> Result<(Vec<InputDigest>, PixelMap)> {
 }
 
 fn evaluate_mesh(fixture: &str, part: &Resolved<'_>, min_alignment: f32) -> Result<MeshDigest> {
-	let mesh = part.shape.build(part.node.level).map_err(|flaw| {
+	let shape = part.shape.revolve().context("a revolved fixture")?;
+	let mesh = shape.build(part.node.level).map_err(|flaw| {
 		anyhow!(
 			"{fixture} {}[{}]: {flaw:?}",
 			part.node.mesh,
 			part.node.level
 		)
 	})?;
-	let closed = part.shape.arc_deg.is_none();
+	let closed = shape.arc_deg.is_none();
 	verify::check_mesh_seams(&mesh, closed)?;
 	verify::check_tangent_frames(&mesh, min_alignment)?;
 	verify::check_winding(&mesh, closed, true)?;
@@ -324,6 +349,49 @@ fn evaluate_fixed_stone() -> Result<Vec<FixedStoneDigest>> {
 	Ok(out)
 }
 
+// The committed recipe on the small lattice: what it does to the large one takes ten times
+// as long and shows nothing more.
+fn evaluate_solves() -> Result<Vec<SolveDigest>> {
+	let refused = |failure: crate::failure::Failure| anyhow!("clay_portrait: {failure}");
+	let recipe = Recipe::parse(PORTRAIT_RECIPE).map_err(refused)?;
+	let sitter = Sitter::of(sitter::SMALL)?;
+	let [(_, basis_bytes), (_, traces_bytes)] = sitter.files();
+	let read = |fault: Fault| anyhow!("{}: {}", fault.path, fault.message);
+	let basis = Basis::read(&basis_bytes).map_err(read)?;
+	let traces = Traces::read(&traces_bytes).map_err(read)?;
+	let digest = |step: &str, found: &[u8], points: &[DVec3]| -> Result<SolveDigest> {
+		let buffers = basis.pack(points).map_err(|why| anyhow!("{step}: {why}"))?;
+		Ok(SolveDigest {
+			fixture: "clay_portrait".to_owned(),
+			step: step.to_owned(),
+			points: points.len(),
+			basis_sha256: sha256(&basis_bytes),
+			traces_sha256: sha256(&traces_bytes),
+			found_sha256: sha256(found),
+			buffers_sha256: sha256(&buffers.to_bytes()),
+		})
+	};
+	let mut out = Vec::new();
+
+	for (index, step) in recipe.steps.iter().enumerate() {
+		let Some(Shape::Solved(solve)) = recipe.shape(index).map_err(refused)? else {
+			continue;
+		};
+		let solved = fit::solve(&basis, &traces, solve.fit).map_err(refused)?;
+
+		let (points, found) = if let Some(warp) = solve.warp {
+			let (points, warped) =
+				warp::apply(&basis, &traces, solve.fit, warp, &solved).map_err(refused)?;
+			(points, serde_json::to_vec(&warped)?)
+		} else {
+			(basis.shape(&solved.amounts), serde_json::to_vec(&solved)?)
+		};
+		out.push(digest(&step.id, &found, &points)?);
+	}
+
+	Ok(out)
+}
+
 /// Evaluates all pinned fixtures purely on CPU without touching the filesystem.
 pub fn evaluate_suite() -> Result<SuiteReport> {
 	let (inputs, pixels_by_name) = evaluate_inputs()?;
@@ -355,8 +423,15 @@ pub fn evaluate_suite() -> Result<SuiteReport> {
 	}
 
 	let fixed_stone = evaluate_fixed_stone()?;
+	let solves = evaluate_solves()?;
+	let pinned = |index: usize| {
+		let solve: &SolveDigest = &solves[index];
+		vec![solve.found_sha256.clone(), solve.buffers_sha256.clone()]
+	};
 	let pins = PinSummary {
 		revolve: meshes.iter().map(|m| m.buffers_sha256.clone()).collect(),
+		fit: pinned(0),
+		warp: pinned(1),
 		texture: textures.iter().map(|t| t.all_mips_sha256.clone()).collect(),
 		direct: textures.iter().map(|t| t.ktx2_sha256.clone()).collect(),
 		glb: meshes.iter().map(|m| m.glb_sha256.clone()).collect(),
@@ -366,6 +441,7 @@ pub fn evaluate_suite() -> Result<SuiteReport> {
 		inputs,
 		meshes,
 		textures,
+		solves,
 		fixed_stone,
 		pins,
 	})
@@ -402,6 +478,13 @@ pub fn verify_pins(report: &SuiteReport) -> std::result::Result<(), Vec<Diagnost
 		"REVOLVE",
 		pins::REVOLVE.digests,
 		&report.pins.revolve,
+		&mut diagnostics,
+	);
+	check_pin_list("FIT", pins::FIT.digests, &report.pins.fit, &mut diagnostics);
+	check_pin_list(
+		"WARP",
+		pins::WARP.digests,
+		&report.pins.warp,
 		&mut diagnostics,
 	);
 	check_pin_list(
@@ -477,6 +560,21 @@ fn compare_texture(label: &str, a: &TextureDigest, b: &TextureDigest, out: &mut 
 	}
 }
 
+fn compare_solve(label: &str, a: &SolveDigest, b: &SolveDigest, out: &mut Vec<Diagnostic>) {
+	let prefix = format!("{label}.{}.{}", a.fixture, a.step);
+
+	for (stage, expected, actual) in [
+		("basis", &a.basis_sha256, &b.basis_sha256),
+		("traces", &a.traces_sha256, &b.traces_sha256),
+		("found", &a.found_sha256, &b.found_sha256),
+		("buffers", &a.buffers_sha256, &b.buffers_sha256),
+	] {
+		if let Err(diag) = verify::check_digest(&format!("{prefix}.{stage}"), expected, actual) {
+			out.push(diag);
+		}
+	}
+}
+
 /// Compares two reports stage-by-stage and returns every digest divergence with context.
 pub fn compare_reports(
 	reference: &SuiteReport,
@@ -499,6 +597,10 @@ pub fn compare_reports(
 
 	for (a, b) in reference.textures.iter().zip(&candidate.textures) {
 		compare_texture(label, a, b, &mut diagnostics);
+	}
+
+	for (a, b) in reference.solves.iter().zip(&candidate.solves) {
+		compare_solve(label, a, b, &mut diagnostics);
 	}
 
 	for (a, b) in reference.fixed_stone.iter().zip(&candidate.fixed_stone) {

@@ -102,8 +102,13 @@ impl Knob {
 
 	// A secant walk on the real builder. Most sizes are proportional to their knob and
 	// land on the first step; the rest are close to a line and land on the next.
-	fn solve(self, part: &Resolved, axis: usize, check: SizeCheck, from: f64) -> Option<Found> {
-		let (shape, level) = (part.shape, part.node.level);
+	fn solve(
+		self,
+		(shape, level): (&Revolve, usize),
+		axis: usize,
+		check: SizeCheck,
+		from: f64,
+	) -> Option<Found> {
 		let target = check.target[axis];
 		let (mut behind, mut size_behind) = (self.start(shape), from);
 		let mut value = behind * target / from;
@@ -144,8 +149,14 @@ impl Knob {
 
 /// What to change so that `part` meets its size check on `axis`, its worst axis.
 pub fn rescale(part: &Resolved, check: SizeCheck, measured: [f64; 3], axis: usize) -> String {
-	let knob = Knob::of(part.shape, axis);
 	let (level, step) = (part.node.level, &part.node.mesh);
+	let Some(shape) = part.shape.revolve() else {
+		return format!(
+			"the size of step `{step}` follows from its traces: correct `cameraDistanceM` or the \
+			 traces if it is wrong, or the target of `checks.sizeMm` if it is right"
+		);
+	};
+	let knob = Knob::of(shape, axis);
 	let within = |axis: usize, size: f64| (size - check.target[axis]).abs() <= check.tolerance;
 	let none = |why: String| {
 		format!(
@@ -154,7 +165,7 @@ pub fn rescale(part: &Resolved, check: SizeCheck, measured: [f64; 3], axis: usiz
 			part.output.file
 		)
 	};
-	let Some(found) = knob.solve(part, axis, check, measured[axis]) else {
+	let Some(found) = knob.solve((shape, level), axis, check, measured[axis]) else {
 		return none(format!(
 			"the {} size cannot reach {} mm within {} mm that way. Change another field of \
 			 step `{step}` that moves it, or the target or tolerance",
@@ -167,10 +178,12 @@ pub fn rescale(part: &Resolved, check: SizeCheck, measured: [f64; 3], axis: usiz
 		.find(|&other| other != axis && knob.moves(other) && !within(other, found.size_mm[other]));
 
 	if let Some(other) = clash {
-		let wanted = knob.solve(part, other, check, measured[other]).map_or_else(
-			|| "a value that does not exist".into(),
-			|f| f.value.to_string(),
-		);
+		let wanted = knob
+			.solve((shape, level), other, check, measured[other])
+			.map_or_else(
+				|| "a value that does not exist".into(),
+				|f| f.value.to_string(),
+			);
 		return none(format!(
 			"{} needs {} and {} needs {wanted}. Change the shape so that both can hold, or \
 			 the target",

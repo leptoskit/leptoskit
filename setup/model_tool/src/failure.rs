@@ -1,4 +1,5 @@
 //! A refusal an agent can act on: what broke, where, the number that missed and the next edit.
+use crate::strict::join;
 use serde::Serialize;
 use serde_json::Value;
 use std::{fmt, io, path::Path};
@@ -18,6 +19,10 @@ pub enum Code {
 	InvalidGeometry,
 	CodecFailed,
 	CheckFailed,
+	/// Two traces were given each other's cameras.
+	SwappedCamera,
+	/// A trace is not of the shape that the others show.
+	InconsistentViews,
 	InvalidStore,
 	/// `head` no longer names the revision that an edit started from.
 	ParentMoved,
@@ -88,6 +93,14 @@ impl Failure {
 	#[must_use]
 	pub fn field(mut self, field: impl Into<String>) -> Self {
 		self.0.field = Some(field.into());
+		self
+	}
+
+	/// The same failure, seen from the document that holds its field at `prefix`.
+	#[must_use]
+	pub fn within(mut self, prefix: &str) -> Self {
+		let field = self.0.field.take().unwrap_or_default();
+		self.0.field = Some(join(prefix, &field));
 		self
 	}
 

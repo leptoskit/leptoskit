@@ -20,7 +20,7 @@
 //! The one folder that goes with all that is in it is the one that a run builds in.
 use crate::{
 	digest,
-	evaluate::{IMAGE, MESH, Revision},
+	evaluate::{IMAGE, MESH, Revision, SOLVE},
 	failure::{Code, Failure, Result},
 	recipe::TEXTURE_FILE,
 	stamp,
@@ -169,7 +169,7 @@ fn is_temporary(path: &Path, mark: &str) -> bool {
 // Whether a file in the cache has the name of a step result. Its bytes say if it is one.
 fn names_step_result(path: &Path) -> bool {
 	name(path).split_once('-').is_some_and(|(kind, key)| {
-		[MESH, IMAGE, EARLIER].contains(&kind) && digest::is_hex(key, digest::CHARS)
+		[MESH, IMAGE, SOLVE, EARLIER].contains(&kind) && digest::is_hex(key, digest::CHARS)
 	})
 }
 

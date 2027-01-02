@@ -1,0 +1,38 @@
+{
+	"version": 1,
+	"inputs": "inputs.lock.json",
+	"steps": [
+		{
+			"id": "likeness",
+			"op": "fit",
+			"mesh": "sitterBasis",
+			"views": "sitterTraces",
+			"weights": [1, 1, 0.5],
+			"cameraDistanceM": 1.32,
+			"maxSigma": 2.5
+		},
+		{
+			"id": "bust",
+			"op": "warp",
+			"mesh": "likeness",
+			"pins": ["eyes", "jaw", "ears"],
+			"field": "biharmonic",
+			"maxMm": 6,
+			"regionMaxMm": { "lips": 10 }
+		},
+		{
+			"id": "plasticine",
+			"op": "material",
+			"name": "plasticine",
+			"roughness": 0.85
+		}
+	],
+	"outputs": [
+		{
+			"file": "portrait.glb",
+			"nodes": [
+				{ "name": "portrait", "mesh": "bust", "material": "plasticine" }
+			]
+		}
+	]
+}
