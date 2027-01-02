@@ -772,6 +772,7 @@ impl ScenePass for Water {
 		let reflected = FramePass {
 			sky: None,
 			background: None,
+			marks: None,
 			clear: wgpu::Color::TRANSPARENT,
 			..*frame
 		};
@@ -807,9 +808,8 @@ impl ScenePass for Water {
 				&pass.color,
 				index..index + 1,
 				if index == 0 { frame } else { &reflected },
-				profiler
-					.as_deref_mut()
-					.and_then(|p| p.render_pass_timestamps(name)),
+				name,
+				profiler.as_deref_mut(),
 			);
 		}
 		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

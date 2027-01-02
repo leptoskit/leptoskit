@@ -195,6 +195,44 @@ pub(crate) fn lit_air_source() -> String {
 	])
 }
 
+/// Shared modules joined into every surface-mark shader variant.
+const MARKS_COMMON: [Module; 8] = [
+	module!("sky.wgsl"),
+	module!("globals.wgsl"),
+	module!("inputs.wgsl"),
+	module!("brdf.wgsl"),
+	module!("environment.wgsl"),
+	module!("air.wgsl"),
+	module!("output.wgsl"),
+	Module {
+		name: "../marks.wgsl",
+		source: include_str!("marks.wgsl"),
+	},
+];
+
+/// Modern single-sample screen-space OBB decal shader (Metal, Vulkan, DX12, WebGPU).
+pub(crate) fn marks_modern_source() -> String {
+	join(
+		MARKS_COMMON
+			.into_iter()
+			.chain([module!("marks_modern.wgsl")]),
+	)
+}
+
+/// Modern MSAA screen-space OBB decal shader (preserves MSAA edges outside marks).
+pub(crate) fn marks_msaa_source() -> String {
+	join(MARKS_COMMON.into_iter().chain([module!("marks_msaa.wgsl")]))
+}
+
+/// WebGL2 / OpenGL ES 3.0 compatible tangent-plane quad decal fallback shader.
+pub(crate) fn marks_compat_source() -> String {
+	join(
+		MARKS_COMMON
+			.into_iter()
+			.chain([module!("marks_compat.wgsl")]),
+	)
+}
+
 /// Joins modules into one shader, each under a line with its name.
 fn join(modules: impl IntoIterator<Item = Module>) -> String {
 	let mut source = String::new();

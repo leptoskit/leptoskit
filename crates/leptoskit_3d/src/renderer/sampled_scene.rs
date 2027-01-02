@@ -44,12 +44,14 @@ impl SampledScene {
 			wgpu::TextureUsages::RENDER_ATTACHMENT
 		};
 
+		let depth = scene_texture(gpu.device(), size, DEPTH_FORMAT, depth_usage);
 		Self {
 			color: scene_texture(gpu.device(), size, format, usage),
 			attachments: Attachments {
-				key: (size[0], size[1], format, 1, false, 1),
+				key: (size[0], size[1], format, 1, false, 1, store_depth, false),
 				color: None,
-				depth: scene_texture(gpu.device(), size, DEPTH_FORMAT, depth_usage),
+				depth_read: store_depth.then(|| depth.clone()),
+				depth,
 				store_depth,
 			},
 		}

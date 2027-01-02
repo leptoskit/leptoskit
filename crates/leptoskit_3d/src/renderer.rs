@@ -794,6 +794,8 @@ struct FramePass<'a> {
 	smooths: bool,
 	/// What draws the depth of each view before the view itself, if anything does.
 	depth_first: Option<&'a DepthFirst>,
+	/// Active surface marks (decals) for this frame, or `None` when empty.
+	marks: Option<crate::marks::PreparedMarks<'a>>,
 }
 
 /// How large things look in one view: its view matrix, its focal length in
@@ -1128,9 +1130,10 @@ fn shadow_record(
 }
 
 struct Attachments {
-	key: (u32, u32, wgpu::TextureFormat, u32, bool, u32),
+	key: (u32, u32, wgpu::TextureFormat, u32, bool, u32, bool, bool),
 	color: Option<wgpu::TextureView>,
 	depth: wgpu::TextureView,
+	depth_read: Option<wgpu::TextureView>,
 	store_depth: bool,
 }
 
@@ -2038,6 +2041,7 @@ impl GraphKey {
 	const BLOOM: u16 = 1 << 6;
 	const AUTO_EXPOSURE: u16 = 1 << 7;
 	const LOCAL_EXPOSURE: u16 = 1 << 8;
+	const MARKS: u16 = 1 << 9;
 
 	fn has(self, bit: u16) -> bool {
 		(self.flags & bit) != 0
@@ -2169,6 +2173,8 @@ pub struct Renderer {
 	depth_first: Option<DepthFirst>,
 	/// Live batched GPU compute skinner on `RenderTier::Modern` (`supports_compute`).
 	frame_skinner: SkinnerSlot,
+	/// Lazily initialized GPU pass for projected surface marks (decals).
+	marks: Option<crate::marks::MarksRenderer>,
 }
 
 impl Renderer {
@@ -2243,6 +2249,7 @@ impl Renderer {
 			contact_shade: None,
 			depth_first: None,
 			frame_skinner: SkinnerSlot::Unchecked,
+			marks: None,
 		}
 	}
 
@@ -2275,6 +2282,25 @@ impl Renderer {
 	/// What the GPU and the models uploaded to it held at the last frame.
 	pub fn texture_stats(&self) -> TextureStats {
 		self.texture_stats
+	}
+
+	/// Number of active surface marks rendered in the most recent frame.
+	#[must_use]
+	pub fn active_surface_marks(&self) -> u32 {
+		self.marks
+			.as_ref()
+			.map_or(0, crate::marks::MarksRenderer::active_count)
+	}
+
+	/// Configures the concurrent surface-mark cap (desktop vs mobile budget).
+	pub fn set_surface_mark_budget(&mut self, budget: crate::marks::SurfaceMarkBudget) {
+		self.world.set_surface_mark_budget(budget);
+	}
+
+	/// Returns the active surface-mark budget for this scene.
+	#[must_use]
+	pub fn surface_mark_budget(&self) -> crate::marks::SurfaceMarkBudget {
+		self.world.surface_mark_budget()
 	}
 
 	/// Installs a GPU-baked HDR environment map (cubemap + SH9 irradiance) on
@@ -2600,6 +2626,32 @@ impl Renderer {
 			self.scratch.morph_sums.upload(&self.gpu, &self.shared);
 		}
 
+		// Zero-cost fast path when the scene has no surface marks.
+		let has_marks = if selection.is_some()
+			|| multiview_mask.is_some()
+			|| self.world.marks.is_empty()
+			|| self.world.marks.budget().max_marks == 0
+		{
+			if let Some(marks) = &mut self.marks {
+				marks.prepare(&self.gpu, &self.world, views, |_| false);
+			}
+			false
+		} else {
+			let mut mark_frustums = [Frustum::default(); MAX_VIEWS];
+
+			for (frustum, view) in mark_frustums.iter_mut().zip(views) {
+				*frustum = Frustum::new(&(view.projection * view.view));
+			}
+
+			let active_frustums = &mark_frustums[..views.len()];
+			let marks = self
+				.marks
+				.get_or_insert_with(|| crate::marks::MarksRenderer::new(&self.gpu));
+			marks.prepare(&self.gpu, &self.world, views, |bounds| {
+				active_frustums.iter().any(|f| f.sees(bounds))
+			}) > 0
+		};
+
 		if smooths {
 			self.over_time
 				.get_or_insert_with(|| OverTime::new(&self.gpu));
@@ -2624,6 +2676,10 @@ impl Renderer {
 
 		let drawn_views = &drawn_buf[..count];
 		let phase = over_time.as_ref().map_or(0.0, |frame| frame.phase);
+
+		if has_marks && let Some(marks) = &self.marks {
+			marks.write_views(&self.gpu, drawn_views);
+		}
 
 		// When real Cascaded Shadow Maps are active, skip the fake ground disc.
 		let shadow_count = if self.shadow_config.enabled || selection.is_some() {
@@ -2770,7 +2826,12 @@ impl Renderer {
 		let appears = self.compile_meshes(&pipelines, selection.is_some());
 		let moved = &mut self.scratch.moved;
 		moved.is_sudden |= appears;
-		let mut is_new = moved.is_new || appears;
+		let mut is_new = moved.is_new
+			|| appears
+			|| self
+				.marks
+				.as_ref()
+				.is_some_and(crate::marks::MarksRenderer::changed_this_frame);
 
 		if let Some(over_time) = self.over_time.as_mut().filter(|_| smooths) {
 			let shadows = self.shadow_config.enabled;
@@ -2808,6 +2869,13 @@ impl Renderer {
 				.knockout_pipelines(self.gpu.device(), &pipelines, true)
 		});
 		let array_layers = if multiview_mask.is_some() { 2 } else { 1 };
+		let needs_depth_read = has_marks
+			&& self
+				.marks
+				.as_ref()
+				.is_some_and(|m| m.mode() == crate::marks::MarksMode::Modern);
+		let has_blended_draws = self.scratch.draws.iter().any(|draw| draw.variant.blend);
+		let needs_msaa_color_store = needs_depth_read && samples > 1 && has_blended_draws;
 
 		if external_mv_depth.is_none() && effect.is_none() && over_time.is_none() {
 			self.prepare_attachments(
@@ -2817,6 +2885,8 @@ impl Renderer {
 				samples,
 				use_stencil,
 				array_layers,
+				needs_depth_read,
+				needs_msaa_color_store,
 			);
 		}
 
@@ -2932,6 +3002,35 @@ impl Renderer {
 			(pipeline, &shared.background)
 		});
 
+		let prepared_marks = if has_marks {
+			let depth_read = match (&effect, &over_time) {
+				(Some(pass), _) => pass.depth(),
+				(None, Some(_)) => self.over_time.as_ref().map(OverTime::depth),
+				(None, None) => self
+					.attachments
+					.as_ref()
+					.and_then(|attachments| attachments.depth_read.as_ref()),
+			};
+			let marks_color_samples = if needs_depth_read && samples > 1 && !has_blended_draws {
+				1
+			} else {
+				samples
+			};
+			self.marks.as_mut().and_then(|marks| {
+				marks.prepare_draw(
+					&self.gpu,
+					&self.shared,
+					scene_format,
+					marks_color_samples,
+					samples,
+					use_stencil,
+					depth_read,
+				)
+			})
+		} else {
+			None
+		};
+
 		let frame = FramePass {
 			views: drawn_views,
 			pipelines: &pipelines,
@@ -2954,6 +3053,7 @@ impl Renderer {
 			occluded,
 			smooths,
 			depth_first: contact.as_ref().and(self.depth_first.as_ref()),
+			marks: prepared_marks,
 		};
 
 		if let (Some((settings, depth)), Some(over_time), Some(contacts), Some(depth_first)) = (
@@ -2991,13 +3091,7 @@ impl Renderer {
 			);
 		}
 
-		let scene_ts = if self.timing == Timing::Off || effect.is_some() || selection.is_some() {
-			None
-		} else {
-			self.timestamp_profiler
-				.as_mut()
-				.and_then(|p| p.render_pass_timestamps("scene_main"))
-		};
+		let scene_profiler_active = self.timing != Timing::Off && selection.is_none();
 
 		match target.color {
 			TargetColor::View(view) => {
@@ -3046,12 +3140,20 @@ impl Renderer {
 					drawn.is_new |= surface.is_new();
 				} else {
 					let stored = over_time.as_ref().and(self.over_time.as_ref());
-					let stored = stored.map(|over_time| Attachments {
-						key: (width, height, scene_format, 1, false, 1),
-						color: None,
-						depth: over_time.depth().clone(),
-						store_depth: true,
+					let stored = stored.map(|over_time| {
+						let depth = over_time.depth().clone();
+						Attachments {
+							key: (width, height, scene_format, 1, false, 1, true, false),
+							color: None,
+							depth_read: Some(depth.clone()),
+							depth,
+							store_depth: true,
+						}
 					});
+					let profiler = self
+						.timestamp_profiler
+						.as_mut()
+						.filter(|_| scene_profiler_active);
 					record_pass_inner(
 						stored
 							.as_ref()
@@ -3064,7 +3166,8 @@ impl Renderer {
 						output,
 						0..views.len(),
 						&frame,
-						scene_ts,
+						"scene_main",
+						profiler,
 					);
 				}
 
@@ -3140,8 +3243,16 @@ impl Renderer {
 				}
 			}
 			TargetColor::Layers(layers) => {
-				let mut ts_opt = scene_ts;
+				let mut profiler = self
+					.timestamp_profiler
+					.as_mut()
+					.filter(|_| scene_profiler_active);
 				for (index, view) in layers.iter().enumerate() {
+					let pass_profiler = if index == 0 {
+						profiler.as_deref_mut()
+					} else {
+						None
+					};
 					record_pass_inner(
 						self.attachments.as_ref().expect("attachments prepared"),
 						&self.instances,
@@ -3151,11 +3262,17 @@ impl Renderer {
 						view,
 						index..index + 1,
 						&frame,
-						ts_opt.take(),
+						"scene_main",
+						pass_profiler,
 					);
 				}
 			}
 			TargetColor::Multiview { color, .. } => {
+				let scene_ts = self
+					.timestamp_profiler
+					.as_mut()
+					.filter(|_| scene_profiler_active)
+					.and_then(|p| p.render_pass_timestamps("scene_main"));
 				record_multiview_pass_inner(
 					self.attachments.as_ref(),
 					&self.instances,
@@ -3584,6 +3701,7 @@ impl Renderer {
 		*bytemuck::from_bytes(&bytes[..size_of::<GlobalsUniform>()])
 	}
 
+	#[allow(clippy::too_many_arguments)]
 	fn prepare_attachments(
 		&mut self,
 		width: u32,
@@ -3592,8 +3710,19 @@ impl Renderer {
 		samples: u32,
 		stencil: bool,
 		array_layers: u32,
+		needs_depth_read: bool,
+		needs_msaa_color_store: bool,
 	) {
-		let key = (width, height, format, samples, stencil, array_layers);
+		let key = (
+			width,
+			height,
+			format,
+			samples,
+			stencil,
+			array_layers,
+			needs_depth_read,
+			needs_msaa_color_store,
+		);
 
 		if self
 			.attachments
@@ -3609,46 +3738,70 @@ impl Renderer {
 			Some(wgpu::TextureViewDimension::D2)
 		};
 		// A pass clears both and keeps neither, so a tile-based GPU never needs
-		// memory for them. Layered textures cannot say so, and browsers refuse
-		// the usage unless they are recent.
-		let usage = if array_layers == 1 && cfg!(not(target_arch = "wasm32")) {
+		// memory for them. When MSAA resolves before marks (`!needs_msaa_color_store`),
+		// MSAA color stays transient (zero 26 MB DRAM spill on Apple Silicon).
+		let color_usage =
+			if !needs_msaa_color_store && array_layers == 1 && cfg!(not(target_arch = "wasm32")) {
+				wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT
+			} else {
+				wgpu::TextureUsages::RENDER_ATTACHMENT
+			};
+		let depth_usage = if needs_depth_read {
+			wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
+		} else if array_layers == 1 && cfg!(not(target_arch = "wasm32")) {
 			wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT
 		} else {
 			wgpu::TextureUsages::RENDER_ATTACHMENT
 		};
 
-		let texture = |label, format| {
-			device
-				.create_texture(&wgpu::TextureDescriptor {
-					label: Some(label),
-					size: wgpu::Extent3d {
-						width,
-						height,
-						depth_or_array_layers: array_layers,
-					},
-					mip_level_count: 1,
-					sample_count: samples,
-					dimension: wgpu::TextureDimension::D2,
-					format,
-					usage,
-					view_formats: &[],
-				})
-				.create_view(&wgpu::TextureViewDescriptor {
-					dimension: view_dim,
-					..wgpu::TextureViewDescriptor::default()
-				})
+		let make_texture = |label, format, usage| {
+			device.create_texture(&wgpu::TextureDescriptor {
+				label: Some(label),
+				size: wgpu::Extent3d {
+					width,
+					height,
+					depth_or_array_layers: array_layers,
+				},
+				mip_level_count: 1,
+				sample_count: samples,
+				dimension: wgpu::TextureDimension::D2,
+				format,
+				usage,
+				view_formats: &[],
+			})
 		};
 		let depth_format = if stencil {
 			DEPTH_STENCIL_FORMAT
 		} else {
 			DEPTH_FORMAT
 		};
+		let depth_tex = make_texture("leptoskit_3d depth", depth_format, depth_usage);
+		let depth = depth_tex.create_view(&wgpu::TextureViewDescriptor {
+			dimension: view_dim,
+			..wgpu::TextureViewDescriptor::default()
+		});
+		let depth_read = needs_depth_read.then(|| {
+			depth_tex.create_view(&wgpu::TextureViewDescriptor {
+				dimension: view_dim,
+				aspect: wgpu::TextureAspect::DepthOnly,
+				..wgpu::TextureViewDescriptor::default()
+			})
+		});
+		let color = (samples > 1).then(|| {
+			make_texture("leptoskit_3d samples", format, color_usage).create_view(
+				&wgpu::TextureViewDescriptor {
+					dimension: view_dim,
+					..wgpu::TextureViewDescriptor::default()
+				},
+			)
+		});
 
 		self.attachments = Some(Attachments {
 			key,
-			store_depth: false,
-			color: (samples > 1).then(|| texture("leptoskit_3d samples", format)),
-			depth: texture("leptoskit_3d depth", depth_format),
+			store_depth: needs_depth_read,
+			color,
+			depth,
+			depth_read,
 		});
 	}
 
@@ -4334,6 +4487,7 @@ impl Renderer {
 			(post.bloom.enabled, GraphKey::BLOOM),
 			(post.auto_exposure.enabled, GraphKey::AUTO_EXPOSURE),
 			(post.local_exposure.is_some(), GraphKey::LOCAL_EXPOSURE),
+			(self.active_surface_marks() > 0, GraphKey::MARKS),
 		] {
 			if enabled {
 				flags |= bit;
@@ -4381,6 +4535,11 @@ impl Renderer {
 
 		if !key.has(GraphKey::HDR_POST) {
 			graph.add_pass("scene_forward_plus", PassKind::Render, &[], &[], true);
+
+			if key.has(GraphKey::MARKS) {
+				graph.add_pass("surface_marks", PassKind::Render, &[], &[], true);
+			}
+
 			let compiled = graph.compile().expect("internal render graph is acyclic");
 			let logical_textures = compiled.logical_resource_count();
 			let physical_textures = compiled.physical_texture_count();
@@ -4413,6 +4572,16 @@ impl Renderer {
 		}
 
 		graph.add_pass("scene_hdr", PassKind::Render, &[], &[hdr_res], false);
+
+		if key.has(GraphKey::MARKS) {
+			graph.add_pass(
+				"surface_marks",
+				PassKind::Render,
+				&[hdr_res],
+				&[hdr_res],
+				true,
+			);
+		}
 
 		if key.has(GraphKey::SMOOTHS) {
 			graph.add_pass("motion", PassKind::Render, &[], &[], true);
@@ -4556,26 +4725,35 @@ fn record_pass_inner(
 	view: &wgpu::TextureView,
 	range: std::ops::Range<usize>,
 	frame: &FramePass<'_>,
-	timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+	pass_name: &str,
+	mut profiler: Option<&mut GpuTimestampProfiler>,
 ) {
 	let (color_view, resolve) = match &attachments.color {
 		Some(msaa) => (msaa, Some(view)),
 		None => (view, None),
 	};
+	// Marks read the scene's depth, so they end its pass: what blends over them
+	// follows in a pass of its own.
+	let marks = frame
+		.marks
+		.filter(|marks| marks.mode == crate::marks::MarksMode::Modern);
+	// Marks on the resolved picture let the samples stay in tile memory. Only
+	// blended meshes, which come after the marks, still need the samples.
+	let marks_on_samples = marks.is_some_and(|marks| marks.color_samples > 1);
+	let scene_resolve = resolve.filter(|_| !marks_on_samples);
+	let timestamp_writes = profiler
+		.as_deref_mut()
+		.and_then(|profiler| profiler.render_pass_timestamps(pass_name));
 
 	let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 		label: Some("leptoskit_3d"),
 		color_attachments: &[Some(wgpu::RenderPassColorAttachment {
 			view: color_view,
 			depth_slice: None,
-			resolve_target: resolve,
+			resolve_target: scene_resolve,
 			ops: wgpu::Operations {
 				load: wgpu::LoadOp::Clear(frame.clear),
-				store: if resolve.is_some() {
-					wgpu::StoreOp::Discard
-				} else {
-					wgpu::StoreOp::Store
-				},
+				store: store_if(scene_resolve.is_none()),
 			},
 		})],
 		depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -4586,11 +4764,7 @@ fn record_pass_inner(
 				} else {
 					wgpu::LoadOp::Clear(FAR_DEPTH)
 				},
-				store: if attachments.store_depth {
-					wgpu::StoreOp::Store
-				} else {
-					wgpu::StoreOp::Discard
-				},
+				store: store_if(attachments.store_depth),
 			}),
 			stencil_ops: frame.use_stencil.then_some(wgpu::Operations {
 				load: wgpu::LoadOp::Clear(0),
@@ -4602,7 +4776,7 @@ fn record_pass_inner(
 		multiview_mask: None,
 	});
 
-	for index in range {
+	for index in range.clone() {
 		let [x, y, w, h] = frame.views[index].viewport;
 		pass.set_viewport(x, y, w, h, 0.0, 1.0);
 
@@ -4622,6 +4796,109 @@ fn record_pass_inner(
 			frame,
 			frame.views[index].viewport,
 			1 << index,
+			marks.is_none(),
+		);
+	}
+
+	drop(pass);
+
+	let Some(marks) = marks else {
+		return;
+	};
+	crate::marks::record_modern_marks_pass(
+		encoder,
+		if marks_on_samples { color_view } else { view },
+		frame.globals,
+		frame.views,
+		range.clone(),
+		&marks,
+		profiler.and_then(|profiler| profiler.render_pass_timestamps("surface_marks")),
+	);
+
+	let has_blended = frame.draws.iter().any(|draw| {
+		draw.variant.blend && range.clone().any(|view| draw.view_mask & 1 << view != 0)
+	});
+
+	// Samples that nothing blends over still have to be resolved.
+	if has_blended || marks_on_samples {
+		record_blended_pass(
+			attachments,
+			instances,
+			morph_sums,
+			encoder,
+			color_view,
+			resolve,
+			range,
+			frame,
+		);
+	}
+}
+
+fn store_if(is_kept: bool) -> wgpu::StoreOp {
+	if is_kept {
+		wgpu::StoreOp::Store
+	} else {
+		wgpu::StoreOp::Discard
+	}
+}
+
+/// Draws the blended meshes over a scene that already has its surface marks.
+#[allow(clippy::too_many_arguments)]
+fn record_blended_pass(
+	attachments: &Attachments,
+	instances: &Growable,
+	morph_sums: &wgpu::BindGroup,
+	encoder: &mut wgpu::CommandEncoder,
+	color: &wgpu::TextureView,
+	resolve_target: Option<&wgpu::TextureView>,
+	range: std::ops::Range<usize>,
+	frame: &FramePass<'_>,
+) {
+	let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+		label: Some("leptoskit_3d blended"),
+		color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+			view: color,
+			depth_slice: None,
+			resolve_target,
+			ops: wgpu::Operations {
+				load: wgpu::LoadOp::Load,
+				store: store_if(resolve_target.is_none()),
+			},
+		})],
+		depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+			view: &attachments.depth,
+			depth_ops: Some(wgpu::Operations {
+				load: wgpu::LoadOp::Load,
+				store: store_if(attachments.store_depth),
+			}),
+			// Only knockouts read the stencil, and they are drawn already.
+			stencil_ops: frame.use_stencil.then_some(wgpu::Operations {
+				load: wgpu::LoadOp::Clear(0),
+				store: wgpu::StoreOp::Discard,
+			}),
+		}),
+		timestamp_writes: None,
+		occlusion_query_set: None,
+		multiview_mask: None,
+	});
+
+	for index in range {
+		let [x, y, w, h] = frame.views[index].viewport;
+		pass.set_viewport(x, y, w, h, 0.0, 1.0);
+		let offset = (index as u64 * GLOBALS_STRIDE) as u32;
+		pass.set_bind_group(0, frame.globals, &[offset]);
+		let view_mask = 1_u8 << index;
+		draw_meshes_inner(
+			instances,
+			morph_sums,
+			&mut pass,
+			frame.pipelines,
+			frame.forward_plus,
+			frame.assets,
+			frame.draws,
+			frame.deformed,
+			false,
+			|draw| draw.variant.blend && draw.view_mask & view_mask != 0,
 		);
 	}
 }
@@ -4705,9 +4982,11 @@ fn record_multiview_pass_inner(
 		frame,
 		frame.views[0].viewport,
 		u8::MAX,
+		true,
 	);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_view_draws_inner<'a>(
 	instances: &'a Growable,
 	shadows: &'a Growable,
@@ -4716,6 +4995,7 @@ fn record_view_draws_inner<'a>(
 	frame: &FramePass<'a>,
 	[x, y, width, height]: [f32; 4],
 	view_mask: u8,
+	include_blended: bool,
 ) {
 	draw_meshes_inner(
 		instances,
@@ -4776,18 +5056,26 @@ fn record_view_draws_inner<'a>(
 		);
 	}
 
-	draw_meshes_inner(
-		instances,
-		morph_sums,
-		pass,
-		frame.pipelines,
-		frame.forward_plus,
-		frame.assets,
-		frame.draws,
-		frame.deformed,
-		false,
-		|draw| draw.variant.blend && draw.view_mask & view_mask != 0,
-	);
+	if let Some(marks) = &frame.marks
+		&& marks.mode == crate::marks::MarksMode::Compat
+	{
+		crate::marks::record_compat_marks(pass, marks);
+	}
+
+	if include_blended {
+		draw_meshes_inner(
+			instances,
+			morph_sums,
+			pass,
+			frame.pipelines,
+			frame.forward_plus,
+			frame.assets,
+			frame.draws,
+			frame.deformed,
+			false,
+			|draw| draw.variant.blend && draw.view_mask & view_mask != 0,
+		);
+	}
 }
 
 #[allow(clippy::too_many_arguments)]
