@@ -16,6 +16,8 @@ devenv shell -- mbx test --release -p leptoskit_model_tool -- --include-ignored
 
 Tests marked as ignored need `ktx`, or something to draw with. The others run anywhere.
 
+The tool also provides `"$tool" reproducibility [--wasm FILE]` to verify all pinned digests across 1, 2, and 4 host threads and against the portable `wasm32-unknown-unknown` kernel running in Wasmtime, reporting per-stage SHA-256 hashes, timings, and peak memory.
+
 ## The loop for an agent
 
 1. `"$tool" describe` prints the recipe's fields, units, limits, commands and two worked recipes. `"$tool" describe revolve` prints one operation, and `"$tool" describe camera` prints the camera file and the questions that use it.

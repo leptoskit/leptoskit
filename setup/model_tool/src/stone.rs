@@ -6,6 +6,11 @@ use std::f64::consts::{PI, TAU};
 
 pub const WIDTH: usize = 512;
 pub const HEIGHT: usize = 256;
+pub const DEFAULT_SEED: u32 = 13;
+pub const LEVELS: [(&str, usize, usize, usize); 2] = [
+	("beach_stone.glb", 34, 23, 1550),
+	("beach_stone_lod1.glb", 14, 8, 220),
+];
 
 const WEAR: f64 = 0.81;
 const SHOULDER: f64 = 0.91;
@@ -193,7 +198,7 @@ mod tests {
 				-0.207_646_046,
 			),
 		] {
-			let (colour, relief) = pigment(i, j, crate::DEFAULT_SEED);
+			let (colour, relief) = pigment(i, j, DEFAULT_SEED);
 			assert!(colour.abs_diff_eq(rgb.into(), 1e-8));
 			assert!((relief - h).abs() < 1e-8);
 		}

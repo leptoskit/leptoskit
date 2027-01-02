@@ -1,17 +1,25 @@
 //! Match `art/texture_mips.py`. Average in linear light or signed normal
 //! space before quantising each mip. The blocks come from this tool's own encoder, or from
 //! KTX-Software when a caller asks for that one.
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
+#[cfg(feature = "host")]
+use anyhow::{Context, ensure};
 use glam::Vec3;
+#[cfg(feature = "host")]
 use leptoskit_3d::{Ktx2Format, Ktx2Image};
+#[cfg(feature = "host")]
 use rayon::prelude::*;
+#[cfg(feature = "host")]
 use std::{fs, path::Path, process::Command};
 
+#[cfg(feature = "host")]
+use crate::codec;
+#[cfg(feature = "host")]
+use crate::stone;
 use crate::{
 	block::{self, bc5, bc7},
-	codec,
 	kernel::RAMP_WIDTH,
-	ktx2, stone,
+	ktx2,
 };
 
 // IEC sRGB transfer curve. Keep both directions together so each mip is
@@ -22,6 +30,7 @@ const GAMMA: f32 = 2.4;
 /// The program of KTX-Software.
 pub const ENCODER: &str = "ktx";
 /// Pixels that one thread takes at a time when a level is rounded to bytes.
+#[cfg(feature = "host")]
 const SHARE: usize = 4096;
 const ENCODED_KNEE: f32 = 0.04045;
 const LINEAR_KNEE: f32 = 0.003_130_8;
@@ -66,6 +75,7 @@ impl Map {
 		}
 	}
 
+	#[cfg(feature = "host")]
 	fn width(self) -> usize {
 		if self == Self::Visibility {
 			RAMP_WIDTH
@@ -122,7 +132,6 @@ impl Map {
 	}
 
 	fn rounded(self, data: &mut [Vec3], size: [usize; 2]) -> Level {
-		let each = data.par_iter_mut().with_min_len(SHARE);
 		let encode = |pixel: &mut Vec3| {
 			if self == Self::Normal {
 				*pixel = pixel.normalize();
@@ -130,25 +139,37 @@ impl Map {
 
 			self.encode(*pixel)
 		};
-		Level {
-			size,
-			pixels: each.map(encode).collect(),
-		}
+		#[cfg(feature = "host")]
+		let pixels = data
+			.par_iter_mut()
+			.with_min_len(SHARE)
+			.map(encode)
+			.collect();
+		#[cfg(not(feature = "host"))]
+		let pixels = data.iter_mut().map(encode).collect();
+		Level { size, pixels }
 	}
 
+	#[cfg(feature = "host")]
 	fn write(self, dir: &Path, pixels: &[[u8; 3]]) -> Result<()> {
 		let bytes = self.direct(pixels, [self.width(), stone::HEIGHT])?;
 		fs::write(dir.join(self.name()), bytes)?;
 		Ok(())
 	}
 
-	/// What the file holds for the graphics card.
-	pub fn format(self) -> Ktx2Format {
+	/// What the portable direct encoder writes in the KTX2 header.
+	pub fn ktx2_format(self) -> ktx2::Format {
 		match self {
-			Self::Colour => Ktx2Format::Bc7RgbaUnormSrgb,
-			Self::Normal => Ktx2Format::Bc5RgUnorm,
-			Self::Visibility => Ktx2Format::Bc7RgbaUnorm,
+			Self::Colour => ktx2::Format::Bc7RgbaUnormSrgb,
+			Self::Normal => ktx2::Format::Bc5RgUnorm,
+			Self::Visibility => ktx2::Format::Bc7RgbaUnorm,
 		}
+	}
+
+	/// What the file holds for the graphics card.
+	#[cfg(feature = "host")]
+	pub fn format(self) -> Ktx2Format {
+		self.ktx2_format().into_3d()
 	}
 
 	/// Encode `pixels` of the given width and height with this map's codec, in this process.
@@ -163,7 +184,10 @@ impl Map {
 			.iter()
 			.map(|level| block::level(&level.pixels, level.size, encode))
 			.collect();
-		let bytes = ktx2::write(self.format(), size, &blocks);
+		let format = self.ktx2_format();
+		let bytes = ktx2::write(format, size, &blocks);
+		ktx2::check(&bytes, format, size)?;
+		#[cfg(feature = "host")]
 		self.check(&bytes, size)?;
 		Ok(bytes)
 	}
@@ -200,6 +224,7 @@ impl Map {
 	}
 
 	/// The same from the `ktx` at `program`, which reads and writes files in `dir`.
+	#[cfg(feature = "host")]
 	pub fn with_program(
 		self,
 		program: &Path,
@@ -237,6 +262,7 @@ impl Map {
 		Ok(bytes)
 	}
 
+	#[cfg(feature = "host")]
 	fn check(self, file: &[u8], [width, height]: [usize; 2]) -> Result<()> {
 		let map = Ktx2Image::parse(file)?;
 		ensure!(
@@ -252,6 +278,7 @@ impl Map {
 
 // What the encoder prints is captured. A caller's standard output carries one reply, and
 // the encoder's own words belong in the failure that quotes them.
+#[cfg(feature = "host")]
 fn run(cmd: &mut Command) -> Result<()> {
 	let output = cmd.output().context("run ktx from KTX-Software 4.4.2")?;
 	let said = [&output.stderr, &output.stdout].map(|text| String::from_utf8_lossy(text));
@@ -283,11 +310,17 @@ fn halve(data: &[Vec3], width: usize) -> Vec<Vec3> {
 	out
 }
 
+/// The 256 by 256 linear visibility ramp indexed by UV1.
+pub fn visibility_ramp() -> Vec<[u8; 3]> {
+	(0..RAMP_WIDTH * RAMP_WIDTH)
+		.map(|i| [(i % RAMP_WIDTH) as u8; 3])
+		.collect()
+}
+
+#[cfg(feature = "host")]
 pub fn write(dir: &Path, seed: u32) -> Result<()> {
 	let [colour, normal] = stone::maps(seed);
-	let ramp: Vec<_> = (0..stone::HEIGHT * RAMP_WIDTH)
-		.map(|i| [i as u8; 3])
-		.collect();
+	let ramp = visibility_ramp();
 	Map::Colour.write(dir, &colour)?;
 	Map::Normal.write(dir, &normal)?;
 	Map::Visibility.write(dir, &ramp)

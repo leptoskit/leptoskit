@@ -28,6 +28,7 @@ impl Fault {
 	}
 
 	/// The same fault, seen from the document that holds this one at `prefix`.
+	#[must_use]
 	pub fn under(self, prefix: &str) -> Self {
 		Self {
 			path: join(prefix, &self.path),

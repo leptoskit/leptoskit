@@ -2,11 +2,17 @@ use crate::{
 	kernel::{self, Mesh},
 	texture::MAPS,
 };
+#[cfg(feature = "host")]
 use anyhow::{Context, Result, ensure};
+#[cfg(feature = "host")]
 use glam::Vec3;
+#[cfg(feature = "host")]
 use leptoskit_3d::Asset;
 use rustc_hash::FxHashMap;
-use serde_json::{Value, json};
+#[cfg(feature = "host")]
+use serde_json::Value;
+use serde_json::json;
+#[cfg(feature = "host")]
 use std::{fs, path::Path};
 
 // glTF uses the numeric WebGL enums even on non-GL backends.
@@ -19,8 +25,10 @@ const ARRAY_BUFFER: u32 = 34962;
 const ELEMENT_ARRAY_BUFFER: u32 = 34963;
 
 const ROUGHNESS: f64 = 0.68;
+#[cfg(feature = "host")]
 const TOLERANCE_MM: f32 = 6.;
 const HEADER_BYTES: usize = 28;
+#[cfg(feature = "host")]
 const TENTHS_PER_METRE: f32 = 10_000.;
 pub const NORMAL_OFFSET: usize = 12;
 pub const TANGENT_OFFSET: usize = 24;
@@ -134,6 +142,7 @@ pub fn encode(mesh: &Mesh) -> Vec<u8> {
 
 // The public loader intentionally hides node fields and material slots.
 // Inspect those in the original JSON and measure the actual decoded triangles.
+#[cfg(feature = "host")]
 fn inspect(doc: &Value) -> Result<()> {
 	ensure!(
 		doc["nodes"] == json!([{"name":"beach_stone","mesh":0}]),
@@ -181,6 +190,7 @@ fn inspect(doc: &Value) -> Result<()> {
 	Ok(())
 }
 
+#[cfg(feature = "host")]
 fn measure(size: Vec3, triangles: usize, limit: usize) -> Result<[f32; 3]> {
 	let millimetres = size
 		.to_array()
@@ -196,6 +206,7 @@ fn measure(size: Vec3, triangles: usize, limit: usize) -> Result<[f32; 3]> {
 	Ok(millimetres)
 }
 
+#[cfg(feature = "host")]
 pub fn reload(dir: &Path, file: &str, limit: usize) -> Result<Asset> {
 	let bytes = fs::read(dir.join(file))?;
 	let asset = Asset::from_slice_with(&bytes, |name| {
@@ -225,10 +236,10 @@ pub fn reload(dir: &Path, file: &str, limit: usize) -> Result<Asset> {
 	Ok(asset)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "host"))]
 mod tangent_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "host"))]
 mod tests {
 	use super::*;
 	use crate::stone;

@@ -2,6 +2,7 @@
 use anyhow::{Result, ensure};
 use bevy_mikktspace::{Geometry, TangentSpace};
 use glam::Vec3;
+#[cfg(feature = "host")]
 use rayon::prelude::*;
 
 use crate::bvh::Tree;
@@ -16,6 +17,7 @@ const BIAS_OF_EXTENT: f32 = 0.0055;
 const GOLDEN_ANGLE: f64 = 2.399_963_23;
 const FACES_PER_BOX: usize = 8;
 /// Points that one thread takes at a time. Fewer would cost more to hand out than to do.
+#[cfg(feature = "host")]
 const POINTS_AT_ONCE: usize = 64;
 pub const RAMP_WIDTH: usize = 256;
 
@@ -221,15 +223,25 @@ pub fn visibility(mesh: &Mesh) -> Vec<f32> {
 	let triangles: Vec<_> = mesh.faces.iter().map(corners).collect();
 	let tree = Tree::new(&triangles);
 	let directions = directions(RAYS);
-	mesh.points
-		.par_iter()
-		.zip(&mesh.normals)
-		.with_min_len(POINTS_AT_ONCE)
-		.map(|(&point, &normal)| {
-			let open = open(&tree, point + bias * normal, normal, &directions);
-			(0.5 + 255. * open as f32 / RAYS as f32) / RAMP_WIDTH as f32
-		})
-		.collect()
+	let sample = |(&point, &normal): (&Vec3, &Vec3)| {
+		let open = open(&tree, point + bias * normal, normal, &directions);
+		(0.5 + 255. * open as f32 / RAYS as f32) / RAMP_WIDTH as f32
+	};
+
+	#[cfg(feature = "host")]
+	{
+		mesh.points
+			.par_iter()
+			.zip(&mesh.normals)
+			.with_min_len(POINTS_AT_ONCE)
+			.map(sample)
+			.collect()
+	}
+
+	#[cfg(not(feature = "host"))]
+	{
+		mesh.points.iter().zip(&mesh.normals).map(sample).collect()
+	}
 }
 
 #[cfg(test)]

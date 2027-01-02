@@ -301,6 +301,9 @@ fn overview(examples: &[Example]) -> Value {
 			"bench PARENT EDITED": "time the edit from PARENT to EDITED in fresh processes, \
 				with the load average of the host before and after",
 			"bench FOLDER PART --camera FILE": "time a picture of a part the same way",
+			"reproducibility [--wasm FILE]": "verify pinned digests across 1, 2 and 4 host \
+				threads and against Wasm32 in Wasmtime, reporting per-stage SHA-256 hashes, \
+				timings and peak memory",
 			"serve": "answer requests from standard input until it ends, one JSON object a \
 				line: {id, args}. See `serve` below",
 		},

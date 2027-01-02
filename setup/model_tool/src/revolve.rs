@@ -54,6 +54,7 @@ impl Grid {
 	}
 
 	/// The same rows with another count of segments.
+	#[must_use]
 	pub fn with_segments(&self, segments: usize) -> Self {
 		Self { segments, ..*self }
 	}
